@@ -86,6 +86,11 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       },
       {
         method: "get" as const,
+        path: SessionHostPaths.workspaceEnvironments,
+        id: "sessionHost.listWorkspaceEnvironments",
+      },
+      {
+        method: "get" as const,
         path: SessionHostPaths.workspaceRepositoryCatalog,
         id: "sessionHost.listWorkspaceRepositoryCatalog",
       },
@@ -221,6 +226,76 @@ describe("Kilo PublicApi OpenAPI contract", () => {
     expect(sibling?.required).not.toContain("personal")
     expect(sibling?.properties).not.toHaveProperty("integrationID")
     expect(sibling?.properties).not.toHaveProperty("additionalRepositoryIDs")
+  })
+
+  test("publishes sanitized environment catalog and explicit create selection fields", () => {
+    const spec = OpenApi.fromApi(PublicApi)
+    const schemas = (spec.components?.schemas ?? {}) as Record<string, Schema>
+    expect(SessionHostPaths.workspaceEnvironments).toBe("/kilocode/session-host/workspace/environments")
+    const route = spec.paths[SessionHostPaths.workspaceEnvironments]?.get
+    const params = route?.parameters ?? []
+    expect(params.map((param) => param.in)).toEqual(["query", "query", "query", "query"])
+    expect(Object.fromEntries(params.map((param) => [param.name, param.required]))).toEqual({
+      organizationID: false,
+      personal: false,
+      primaryRepo: true,
+      page: false,
+    })
+    expect(params.find((param) => param.name === "organizationID")?.schema).toMatchObject({
+      type: "string",
+      format: "uuid",
+    })
+    expect(route?.requestBody).toBeUndefined()
+    expect(route?.responses?.["403"]).toBeDefined()
+    expect(route?.responses?.["503"]).toBeDefined()
+    expect(route?.responses?.["200"]?.content?.["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/SessionHostWorkspaceEnvironmentPage",
+    })
+
+    const page = schemas.SessionHostWorkspaceEnvironmentPage
+    expect(Object.keys(page?.properties ?? {}).toSorted()).toEqual([
+      "environments",
+      "hostedEnvironmentsVersion",
+      "nextPage",
+    ])
+    expect(page?.required?.toSorted()).toEqual(["environments", "hostedEnvironmentsVersion"])
+    expect(page?.properties?.environments?.items).toEqual({
+      $ref: "#/components/schemas/SessionHostWorkspaceEnvironmentSummary",
+    })
+    const item = schemas.SessionHostWorkspaceEnvironmentSummary
+    expect(Object.keys(item?.properties ?? {}).toSorted()).toEqual([
+      "configurationRevision",
+      "description",
+      "id",
+      "name",
+      "repositories",
+    ])
+    expect(item?.required?.toSorted()).toEqual(["configurationRevision", "description", "id", "name", "repositories"])
+    expect(item?.properties?.description).toEqual({
+      anyOf: [expect.objectContaining({ type: "string" }), { type: "null" }],
+    })
+    expect(item?.properties?.repositories?.items).toEqual({
+      $ref: "#/components/schemas/SessionHostWorkspaceEnvironmentRepository",
+    })
+    const repository = schemas.SessionHostWorkspaceEnvironmentRepository
+    expect(Object.keys(repository?.properties ?? {}).toSorted()).toEqual(["platform", "repoFullName"])
+    expect(repository?.properties?.platform).toMatchObject({
+      type: "string",
+      enum: ["github", "gitlab", "bitbucket"],
+    })
+
+    const create = schemas.SessionHostCreateWorkspaceInput
+    expect(create?.properties?.environment).toEqual({
+      $ref: "#/components/schemas/SessionHostWorkspaceEnvironmentSelection",
+    })
+    const selection = schemas.SessionHostWorkspaceEnvironmentSelection
+    expect(selection?.required?.toSorted()).toEqual(["configurationRevision", "id"])
+    expect(selection?.properties?.configurationRevision).toMatchObject({
+      type: "integer",
+      exclusiveMinimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+    })
+    expect(selection?.properties?.id).toMatchObject({ type: "string", format: "uuid" })
   })
 
   test("keeps authorized workspace profile descriptions and defaults nullable", () => {

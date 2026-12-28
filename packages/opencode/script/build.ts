@@ -32,6 +32,13 @@ if (Bun.revision !== KiloBun.pin.revision) {
 // kilocode_change end
 
 const singleFlag = process.argv.includes("--single")
+// kilocode_change start - reject missing/empty/duplicate --target values
+const targetArgs = process.argv.filter((arg) => arg === "--target" || arg.startsWith("--target="))
+if (targetArgs.length > 1) throw new Error("--target may only be passed once")
+const targetArg = targetArgs[0]
+const targetFlag = targetArg?.startsWith("--target=") ? targetArg.slice("--target=".length).trim() : undefined
+if (targetArg !== undefined && !targetFlag) throw new Error("Missing value for --target=<target>")
+// kilocode_change end
 const baselineFlag = process.argv.includes("--baseline")
 const skipInstall = process.argv.includes("--skip-install")
 const sourcemapsFlag = process.argv.includes("--sourcemaps")
@@ -241,26 +248,43 @@ const allTargets: {
   },
 ]
 
-const targets = singleFlag
-  ? allTargets.filter((item) => {
-      if (item.os !== process.platform || item.arch !== process.arch) {
-        return false
-      }
+// kilocode_change start - single-target cross builds for CI and the managed-policy TUI lab
+const targetKey = (item: (typeof allTargets)[number]) =>
+  [
+    item.os === "win32" ? "windows" : item.os,
+    item.arch,
+    item.avx2 === false ? "baseline" : undefined,
+    item.abi === undefined ? undefined : item.abi,
+  ]
+    .filter(Boolean)
+    .join("-")
 
-      // When building for the current platform, prefer a single native binary by default.
-      // Baseline binaries require additional Bun artifacts and can be flaky to download.
-      if (item.avx2 === false) {
-        return baselineFlag
-      }
+const targets = targetFlag
+  ? allTargets.filter((item) => targetKey(item) === targetFlag)
+  : singleFlag
+    ? allTargets.filter((item) => {
+        if (item.os !== process.platform || item.arch !== process.arch) {
+          return false
+        }
 
-      // also skip abi-specific builds for the same reason
-      if (item.abi !== undefined) {
-        return false
-      }
+        // When building for the current platform, prefer a single native binary by default.
+        // Baseline binaries require additional Bun artifacts and can be flaky to download.
+        if (item.avx2 === false) {
+          return baselineFlag
+        }
 
-      return true
-    })
-  : allTargets
+        // also skip abi-specific builds for the same reason
+        if (item.abi !== undefined) {
+          return false
+        }
+
+        return true
+      })
+    : allTargets
+if (targetFlag && targets.length === 0) {
+  throw new Error(`Unknown build target: ${targetFlag}`)
+}
+// kilocode_change end
 
 // kilocode_change start
 await $`rm -rf dist`
@@ -278,16 +302,7 @@ if (!skipInstall) {
   await $`bun install --os="*" --cpu="*" @ff-labs/fff-bun@${pkg.dependencies["@ff-labs/fff-bun"]}`
 }
 for (const item of targets) {
-  const name = [
-    pkg.name,
-    // changing to win32 flags npm for some reason
-    item.os === "win32" ? "windows" : item.os,
-    item.arch,
-    item.avx2 === false ? "baseline" : undefined,
-    item.abi === undefined ? undefined : item.abi,
-  ]
-    .filter(Boolean)
-    .join("-")
+  const name = [pkg.name, targetKey(item)].filter(Boolean).join("-") // kilocode_change - targetKey shared with --target
 
   console.log(`building ${name}`)
   await $`mkdir -p dist/${name}/bin`

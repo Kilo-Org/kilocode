@@ -21,6 +21,12 @@ export const CommitMessagePayload = Schema.Struct({
   language: Schema.optional(Schema.String).annotate({
     description: "Target language for the generated commit message (e.g. zh, en). Falls back to English.",
   }),
+  providerID: Schema.optional(Schema.String).annotate({
+    description: "Optional provider ID to use for commit message generation",
+  }),
+  modelID: Schema.optional(Schema.String).annotate({
+    description: "Optional model ID to use for commit message generation",
+  }),
 })
 
 const CommitMessageResponse = Schema.Struct({

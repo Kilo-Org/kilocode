@@ -34,7 +34,7 @@ Once connected, return here to configure the Review Agent.
 3. Configure your preferences:
    - **AI Model** — Select from available models (default: Claude Sonnet 4.5)
    - **Review Style** — Strict, Balanced, or Lenient
-   - **Repository Selection** — All repositories or select specific ones
+   - **Repository Selection** — Select the repositories to review
    - **Focus Areas** — Security, performance, bugs, style, testing, documentation
    - **Use REVIEW.md** — Load repository-specific review guidance, including sub-agent usage, from the base branch
 4. Click **Save Configuration**

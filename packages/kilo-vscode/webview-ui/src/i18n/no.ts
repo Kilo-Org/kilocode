@@ -317,6 +317,8 @@ export const dict = {
     "Dette kjører hele kommandoen uten begrensninger for filsystem og nettverk, kun for denne kommandoen. Git må skrive til .git, som er skrivebeskyttet i sandkassen og ligger utenfor arbeidstreet i et koblet worktree. Bash-tillatelsesregler og automatisk godkjenning godkjenner aldri denne forespørselen automatisk.",
   "ui.permission.manageAutoApprove": "Administrer regler for automatisk godkjenning",
   "ui.permission.managedApproval": "Organisasjonen din krever engangsgodkjenning for denne handlingen.",
+  "ui.permission.manualApproval":
+    "Organisasjonen din har deaktivert automatisk godkjenning, så denne handlingen krever din godkjenning.",
   "ui.permission.reject": "Avvis",
   "ui.permission.feedbackPlaceholder": "Fortell Kilo hva den skal gjøre annerledes",
   "ui.permission.feedbackHint": "Enter for å avvise, Esc for å avbryte",
@@ -607,6 +609,15 @@ export const dict = {
   "session.tab.cloud": "Sky",
   "session.tab.worktree": "Arbeidstre",
   "session.cloud.repoOnly": "Kun dette repositoriet",
+  "session.cloud.failure.retryable": "Skyøktene er midlertidig utilgjengelige.",
+  "session.cloud.failure.signIn": "Logg inn på Kilo for å se skyøkter.",
+  "session.cloud.failure.reconnect":
+    "Koble til Kilo-kontoen din på nytt, eller godkjenn den valgte organisasjonen på nytt.",
+  "session.cloud.failure.organization": "Godkjenn den valgte organisasjonen for å se skyøkter.",
+  "session.cloud.failure.unsupported": "Oppdater Kilo til en versjon som støtter skyøkter i denne modusen.",
+  "session.cloud.failure.denied": "Denne kontoen har ikke tilgang til disse skyøktene.",
+  "session.cloud.failure.invalid": "Kilo mottok ugyldige øktdata. Oppdater Kilo eller kontakt brukerstøtte.",
+  "session.cloud.failure.notFound": "Disse skyøktene er ikke lenger tilgjengelige.",
   "session.cloud.import": "Importer fra skyen",
   "feedback.button": "Tilbakemelding & støtte",
   "feedback.dialog.message": "Vi vil gjerne høre tilbakemeldingene dine eller hjelpe med problemer du opplever.",
@@ -1353,10 +1364,22 @@ export const dict = {
     "Endringen av organisasjonens retningslinjer ble ikke godkjent i nettleseren din.",
   "profile.policyOrganization.expired":
     "Fristen for å godkjenne i nettleseren er utløpt. Prøv å endre organisasjonens retningslinjer på nytt.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo kunne ikke åpne en nettleser for å godkjenne organisasjonsbyttet. Prøv igjen.",
+  "profile.policyOrganization.accountBusy": "En annen endring av Kilo-kontoen pågår. Prøv igjen om et øyeblikk.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo kunne ikke bekrefte at en tidligere organisasjonspålogging ble tilbakekalt. Logg ut av Kilo for å fullføre.",
+  "profile.policyOrganization.rateLimited": "For mange organisasjonsbytter. Prøv igjen snart.",
+  "profile.policyOrganization.rateLimitedRetry": "For mange organisasjonsbytter. Prøv igjen om {{seconds}} sekunder.",
+  "profile.policyOrganization.challenge":
+    "Bekreft denne koden på siden som åpnet seg i nettleseren for å bytte organisasjon.",
+  "profile.policyOrganization.challengeExpires": "Koden utløper om {{time}}",
+  "profile.policyOrganization.browserChallenge": "Fullfør organisasjonsendringen i nettleseren din.",
   "profile.policyOrganization.accountMismatch":
     "Godkjenn endringen i nettleseren med den samme Kilo-kontoen som i VS Code.",
   "profile.switchingAccount": "Bytter konto…",
   "profile.unavailableAccount": "Utilgjengelig konto",
+  "profile.selectOrganization": "Velg en organisasjon",
   "profile.switchFailed": "Kunne ikke bekrefte kontobytte.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/no.ts
 

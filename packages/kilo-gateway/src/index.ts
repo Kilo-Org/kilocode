@@ -135,7 +135,14 @@ export {
 } from "./api/trpc.js"
 export {
   fetchCloudSession,
+  cutSessionExport,
   fetchCloudSessionForImport,
+  CloudSessionReadError,
+  decodeCloudSessionResult,
+  decodeCloudSessionExport,
+  decodeCloudSessionDiff,
+  type CloudSessionExport,
+  type CloudSessionDiff,
   SessionImportValidationError,
   prepareSessionImport,
   importSessionToDb,
@@ -150,6 +157,7 @@ export {
   UnauthorizedError,
   getOrganizationId,
   getCloudSessions,
+  normalizeCloudSessions,
   getNotifications,
   getProfile,
   getToken,

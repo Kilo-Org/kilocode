@@ -32,7 +32,7 @@
 
 import fs from "node:fs"
 import { pathToFileURL } from "node:url"
-import { api, appendOutput, appendSummary, repo } from "../docs-sync/lib.mjs"
+import { api, appendOutput, appendSummary, repo } from "./lib.mjs"
 
 const SHA = /^[0-9a-f]{40}$/
 const SCOPE = "packages/opencode/"

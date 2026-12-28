@@ -56,6 +56,9 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   const profileSummary = spec.components?.schemas?.SessionHostWorkspaceProfileSummary?.properties
   if (profileSummary?.description) profileSummary.description = nullable(profileSummary.description)
 
+  const environmentSummary = spec.components?.schemas?.SessionHostWorkspaceEnvironmentSummary?.properties
+  if (environmentSummary?.description) environmentSummary.description = nullable(environmentSummary.description)
+
   const profilePage = spec.components?.schemas?.SessionHostWorkspaceProfilePage?.properties
   for (const field of [
     "personalDefaultProfileID",
@@ -129,10 +132,12 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
     if (pullRequestFileResult && value) pullRequestFileResult[field] = nullable(value)
   }
 
-  const body = spec.paths?.["/kilo/organization"]?.post?.requestBody?.content?.["application/json"]?.schema
-  const ref = body?.$ref?.replace("#/components/schemas/", "")
-  const props = ref ? spec.components?.schemas?.[ref]?.properties : body?.properties
-  if (props?.organizationId) props.organizationId = nullable(props.organizationId)
+  for (const path of ["/kilo/organization", "/kilo/organization/start"]) {
+    const body = spec.paths?.[path]?.post?.requestBody?.content?.["application/json"]?.schema
+    const ref = body?.$ref?.replace("#/components/schemas/", "")
+    const props = ref ? spec.components?.schemas?.[ref]?.properties : body?.properties
+    if (props?.organizationId) props.organizationId = nullable(props.organizationId)
+  }
 
   const json = (path: string) => spec.paths?.[path]?.get?.responses?.["200"]?.content?.["application/json"]
   const profile = json("/kilo/profile")?.schema?.properties

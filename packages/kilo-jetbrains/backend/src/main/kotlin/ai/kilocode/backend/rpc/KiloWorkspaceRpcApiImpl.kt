@@ -4,6 +4,7 @@ import ai.kilocode.backend.app.KiloAppState
 import ai.kilocode.backend.app.KiloBackendAppService
 import ai.kilocode.backend.app.LoadError
 import ai.kilocode.backend.cli.KiloCliDataParser
+import ai.kilocode.backend.cli.policy
 import ai.kilocode.backend.cli.buildKiloCliEnv
 import ai.kilocode.backend.cli.KiloCliConfigPath
 import ai.kilocode.backend.diff.GitComparison
@@ -142,7 +143,9 @@ class KiloWorkspaceRpcApiImpl internal constructor(
         app.requireReady()
         val api = app.api ?: throw IllegalStateException("Kilo API is unavailable")
         return try {
-            withContext(Dispatchers.IO) { api.instanceReload(directory = directory) }
+            withContext(Dispatchers.IO) { api.instanceReload(directory = directory) }.also { reloaded ->
+                if (reloaded) app.refreshPolicy()
+            }
         } catch (e: ClientException) {
             if (e.statusCode == 409) return false
             throw e
@@ -190,7 +193,7 @@ class KiloWorkspaceRpcApiImpl internal constructor(
         }
 
         return ModelsWorkspaceDto(
-            providers = prov?.let(KiloWorkspaceDtoMapper::providers),
+            providers = prov?.let { KiloWorkspaceDtoMapper.providers(it, policy(http, app.port, directory)) },
             agents = agents?.let(KiloWorkspaceDtoMapper::agents),
             errors = errors.map(KiloWorkspaceDtoMapper::error),
         )
@@ -495,11 +498,12 @@ class KiloWorkspaceRpcApiImpl internal constructor(
             )
             is KiloWorkspaceState.Ready -> KiloWorkspaceStateDto(
                 status = KiloWorkspaceStatusDto.READY,
-                providers = KiloWorkspaceDtoMapper.providers(state.providers),
+                providers = KiloWorkspaceDtoMapper.providers(state.providers, state.policy),
                 agents = KiloWorkspaceDtoMapper.agents(state.agents),
                 commands = state.commands.map(KiloWorkspaceDtoMapper::command),
                 skills = state.skills.map(KiloWorkspaceDtoMapper::skill),
                 warnings = state.warnings.map(KiloWorkspaceDtoMapper::warning),
+                policy = state.policy,
             )
             is KiloWorkspaceState.Unsupported -> KiloWorkspaceStateDto(
                 status = KiloWorkspaceStatusDto.UNSUPPORTED,

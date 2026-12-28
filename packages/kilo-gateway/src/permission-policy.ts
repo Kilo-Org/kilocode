@@ -1,61 +1,94 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { readBoundedJson } from "./api/bounded-json.js"
+import { type Edition, spellings } from "./powershell.js"
 
-// Cloud b5f22944f226443780a767f9222efc38f8fe6124:
-// packages/web-shared/src/lib/organizations/group-policies/permission-policy/{named-policy,permission-policy}.schema.ts
-// apps/web/src/app/api/organizations/[id]/policy/permission/route.ts
+export { spellings }
+
+// Cloud c791e5778d2ae7785270b6276838ac4fff356682: packages/web-shared/src/lib/organizations/group-policies/permission-policy/policy-v2.md
+const VERSION = 2
 const AGE = 300
 const BYTES = 256 * 1024
-const LAYERS = 100 + 1 // Organization groups plus the default layer.
+const LAYERS = 202 // All OS plus the matching OS for each group or default policy.
 const utf8 = new TextEncoder()
 const size = (value: unknown) => utf8.encode(JSON.stringify(value)).length
 
 const action = z.enum(["allow", "ask", "deny"])
-const rules = z
-  .array(
-    z.strictObject({
-      pattern: z
-        .string()
-        .min(1)
-        .max(512)
-        .regex(/\S/)
-        .refine((pattern) => !/\p{Cc}/u.test(pattern)),
-      action,
-    }),
-  )
-  .max(100)
-const profile = z.strictObject({ fallback: z.enum(["ask", "deny"]), rules })
+const pattern = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/\S/)
+  .refine((value) => !/\p{Cc}/u.test(value))
+const rule = z.strictObject({ pattern, action })
+const rules = z.array(rule).max(100)
+const remote = pattern.refine((value) => {
+  const parts = /^(https?:\/\/[^/?#@*\\\s]+)(\/[A-Za-z0-9._~!$&'()*+,;=:@/%-]*)?$/i.exec(value)
+  const origin = parts?.at(1)
+  const path = parts?.at(2) ?? "/"
+  if (!origin || origin.endsWith(":") || /%(?![\da-f]{2})/i.test(value) || /\/(?:\.|%2e){1,2}(?=\/|$)/i.test(path)) {
+    return false
+  }
+  const url = URL.parse(origin)
+  return !!url && !url.hostname.includes("*")
+})
 const permissions = z
   .strictObject({
-    schema_version: z.literal(1),
+    schema_version: z.literal(VERSION),
     unrestricted_mode: z.enum(["allow", "deny"]).optional(),
     tools: z
-      .record(
-        z
-          .string()
-          .min(1)
-          .max(128)
-          .refine((key) => !/[^A-Za-z0-9_.*:-]/.test(key)),
-        z.union([action, z.strictObject({ rules, fallback: action.optional() })]),
+      .unknown()
+      // Zod's record parser drops this key; reject it before parsing instead.
+      .refine((value) => typeof value !== "object" || value === null || !Object.hasOwn(value, "__proto__"))
+      .pipe(
+        z.record(
+          z
+            .string()
+            .min(1)
+            .max(128)
+            .refine((key) => !/[^A-Za-z0-9_.*:-]/.test(key)),
+          z.union([action, z.strictObject({ rules, fallback: action.optional() })]),
+        ),
       )
       .refine((tools) => Object.keys(tools).length <= 100)
-      .refine((tools) => tools.bash === undefined || typeof tools.bash === "string")
+      .refine((tools) => !Object.hasOwn(tools, "bash") || typeof tools.bash === "string")
       .optional(),
-    shell: z.strictObject({ bash: profile.optional(), powershell: profile.optional() }).optional(),
+    shell: z
+      .strictObject({
+        allowed_shells: z
+          .array(z.string().regex(/^[a-z][a-z0-9-]{0,31}$/))
+          .max(16)
+          .refine((ids) => new Set(ids).size === ids.length),
+        fallback: action,
+        rules,
+      })
+      .optional(),
+    mcp_tools: z
+      .strictObject({
+        fallback: action,
+        rules: z.array(rule.extend({ server: z.strictObject({ url: remote }).optional() })).max(100),
+      })
+      .optional(),
+    custom_tools: z
+      .strictObject({
+        fallback: action,
+        rules: z.array(rule.extend({ source: z.enum(["plugin", "project"]).optional() })).max(100),
+      })
+      .optional(),
   })
   .refine((data) => size(data) <= 32 * 1024)
 
-const configuration = z.strictObject({
-  disable_auto_approve: z.literal(true).optional(),
-  disable_telemetry: z.literal(true).optional(),
-  hide_session_dollar_values: z.literal(true).optional(),
-  disable_client_byok: z.literal(true).optional(),
-})
+const configuration = z
+  .strictObject({
+    disable_auto_approve: z.literal(true).optional(),
+    disable_telemetry: z.literal(true).optional(),
+    hide_session_dollar_values: z.literal(true).optional(),
+    disable_client_byok: z.literal(true).optional(),
+  })
+  .refine((flags) => Object.values(flags).includes(true))
 const os = z.enum(["linux", "macos", "windows", "other"])
 const organization = z.guid()
 const envelope = z.strictObject({
-  schema_version: z.literal(1),
   organization_id: organization,
   revision: z.int().nonnegative(),
   max_age_seconds: z.int().positive().max(AGE),
@@ -63,8 +96,9 @@ const envelope = z.strictObject({
 
 export const MemberPolicySchema = z
   .discriminatedUnion("managed", [
-    envelope.extend({ managed: z.literal(false), policy: z.strictObject({}) }),
+    envelope.extend({ schema_version: z.literal(1), managed: z.literal(false), policy: z.strictObject({}) }),
     envelope.extend({
+      schema_version: z.literal(VERSION),
       managed: z.literal(true),
       policy: z.strictObject({
         agent_permissions: z.strictObject({ layers: z.array(permissions).min(1).max(LAYERS) }).optional(),
@@ -76,14 +110,23 @@ export const MemberPolicySchema = z
 
 export type MemberPolicy = z.infer<typeof MemberPolicySchema>
 export type PolicyAction = z.infer<typeof action>
+/** Private call-site identity. Resource tools supply one server-scoped key per target. */
+export type PolicyTool =
+  | { kind: "mcp"; key: string; url?: string }
+  | { kind: "custom"; key: string; source?: "plugin" | "project" }
 export type PolicyShell = {
-  kind: "bash" | "powershell" | "unsupported"
   commands: readonly string[]
   uncertain: boolean
-}
+  name?: string
+} & ({ kind: "bash" | "zsh" | "unsupported" } | { kind: "powershell"; edition: Edition })
+export type PolicyDenial =
+  | { reason: "rule" | "fallback"; subject: "command" | "tool" }
+  | { reason: "shell"; subject: "shell" }
+export type PolicyDecision = { action: PolicyAction | undefined; denial?: PolicyDenial }
 
 type Match = (input: string, pattern: string) => boolean
 type Rule = z.infer<typeof rules>[number]
+type PolicyBlock = z.infer<typeof permissions>
 
 function restrict(a: PolicyAction | undefined, b: PolicyAction | undefined): PolicyAction | undefined {
   if (a === "deny" || b === "deny") return "deny"
@@ -91,8 +134,30 @@ function restrict(a: PolicyAction | undefined, b: PolicyAction | undefined): Pol
   return a ?? b
 }
 
-function evaluate(rules: Rule[], input: string, match: Match, fallback?: PolicyAction) {
-  return rules.findLast((rule) => match(input, rule.pattern))?.action ?? fallback
+const rank = { fallback: 0, rule: 1, shell: 2 } as const
+
+function mark(action: PolicyAction | undefined, denial?: PolicyDenial): PolicyDecision {
+  return { action, ...(action === "deny" && denial ? { denial } : {}) }
+}
+
+function merge(a: PolicyDecision, b: PolicyDecision): PolicyDecision {
+  const action = restrict(a.action, b.action)
+  if (action !== "deny") return { action }
+  const left = a.action === "deny" ? a.denial : undefined
+  const right = b.action === "deny" ? b.denial : undefined
+  const denial = !left || (right && rank[right.reason] > rank[left.reason]) ? right : left
+  return { action, ...(denial ? { denial } : {}) }
+}
+
+function evaluate(
+  rules: Rule[],
+  input: string,
+  match: Match,
+  fallback: PolicyAction | undefined,
+  subject: "command" | "tool",
+) {
+  const rule = rules.findLast((rule) => match(input, rule.pattern))
+  return rule ? mark(rule.action, { reason: "rule", subject }) : mark(fallback, { reason: "fallback", subject })
 }
 
 function resource(tool: string, input: string) {
@@ -101,44 +166,152 @@ function resource(tool: string, input: string) {
   return url ? `${url.host}${url.pathname}${url.search}` : input
 }
 
-function powershell(input: string, pattern: string, match: Match) {
-  // Cmdlet lookup is case-insensitive even on Unix. Do not fold paths or arguments.
-  const name = input.match(/^\S+/)?.at(0)
-  if (!name || /[\\/:.]/.test(name)) return match(input, pattern)
-  return match(
-    name.toLowerCase() + input.slice(name.length),
-    pattern.replace(/^\S+/, (name) => name.toLowerCase()),
-  )
+// Unlike resource globs, tool names, URL paths and shell arguments are case-sensitive even on Windows.
+// A wildcard can cross the command boundary, so fold by input position, not pattern token.
+function glob(input: string, pattern: string, fold?: number) {
+  let pos = 0
+  let star = -1
+  let retry = 0
+  for (let i = 0; i < input.length; ) {
+    const token = pattern.charAt(pos)
+    if (token === "*") {
+      star = pos++
+      retry = i
+      continue
+    }
+    const char = input.charAt(i)
+    if (token === "?" || token === char || (i < (fold ?? 0) && token.toLowerCase() === char.toLowerCase())) {
+      pos++
+      i++
+      continue
+    }
+    if (star < 0) return false
+    pos = star + 1
+    i = ++retry
+  }
+  // Kilo's final " *" also matches a command with no arguments.
+  return (fold === undefined ? /^\**$/ : /^\**(?: \*)?$/).test(pattern.slice(pos))
+}
+
+function endpoint(value?: string) {
+  // URL parsing alone can discard empty credentials, malformed separators or whitespace.
+  if (!value || /[\\\s?#\p{Cc}]|%(?![\da-f]{2})/iu.test(value)) return null
+  const authority = /^https?:\/\/([^/@*]+)(?:\/|$)/i.exec(value)?.at(1)
+  if (!authority || authority.endsWith(":")) return null
+  return URL.parse(value)
+}
+
+function category(layer: PolicyBlock, origin: PolicyTool) {
+  if (origin.kind === "custom") {
+    const block = layer.custom_tools
+    if (!block) return mark(undefined)
+    const rule = block.rules.findLast(
+      (rule) => (!rule.source || rule.source === origin.source) && glob(origin.key, rule.pattern),
+    )
+    return rule
+      ? mark(rule.action, { reason: "rule", subject: "tool" })
+      : mark(block.fallback, { reason: "fallback", subject: "tool" })
+  }
+  const block = layer.mcp_tools
+  if (!block) return mark(undefined)
+  const url = endpoint(origin.url)
+  const rule = block.rules.findLast((rule) => {
+    if (!glob(origin.key, rule.pattern)) return false
+    if (!rule.server) return true
+    if (!url) return false
+    const pattern = new URL(rule.server.url)
+    return url.origin === pattern.origin && glob(url.pathname, pattern.pathname)
+  })
+  return rule
+    ? mark(rule.action, { reason: "rule", subject: "tool" })
+    : mark(block.fallback, { reason: "fallback", subject: "tool" })
+}
+
+function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefined): PolicyDecision {
+  if (!block) return mark(undefined)
+  if (!shell || shell.kind === "unsupported") return mark("deny", { reason: "shell", subject: "shell" })
+  if (!block.allowed_shells.includes(shell.kind)) return mark("deny", { reason: "shell", subject: "shell" })
+  const uncertain = shell.uncertain || !shell.commands.length
+  const decisions = shell.commands.map((command) => {
+    const input = command.replaceAll("\\", "/")
+    const action = (text: string, fold: number) =>
+      evaluate(
+        block.rules,
+        text,
+        (value, pattern) => glob(value, pattern.replaceAll("\\", "/"), fold),
+        undefined,
+        "command",
+      )
+    const fallback = () => mark(block.fallback, { reason: "fallback", subject: "command" })
+    if (shell.kind !== "powershell") {
+      const result = action(input, 0)
+      return result.action === undefined ? fallback() : result
+    }
+    const name = command.match(/^\S+/)?.at(0) ?? ""
+    const names = spellings(name, shell.edition)
+    if (names) {
+      // Each spelling has its own last match. An unmatched sibling must not
+      // introduce a fallback that overrides an explicit rule.
+      const args = input.slice(name.length)
+      const result = names.reduce<PolicyDecision>((value, key) => {
+        // Native targets of one-way aliases (e.g. Unix md -> mkdir) are not indexed.
+        const fold = spellings(key, shell.edition) ? key.length : 0
+        return merge(value, action(key.replaceAll("\\", "/") + args, fold))
+      }, mark(undefined))
+      return result.action === undefined ? fallback() : result
+    }
+    const direct = action(input, 0)
+    const literal = direct.action === undefined ? fallback() : direct
+    if (!/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+$/i.test(name)) return literal
+    // An unknown Verb-Noun may be a case-sensitive native executable or a cmdlet.
+    // Neither interpretation may grant access that the other would refuse.
+    const folded = action(input, name.length)
+    return merge(literal, folded.action === undefined ? fallback() : folded)
+  })
+  const result = decisions.reduce<PolicyDecision>((value, next) => merge(value, next), mark(undefined))
+  if (!uncertain)
+    return result.action === undefined ? mark(block.fallback, { reason: "fallback", subject: "command" }) : result
+  if (result.action === "deny") return result
+  if (block.fallback === "deny") return mark("deny", { reason: "fallback", subject: "command" })
+  return mark("ask")
+}
+
+export function detail(
+  policy: MemberPolicy,
+  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell; origins?: readonly PolicyTool[] },
+  match: Match,
+): PolicyDecision {
+  if (!policy.managed) return mark(undefined)
+  const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
+  function exact(layer: PolicyBlock, key: string) {
+    const tool = layer.tools && Object.hasOwn(layer.tools, key) ? layer.tools[key] : undefined
+    if (typeof tool === "string") return mark(tool, { reason: "rule", subject: "tool" })
+    if (typeof tool === "object") {
+      if (!resources.length) return mark(tool.fallback, { reason: "fallback", subject: "tool" })
+      return resources.reduce(
+        (decision, path) => merge(decision, evaluate(tool.rules, path, match, tool.fallback, "tool")),
+        mark(undefined),
+      )
+    }
+    return mark(undefined)
+  }
+  return (policy.policy.agent_permissions?.layers ?? []).reduce((decision, layer) => {
+    const tool = merge(decision, exact(layer, input.tool))
+    const shell = input.tool === "bash" ? merge(tool, shellDecision(layer.shell, input.shell)) : tool
+    return (input.origins ?? []).reduce((decision, origin) => {
+      const result = merge(decision, category(layer, origin))
+      // A custom registration can also have a grouped permission (e.g. write -> edit).
+      return origin.kind === "custom" && origin.key !== input.tool ? merge(result, exact(layer, origin.key)) : result
+    }, shell)
+  }, mark(undefined))
 }
 
 export function decide(
   policy: MemberPolicy,
-  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
+  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell; origins?: readonly PolicyTool[] },
   match: Match,
 ): PolicyAction | undefined {
-  if (!policy.managed) return undefined
-  const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
-  let decision: PolicyAction | undefined
-  for (const layer of policy.policy.agent_permissions?.layers ?? []) {
-    const tool = layer.tools && Object.hasOwn(layer.tools, input.tool) ? layer.tools[input.tool] : undefined
-    if (typeof tool === "string") decision = restrict(decision, tool)
-    if (typeof tool === "object") {
-      if (!resources.length) decision = restrict(decision, tool.fallback)
-      for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
-    }
-    if (input.tool === "bash" && layer.shell) {
-      const shell = input.shell
-      if (!shell || shell.kind === "unsupported") return "deny"
-      const profile = layer.shell[shell.kind]
-      if (!profile) return "deny"
-      const matcher: Match = shell.kind === "powershell" ? (input, pattern) => powershell(input, pattern, match) : match
-      if (shell.uncertain || !shell.commands.length) decision = restrict(decision, profile.fallback)
-      for (const cmd of shell.commands)
-        decision = restrict(decision, evaluate(profile.rules, cmd, matcher, profile.fallback))
-    }
-    if (decision === "deny") return decision
-  }
-  return decision
+  return detail(policy, input, match).action
 }
 
 export function unrestricted(policy: MemberPolicy): boolean {
@@ -185,12 +358,28 @@ const unavailable = (reason: Extract<PolicyResult, { status: "unavailable" }>["r
   reason,
 })
 
-function future(value: unknown, path: PropertyKey[]) {
+function incompatible(value: unknown, path: PropertyKey[], expected: number) {
   const version = path.reduce(
     (value, key) => (typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined),
     value,
   )
-  return typeof version === "number" && Number.isInteger(version) && version > 1
+  return typeof version === "number" && Number.isInteger(version) && version !== expected
+}
+
+function parse(text: string): unknown {
+  const data: unknown = JSON.parse(text)
+  // JSON.parse validates syntax, but overwrites duplicates. Track keys per object in the original text.
+  const objects: Set<string>[] = []
+  for (const [token, property] of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}]/g)) {
+    if (token === "{") objects.push(new Set())
+    if (token === "}") objects.pop()
+    if (!property) continue
+    const keys = objects.at(-1)
+    const key: unknown = JSON.parse(token.slice(0, -property.length))
+    if (!keys || typeof key !== "string" || keys.has(key)) return undefined
+    keys.add(key)
+  }
+  return data
 }
 
 export function createPolicyClient(opts: Options = {}) {
@@ -267,11 +456,18 @@ export function createPolicyClient(opts: Options = {}) {
           void response.body?.cancel().catch(() => undefined)
           return undefined
         }
-        const data = await readBoundedJson(response, BYTES)
-        if (future(data, ["schema_version"])) return "unsupported-version"
+        const data = await readBoundedJson(response, BYTES, parse)
+        const managed = data !== null && typeof data === "object" ? Reflect.get(data, "managed") : undefined
+        if (typeof managed === "boolean" && incompatible(data, ["schema_version"], managed ? VERSION : 1)) {
+          return "unsupported-version"
+        }
         const parsed = MemberPolicySchema.safeParse(data)
         if (!parsed.success) {
-          if (parsed.error.issues.some(({ path }) => path.at(-1) === "schema_version" && future(data, path))) {
+          if (
+            parsed.error.issues.some(
+              ({ path }) => path.length > 1 && path.at(-1) === "schema_version" && incompatible(data, path, VERSION),
+            )
+          ) {
             return "unsupported-version"
           }
           return undefined

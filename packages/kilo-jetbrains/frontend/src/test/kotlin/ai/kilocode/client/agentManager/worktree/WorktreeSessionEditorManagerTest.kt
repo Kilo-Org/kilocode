@@ -199,7 +199,7 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         rpc.session = session("ses_intended", updated = 1.0)
         val payload = PendingPrompt("fix this checkout", "plan", "kilo", "gpt-5", "high")
         edt {
-            controller.onSelect = { id ->
+            controller.onSelect = { id, _ ->
                 if (!controller.isPending(id)) {
                     assertEquals(checkout.id, id)
                     assertEquals(payload, service<PendingWorktreePrompt>().peek(checkout.path)?.prompt)
@@ -360,10 +360,8 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         val sending = CompletableDeferred<Unit>()
         rpc.historyGate = gate
         val api = object : KiloSessionRpcApi by rpc {
-            override suspend fun prompt(id: String, directory: String, prompt: PromptDto) {
-                rpc.prompt(id, directory, prompt)
-                sending.complete(Unit)
-            }
+            override suspend fun prompt(id: String, directory: String, prompt: PromptDto) =
+                rpc.prompt(id, directory, prompt).also { sending.complete(Unit) }
         }
         sessions = KiloSessionService(project, coroutines.scope, api)
         rpc.listed += rpc.session
@@ -1970,10 +1968,8 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
     private fun missing(gone: String, sent: CompletableDeferred<Unit>? = null) {
         rpc.missing += gone
         val api = object : KiloSessionRpcApi by rpc {
-            override suspend fun prompt(id: String, directory: String, prompt: PromptDto) {
-                rpc.prompt(id, directory, prompt)
-                sent?.complete(Unit)
-            }
+            override suspend fun prompt(id: String, directory: String, prompt: PromptDto) =
+                rpc.prompt(id, directory, prompt).also { sent?.complete(Unit) }
         }
         sessions = KiloSessionService(project, coroutines.scope, api)
     }

@@ -2,6 +2,7 @@ import type { Argv } from "yargs"
 import * as Log from "@opencode-ai/core/util/log"
 import { InstallationBuildKind, InstallationVersion } from "@opencode-ai/core/installation/version"
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
+import { KiloMoved } from "@/kilocode/cli/moved"
 import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
 import {
@@ -11,6 +12,7 @@ import {
   DaemonCommand,
   DevAliasCommand,
   DevSetupCommand,
+  KiloAccountCommand,
   KiloConsoleCommand,
   ProfileCommand,
   PtySmokeCommand,
@@ -43,6 +45,7 @@ export namespace KiloCli {
   // upstream merges that add or remove commands keep working without touching this file.
   export function register<T>(cli: Argv<T>): Argv<T> {
     cli
+      .command(KiloAccountCommand)
       .command(KiloConsoleCommand)
       .command(CloudCommand)
       .command(RollCallCommand)
@@ -61,6 +64,12 @@ export namespace KiloCli {
     return cli
   }
 
+  // Exits with KiloMoved.CODE once Kilo v2 has taken over this machine. bootstrap() calls it
+  // for every yargs command; index.ts calls it for `kilo account`, which returns before yargs.
+  export function moved() {
+    KiloMoved.check()
+  }
+
   export async function runner() {
     if (!process.argv.includes("__background-process-runner")) return false
     return (await import("@/kilocode/background-process/runner")).BackgroundProcessRunner.maybe()
@@ -71,6 +80,14 @@ export namespace KiloCli {
   export async function bootstrap(opts: { [key: string]: unknown }): Promise<void> {
     info = opts.help === true || opts.version === true
     if (info) return
+    // Before anything that writes Kilo files: once Kilo v2 has taken over this machine,
+    // the v1 CLI must not open kilo.db or migrate legacy storage. `kilo help` only prints, so
+    // after a move it skips the rest of bootstrap like --help instead of stopping.
+    if (Array.isArray(opts._) && opts._[0] === "help" && KiloMoved.detect()) {
+      info = true
+      return
+    }
+    moved()
     narrow = workerTui(opts)
 
     const { KiloLog } = await import("@/kilocode/log")

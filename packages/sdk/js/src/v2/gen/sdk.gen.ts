@@ -250,8 +250,14 @@ import type {
   KiloModesResponses,
   KiloNotificationsErrors,
   KiloNotificationsResponses,
+  KiloOrganizationCancelErrors,
+  KiloOrganizationCancelResponses,
+  KiloOrganizationCompleteErrors,
+  KiloOrganizationCompleteResponses,
   KiloOrganizationSetErrors,
   KiloOrganizationSetResponses,
+  KiloOrganizationStartErrors,
+  KiloOrganizationStartResponses,
   KiloProfileErrors,
   KiloProfileResponses,
   LocationRef,
@@ -450,6 +456,8 @@ import type {
   SessionHostGetWorkspaceStatusResponses,
   SessionHostListErrors,
   SessionHostListResponses,
+  SessionHostListWorkspaceEnvironmentsErrors,
+  SessionHostListWorkspaceEnvironmentsResponses,
   SessionHostListWorkspaceProfilesErrors,
   SessionHostListWorkspaceProfilesResponses,
   SessionHostListWorkspaceRepositoriesErrors,
@@ -6894,6 +6902,8 @@ export class CommitMessage extends HeyApiClient {
       selectedFiles?: Array<string>
       previousMessage?: string
       language?: string
+      providerID?: string
+      modelID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -6908,6 +6918,8 @@ export class CommitMessage extends HeyApiClient {
             { in: "body", key: "selectedFiles" },
             { in: "body", key: "previousMessage" },
             { in: "body", key: "language" },
+            { in: "body", key: "providerID" },
+            { in: "body", key: "modelID" },
           ],
         },
       ],
@@ -7259,6 +7271,44 @@ export class Models extends HeyApiClient {
 
 export class Organization extends HeyApiClient {
   /**
+   * Cancel a Kilo policy organization switch
+   *
+   * Cancel the pending policy organization switch, or only attemptID when given.
+   */
+  public cancel<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      scope?: "policy"
+      attemptID?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
+            { in: "query", key: "attemptID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<
+      KiloOrganizationCancelResponses,
+      KiloOrganizationCancelErrors,
+      ThrowOnError
+    >({
+      url: "/kilo/organization",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
    * Update Kilo Gateway organization
    *
    * Switch the Gateway organization in legacy mode, or select a local policy organization with scope=policy in managed mode.
@@ -7297,6 +7347,94 @@ export class Organization extends HeyApiClient {
         },
       },
     )
+  }
+
+  /**
+   * Start a Kilo policy organization switch
+   *
+   * Select a local policy organization with scope=policy. Completes at once when no consent is needed; otherwise returns the browser or device challenge and keeps the switch running for kilo.organization.complete.
+   */
+  public start<ThrowOnError extends boolean = false>(
+    parameters: {
+      directory?: string
+      workspace?: string
+      scope?: "policy"
+      organizationId: string | null
+      flow?: "auto" | "browser" | "device"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
+            { in: "body", key: "organizationId" },
+            { in: "body", key: "flow" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      KiloOrganizationStartResponses,
+      KiloOrganizationStartErrors,
+      ThrowOnError
+    >({
+      url: "/kilo/organization/start",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Complete a Kilo policy organization switch
+   *
+   * Wait for the switch kilo.organization.start returned as pending. Disconnecting cancels the switch.
+   */
+  public complete<ThrowOnError extends boolean = false>(
+    parameters: {
+      directory?: string
+      workspace?: string
+      scope?: "policy"
+      attemptID: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
+            { in: "body", key: "attemptID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      KiloOrganizationCompleteResponses,
+      KiloOrganizationCompleteErrors,
+      ThrowOnError
+    >({
+      url: "/kilo/organization/complete",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
   }
 }
 
@@ -9920,7 +10058,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * Create a hosted workspace
    *
-   * Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
+   * Create a hosted workspace and, optionally, its initial turn, explicit profile, saved environment, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty additional repository selection, send the organization and integrationID from the repository catalog; an environment cannot be combined with additional repositories. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
    */
   public createWorkspace<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -10035,6 +10173,44 @@ export class SessionHost extends HeyApiClient {
       ThrowOnError
     >({
       url: "/kilocode/session-host/workspace/repositories",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * List compatible saved workspace environments
+   *
+   * Passively list display-safe saved environments compatible with the selected personal or organization scope and primary repository. An unsupported, stale, or unauthorized contract fails closed without returning environment configuration or changing Cloud state.
+   */
+  public listWorkspaceEnvironments<ThrowOnError extends boolean = false>(
+    parameters: {
+      organizationID?: string
+      personal?: "true"
+      primaryRepo: string
+      page?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
+            { in: "query", key: "primaryRepo" },
+            { in: "query", key: "page" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionHostListWorkspaceEnvironmentsResponses,
+      SessionHostListWorkspaceEnvironmentsErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-host/workspace/environments",
       ...options,
       ...params,
     })

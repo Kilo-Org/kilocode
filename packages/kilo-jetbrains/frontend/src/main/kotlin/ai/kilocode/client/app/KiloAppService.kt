@@ -2,12 +2,17 @@
 
 package ai.kilocode.client.app
 
+import ai.kilocode.client.KiloNotifications
+import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.settings.profile.organizationRefusal
+import ai.kilocode.client.util.webUrl
 import ai.kilocode.rpc.KiloAppRpcApi
 import ai.kilocode.rpc.dto.ConfigPatchDto
 import ai.kilocode.rpc.dto.DeviceAuthDto
 import ai.kilocode.rpc.dto.HealthDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.LogConfigDto
 import ai.kilocode.rpc.dto.LogFileDto
 import ai.kilocode.rpc.dto.ModelFavoriteUpdateDto
@@ -23,20 +28,29 @@ import ai.kilocode.rpc.dto.SpeechModelDto
 import ai.kilocode.rpc.dto.SpeechRequestDto
 import ai.kilocode.log.KiloLog
 import ai.kilocode.client.settings.KiloLogSettingsService
+import com.intellij.ide.BrowserUtil
+import com.intellij.notification.Notification
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.xml.util.XmlStringUtil
 import fleet.rpc.client.durable
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * App-level frontend service for Kilo Core interaction.
@@ -595,7 +609,80 @@ class KiloAppService internal constructor(
      * The result carries the account, a definitive signed-out answer, or the reason the follow-up
      * profile read did not complete. A thrown failure is the account step itself failing.
      */
-    suspend fun setOrganization(organizationId: String?): ProfileSyncDto = call { setOrganization(organizationId) }
+    suspend fun setOrganization(organizationId: String?): ProfileSyncDto {
+        var notice: Notification? = null
+        return try {
+            val result = call {
+                setOrganization(organizationId).onEach { step ->
+                    val challenge = step.challenge ?: return@onEach
+                    val id = challenge.attemptID
+                    if (id.isNullOrBlank()) throw InvalidConsent(KiloBundle.message("profile.switch.invalid"))
+                    if (challenge.code != null && !webUrl(challenge.verificationUrl)) {
+                        withContext(NonCancellable) { cancelConsent(id) }
+                        throw InvalidConsent(KiloBundle.message("profile.switch.invalidUrl"))
+                    }
+                    withContext(Dispatchers.Main) {
+                        notice?.expire()
+                        notice = consent(challenge, id)
+                    }
+                }.last()
+            }
+            val error = result.error?.takeIf { it.resource == "organization" }
+            val detail = error?.detail.orEmpty().trim()
+            // Reauthorizing the current organization has its own guidance when Core supplies no detail.
+            val renewal = organizationId != null && organizationId == state.value.profile?.currentOrgId
+            if (error == null || (renewal && detail.isEmpty())) return result
+            result.copy(error = error.copy(detail = organizationRefusal(detail)))
+        } catch (e: InvalidConsent) {
+            ProfileSyncDto(error = LoadErrorDto("organization", detail = e.message))
+        } finally {
+            notice?.let { withContext(NonCancellable + Dispatchers.Main) { it.expire() } }
+        }
+    }
+
+    // Stop collection before Core waits for approval, without signalling a second cancellation to the backend.
+    private class InvalidConsent(message: String) : Exception(message)
+
+    private suspend fun cancelConsent(id: String): Boolean = runCatching {
+        // Bound the RPC as well as the backend request: a split-mode reconnect can otherwise wait indefinitely.
+        withTimeoutOrNull(5.seconds) { call { cancelOrganization(id) } } == true
+    }.getOrElse { err ->
+        if (err !is Exception || err is CancellationException) throw err
+        LOG.warn("Organization cancellation failed: ${err::class.simpleName}")
+        false
+    }
+
+    @RequiresEdt
+    private fun consent(challenge: DeviceAuthDto, id: String): Notification {
+        val message = challenge.code?.let { code ->
+            BrowserUtil.browse(challenge.verificationUrl.trim())
+            KiloBundle.message("profile.switch.device", XmlStringUtil.escapeString(code))
+        } ?: KiloBundle.message("profile.switch.browser")
+        var job: Job? = null
+        var warning: Notification? = null
+        return KiloNotifications.pending(
+            null, KiloBundle.message("profile.switchingAccount"), message, KiloBundle.message("session.action.cancel"),
+        ) { prompt ->
+            if (job?.isActive == true) return@pending
+            warning?.expire()
+            job = cs.launch {
+                val cancelled = cancelConsent(id)
+                withContext(Dispatchers.Main) {
+                    if (prompt.isExpired) return@withContext
+                    job = null
+                    if (cancelled) {
+                        prompt.expire()
+                        return@withContext
+                    }
+                    warning = KiloNotifications.warning(null, KiloBundle.message("profile.switch.cancelFailed"))
+                        .setRemoveWhenExpired(true)
+                }
+            }
+        }.whenExpired {
+            job?.cancel()
+            warning?.expire()
+        }
+    }
 
     /**
      * Collect app state changes and invoke [fn] for each update.

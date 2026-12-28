@@ -569,7 +569,7 @@ internal suspend fun awaitReady(
                 "CLI process exited with code $value before announcing a port"
             }
             log.warn("$msg: $details")
-            complete(CliServer.State.Error(msg, details.ifEmpty { null }))
+            complete(CliServer.State.Error(msg, details.ifEmpty { null }, value))
         }.onFailure { err ->
             if (!timed.get()) {
                 log.warn("CLI stdout reader failed", err)

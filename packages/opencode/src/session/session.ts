@@ -46,7 +46,7 @@ import * as SessionVisibility from "@/kilocode/session/visibility"
 import * as SessionBilling from "@/kilocode/session/execution"
 import * as OptionalTelemetry from "@/kilocode/telemetry"
 import type { AccountContextError } from "@/kilocode/permission/account-context-wire"
-import type { WorkBinding } from "@/kilocode/permission/managed-context"
+import type { SessionBinding } from "@/kilocode/permission/managed-context"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import { Storage } from "@/storage/storage"
@@ -520,11 +520,11 @@ export type NotFound = NotFoundError
 export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<Info[]>
   readonly observeUsageScope: (id: SessionID) => Effect.Effect<void> // kilocode_change
-  readonly admit: (id: SessionID) => Effect.Effect<WorkBinding | null, AccountContextError> // kilocode_change
+  readonly admit: (id: SessionID) => Effect.Effect<SessionBinding | null, AccountContextError> // kilocode_change
   // kilocode_change start - capture optional telemetry only for admitted work
   readonly telemetry: (
     id: SessionID,
-    binding: WorkBinding | null,
+    binding: SessionBinding | null,
     rev: string | undefined,
   ) => ReturnType<typeof OptionalTelemetry.turn>
   // kilocode_change end

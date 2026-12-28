@@ -32,8 +32,8 @@ Some capabilities rely on tools already installed on your system:
 
 Kilo Desktop checks for updates on its own, and you can check anytime with **Check for updates** in [Settings → About](/docs/desktop/settings/general#about).
 
-- **macOS and Windows** — updates download in the background. When one is ready, select **Restart to update** in the sidebar or in **About** to install it.
-- **Linux** — Kilo Desktop checks for updates but doesn't install them. When one is available, the sidebar shows **Update available** and **About** shows a **Download** button that opens the new package in your browser, in the format you installed (`.deb` or `.rpm`). Install it with your package manager.
+- **macOS and Windows** — updates download in the background. When one is ready, select **Restart** on the **Update ready** card in the sidebar, or **Restart to update** in **About**, to install it.
+- **Linux** — Kilo Desktop checks for updates but doesn't install them. When one is available, the sidebar shows **Update available** with an **Update** button that opens **About**, where a **Download** button opens the new package in your browser, in the format you installed (`.deb` or `.rpm`). Install it with your package manager.
 
 ## After installing
 

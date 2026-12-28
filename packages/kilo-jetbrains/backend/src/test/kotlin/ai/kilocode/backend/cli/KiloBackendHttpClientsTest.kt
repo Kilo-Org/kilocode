@@ -1,7 +1,11 @@
 package ai.kilocode.backend.cli
 
 import ai.kilocode.backend.cli.KiloBackendHttpClients
+import ai.kilocode.backend.testing.MockCliServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -31,6 +35,74 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class KiloBackendHttpClientsTest {
+
+    @Test
+    fun `cancelling a policy lookup cancels the in-flight HTTP call before the server answers`() = runBlocking {
+        val server = MockCliServer()
+        val gate = CountDownLatch(1)
+        server.responseGate = gate
+        val port = server.start()
+        val http = KiloBackendHttpClients.api("test")
+        try {
+            val job = launch(Dispatchers.IO) { policy(http, port, "/test") }
+            assertTrue(server.awaitRequestCount("/permission/policy", 1))
+            val call = http.dispatcher.runningCalls().single()
+            withTimeout(3_000) { job.cancelAndJoin() }
+            assertTrue(call.isCanceled())
+        } finally {
+            gate.countDown()
+            KiloBackendHttpClients.shutdown(http)
+            server.close()
+        }
+    }
+
+    @Test
+    fun `cancelling a policy lookup interrupts a stalled response body`() = runBlocking {
+        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val headers = CompletableDeferred<Unit>()
+        val closed = CompletableDeferred<Unit>()
+        val held = AtomicReference<java.net.Socket?>()
+        thread(isDaemon = true) {
+            runCatching {
+                val socket = server.accept()
+                held.set(socket)
+                val input = socket.getInputStream().bufferedReader()
+                while (true) {
+                    val line = input.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
+                socket.getOutputStream().apply {
+                    write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 64\r\n\r\n{\"status\":".toByteArray())
+                    flush()
+                }
+                headers.complete(Unit)
+                val eof = try {
+                    socket.getInputStream().read()
+                } catch (_: IOException) {
+                    -1
+                }
+                if (eof == -1) closed.complete(Unit)
+            }
+        }
+        val http = KiloBackendHttpClients.api("test")
+        val reading = CompletableDeferred<Unit>()
+        KiloBackendHttpClients.beforeBodyRead = { reading.complete(Unit) }
+        val job = launch(Dispatchers.IO) { policy(http, server.localPort, "/test") }
+        try {
+            withTimeout(10_000) { headers.await() }
+            withTimeout(10_000) { reading.await() }
+            withTimeout(3_000) { job.cancelAndJoin() }
+            assertTrue(job.isCancelled)
+            withTimeout(10_000) { closed.await() }
+        } finally {
+            KiloBackendHttpClients.beforeBodyRead = null
+            job.cancel()
+            KiloBackendHttpClients.shutdown(http)
+            held.get()?.close()
+            server.close()
+        }
+        Unit
+    }
 
     @Test
     fun `api client sends correct basic auth header`() {

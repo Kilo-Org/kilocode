@@ -17,7 +17,16 @@ Review and accept Kilo's [terms of service](https://kilo.ai/terms). You need to 
 
 ### 2. Connect to Kilo
 
-Sign in to your **Kilo account** to use frontier models, credits, and organization settings through the [Kilo Gateway](/docs/gateway). You can skip this step and connect later from [Settings](/docs/desktop/settings/ai#ai-providers). 
+Sign in to your **Kilo account** to use frontier models, credits, and organization settings through the [Kilo Gateway](/docs/gateway). You can skip this step and connect later from [Settings](/docs/desktop/settings/ai#ai-providers).
+
+Sign-in isn't complete until the account profile loads and organization access is ready. **Continue** is held while organization authorization is required, organization access is blocked, organization context is unavailable, or organization loading fails, so you can't continue onboarding with an account that can't run requests.
+
+- **Organization authorization required** — If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo prompts you to authorize it. By default, Kilo opens your browser to approve access through a loopback redirect. While it waits, the prompt shows **Copy link**, **Open browser**, and **Cancel**, with no confirmation code. If the browser can't reach the loopback redirect, Kilo falls back to a device code and shows the confirmation code, copy controls, a countdown, and **Cancel** until you approve it in your browser.
+- **Organization access blocked** — If the selected organization's access is blocked, Kilo shows a blocked access message and **Continue** stays unavailable.
+- **Organization context unavailable** — If Kilo can't load your organization context, select **Retry** to try again. You can also retry when loading fails.
+- **Loading fails** — If loading your profile or organization context fails, **Continue** stays unavailable until a retry succeeds.
+
+**Skip** remains available while authorization isn't ready, so you can finish setup without a Kilo account and connect later.
 
 {% callout type="note" %}
 A Kilo account is also required to use [conda environments](/docs/desktop/features/environments) and [notebooks](/docs/desktop/features/notebooks). You can sign in during onboarding or later from the **Account** section in [Settings](/docs/desktop/settings/general#account).
@@ -25,7 +34,7 @@ A Kilo account is also required to use [conda environments](/docs/desktop/featur
 
 ### 3. Choose an autonomy level
 
-Choose **High autonomy** to leave existing permission overrides unchanged and otherwise use Kilo's defaults, or **Review first** to add permission prompts for file edits and commands. High autonomy isn't auto-approve: the separate **Approval mode** control determines how permission requests are answered.
+Choose **High autonomy** to leave existing permission overrides unchanged and otherwise use Kilo's defaults, or **Review first** to add permission prompts for file edits and commands, including commands that read `.env` files or print environment variables. High autonomy isn't auto-approve: the separate **Approval mode** control determines how permission requests are answered.
 
 ### 4. Create a workspace
 
@@ -91,16 +100,16 @@ Open Settings with the {% svgIcon src="/docs/img/desktop/settings.svg" /%} gear 
 
 ## Chat with the agent
 
-The rest of the window is where you chat with the agent. Type a message, use `@` to mention workspace files, or `/` to run a command. Type `/compact` between turns to summarize the chat so far and free up context. Code blocks in the agent's replies are syntax-highlighted and follow your light or dark theme.
+The rest of the window is where you chat with the agent. Type a message, use `@` to mention workspace files, or `/` to run a command. Type `/compact` between turns to summarize the chat so far and free up context. Kilo Desktop also compacts automatically when the conversation's context is nearly full or reaches the model's context limit. When compaction runs, a **Conversation summarized** card in the chat says why it ran, shows which recent messages were kept word for word, and lets you toggle the full summary with **Show summary** and **Hide summary**. Code blocks in the agent's replies are syntax-highlighted and follow your light or dark theme.
 
 ### Input controls
 
 The controls around the input let you:
 
 - **Add an attachment** with the **+** button.
-- **Choose an agent** to set how it approaches your request. Pick a default agent — Code, Plan, Ask, or Debug — or a custom agent you've configured. See [Using agents](/docs/code-with-ai/agents/using-agents) for what each one does.
+- **Choose an agent** to set how it approaches your request. Pick a default agent — Code, Plan, Ask, or Debug — or a custom agent you've configured. The picker includes custom agents defined for the active workspace, and new chats start on the workspace's `default_agent` when it names a selectable agent. The agent also loads instructions from `~/.config/kilo/AGENTS.md` (read on every turn, so changes apply without restarting) and from `AGENTS.md` files in the workspace. See [Using agents](/docs/code-with-ai/agents/using-agents) for what each one does and [AGENTS.md](/docs/customize/agents-md) for writing instructions.
 - **Approval mode** controls how permission requests are answered. **Manually approve** leaves them for you; **Automatically approve** answers them for you, except requests that still require human approval.
-- **Pick a model** for the chat. The available models depend on how you're signed in and which providers you've connected. The list can include [Kilo Gateway](/docs/gateway) models, provider models you've added, or a [local model](/docs/desktop/features/local-inference) you've added. The picker labels free models **Free** and models that use your own API key **BYOK**. Use the filter to show only free models. Free models may use your data for training; see [Privacy](/docs/desktop/settings/general#privacy). Each chat keeps its own model and effort. New chats start with the model you last picked for a new chat.
+- **Pick a model** for the chat. The available models depend on how you're signed in and which providers you've connected. The list can include [Kilo Gateway](/docs/gateway) models, provider models you've added, or a [local model](/docs/desktop/features/local-inference) you've added. The picker labels free models **Free** and models that use your own API key **BYOK**. Select the {% svgIcon src="/docs/img/desktop/info.svg" /%} info button next to a model to see its details, such as pricing and context window; for models that don't come through the Kilo Gateway, such as local models or providers you've added, it also shows the model ID with **Copy**. Use the filter to show only free models. Free models may use your data for training; see [Privacy](/docs/desktop/settings/general#privacy). Each chat keeps its own model and effort. New chats start with the model you last picked for a new chat.
 
 Below the input, an open chat shows where its changes go: **Local** or the name of its worktree. You choose this when you [start the session](#start-a-session).
 
@@ -110,7 +119,7 @@ Enter your message and send it to start the conversation. See [What you can ask]
 
 Enter sends by default; you can switch to ⌘↩ (macOS) or Ctrl+Enter (Windows/Linux) in [Shortcuts](/docs/desktop/settings/general#shortcuts).
 
-While the agent is working, you can keep typing and select **Queue** (or press your send key) to line up your next message. Queued messages appear above the input and are sent one at a time when the agent finishes. Select **Send now** on a queued message to stop the agent's current turn and send that message next. **Stop generating** pauses the queue. Queued messages and anything you've typed but not sent stay with the session when you switch sessions, move a tab into its own window, or reload the window. They're cleared when you quit Kilo Desktop.
+While the agent is working, you can keep typing and select **Queue** (or press your send key) to line up your next message. Queued messages appear above the input and are sent one at a time when the agent finishes. Select **Send now** on a queued message to stop the agent's current turn and send that message next. **Stop generating** stops the response and all running subagents, and pauses the queue. Queued messages and anything you've typed but not sent stay with the session when you switch sessions, move a tab into its own window, or reload the window. They're cleared when you quit Kilo Desktop.
 
 Hover a queued message for more controls:
 
@@ -173,7 +182,7 @@ Then, pick a tab to open in it:
 
 - **Agent** — start another chat in the same session.
 - **[Terminal](/docs/desktop/features/terminal)** — run commands in an interactive shell.
-- **[Changes](/docs/desktop/features/git)** — review uncommitted git changes.
+- **[Changes](/docs/desktop/features/git)** — review uncommitted changes or the commits on your branch.
 - **[Notebook](/docs/desktop/features/notebooks)** — analyze data in an interactive Python notebook. Requires a Kilo account; the entry stays grayed out until you sign in.
 - **[Browser](/docs/desktop/features/browser)** — open web pages without leaving the app.
 - **[Files](/docs/desktop/features/files)** — browse and edit files in the workspace.
@@ -193,6 +202,25 @@ By default, each tab group you open is added next to the others, and the tab gro
 Select {% svgIcon src="/docs/img/desktop/bot.svg" /%} **Agents** at the top right of a session to see its chats. **Open** lists chats that have a tab; select one to jump to it, or to its window if you popped it out. **Closed** lists chats whose tab you closed; select one to reopen it as a tab. Select **New agent** to start another chat.
 
 A tab's icon shows its status: pulsing blue while it works, amber when it needs you, and a yellow dot when it has finished while you were looking elsewhere.
+
+### Agent-opened tabs
+
+The agent can open other agent tabs in the current session without you opening them yourself:
+
+- **Open an agent tab without starting work** — the agent can open a new agent tab with an empty input, or with a draft message already in the input. The tab opens in a new side-by-side tab group by default, or as a tab in the active group.
+- **Start a peer agent tab** — the agent can ask to open and immediately start another agent tab with an initial prompt. Kilo Desktop asks for approval first. The approval card shows the proposed tab's initial prompt and where it will open (a new side-by-side tab group by default, or a tab in the active group). Select **Approve** to start it or **Cancel** to decline.
+
+Opening an agent tab doesn't move focus away from the chat you're working in by default. Use **Focus tab** to jump to the new agent tab. Each chat has a limit on how many agent tabs can be active at once, and the agent can't open more until you close one. Subagents and peer-agent tabs can't open or start further agent tabs.
+
+### Subagents
+
+When the agent delegates part of a task, each delegation row in the chat represents a subagent. Select a delegation row to open a live, read-only **Subagent** pane in a tab titled with the task. The pane shows the subagent's conversation and the prompt the subagent is waiting on, and reports when the conversation cannot be restored.
+
+Above the message box, the **Subagents** strip shows how many subagents are running. Select it to jump to the first running subagent's row, even if that row is scrolled away or folded.
+
+Stop a single subagent and any subagents it started from its delegation row. **Stop generating** stops the response and all running subagents.
+
+Permission and question prompts raised by a subagent are labeled with the subagent's task. Answer them in the chat's message box or in the subagent's pane.
 
 ### Save and reuse layouts
 

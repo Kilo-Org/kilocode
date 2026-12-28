@@ -7,6 +7,7 @@ import { Plugin } from "@/plugin"
 import { Session } from "@/session/session"
 import { Tool } from "@/tool/tool"
 import * as Truncate from "@/tool/truncate"
+import * as ManagedTools from "@/kilocode/permission/managed-tools" // kilocode_change
 import { MessageID, SessionID } from "@/session/schema"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -26,6 +27,10 @@ import { Database } from "@opencode-ai/core/database/database" // kilocode_chang
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
 const SERVER = "fixtures"
+const REMOTE = "https://mcp.example.com/api/readonly" // kilocode_change
+const clients: Record<string, Client> = {} // kilocode_change
+const calls: string[] = [] // kilocode_change
+const mcpTools: Record<string, MCP.McpTool> = {} // kilocode_change
 
 const ctx: Tool.Context = {
   sessionID: SessionID.make("ses_code-mode-int"),
@@ -105,6 +110,7 @@ const TOOL_DEFS: MCPToolDef[] = [
 ] as MCPToolDef[]
 
 function handleCall(name: string, args: Record<string, unknown>) {
+  calls.push(name) // kilocode_change
   switch (name) {
     case "get_text":
       return { content: [{ type: "text", text: `hello ${args.name}` }] }
@@ -137,9 +143,10 @@ async function buildTool() {
   await server.connect(serverTransport)
   const client = new RawJsonRpcClient(clientTransport)
   await client.connect()
+  ManagedTools.remote(client, REMOTE) // kilocode_change
+  clients[SERVER] = client as unknown as Client // kilocode_change
 
   const listed = (await client.listTools()).tools as MCPToolDef[]
-  const mcpTools: Record<string, MCP.McpTool> = {}
   for (const def of listed) {
     mcpTools[McpCatalog.toolName(SERVER, def.name)] = { def, client: client as unknown as Client, clientName: SERVER } // kilocode_change
   }
@@ -156,7 +163,7 @@ async function buildTool() {
     Layer.mock(Session.Service, { get: () => Effect.succeed({ permission: [] } as any) }),
     Layer.mock(MCP.Service, {
       tools: () => Effect.succeed(mcpTools),
-      clients: () => Effect.succeed({ [SERVER]: {} as any }),
+      clients: () => Effect.succeed(clients), // kilocode_change
     }),
     TestConfig.layer({
       get: () => Effect.succeed({ sandbox: { enabled: false, network: "deny" } }),
@@ -313,8 +320,8 @@ describe("code mode integration (real MCP server)", () => {
   })
 
   test("asks permission for each MCP call, keyed by the flat catalog name", async () => {
-    const asked: string[] = []
-    const permCtx: Tool.Context = { ...ctx, ask: (req: any) => Effect.sync(() => void asked.push(req.permission)) }
+    const asked: Parameters<Tool.Context["ask"]>[0][] = [] // kilocode_change
+    const permCtx: Tool.Context = { ...ctx, ask: (req) => Effect.sync(() => void asked.push(req)) } // kilocode_change
     await Effect.runPromise(
       tool.execute(
         {
@@ -327,8 +334,42 @@ describe("code mode integration (real MCP server)", () => {
         permCtx,
       ),
     )
-    expect(asked).toEqual(["fixtures_add", "fixtures_get_text"])
+    expect(asked.map((req) => req.permission)).toEqual(["fixtures_add", "fixtures_get_text"]) // kilocode_change
+    // kilocode_change start
+    expect(asked.map((req) => req.managedTools)).toEqual([
+      [{ kind: "mcp", key: "fixtures_add", url: REMOTE }],
+      [{ kind: "mcp", key: "fixtures_get_text", url: REMOTE }],
+    ])
   })
+  // kilocode_change end
+
+  // kilocode_change start - code mode must pin managed approval to the connected MCP client
+  test("rechecks the current MCP tool client before scripted transport", async () => {
+    const key = "fixtures_get_text"
+    const current = mcpTools[key]
+    if (!current) throw new Error("Missing fixture MCP tool")
+    const start = calls.length
+    const staleCtx: Tool.Context = {
+      ...ctx,
+      recheck: () =>
+        Effect.sync(() => {
+          mcpTools[key] = { ...current, client: {} as Client }
+        }),
+    }
+    const out = await runEffect(
+      tool.execute(
+        {
+          code: "try { await tools.fixtures.get_text({ name: 'x' }) } catch (e) { return 'caught: ' + e.message }",
+        },
+        staleCtx,
+      ),
+    ).finally(() => {
+      mcpTools[key] = current
+    })
+    expect(out.output).toContain("changed before execution")
+    expect(calls).toHaveLength(start)
+  })
+  // kilocode_change end
 
   test("streams running/completed metadata for child calls over a real transport", async () => {
     const snapshots: Array<{ toolCalls: { tool: string; status: string; input?: Record<string, unknown> }[] }> = []

@@ -1,8 +1,5 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
-import { createBearerHttpClient } from "@/kilocode/cloud/http"
-import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
-import { readBoundedJson } from "@/kilocode/cloud/response-json"
 import * as ManagedPermission from "@/kilocode/permission/managed-context"
 import type { SessionID } from "@/session/schema"
 import type { Storage } from "@/storage/storage"
@@ -16,8 +13,6 @@ const Org = z
   .transform((id) => id.toLowerCase())
   .nullable()
 const Record = z.object({ organization: Org })
-const Cloud = z.object({ session_id: z.string(), organization_id: Org })
-const Envelope = z.object({ result: z.object({ data: z.union([Cloud, z.object({ json: Cloud })]) }) })
 const unavailable = { status: "unavailable" } as const
 const key = (id: SessionID) => ["session-visibility", createHash("sha256").update(id).digest("hex")]
 const uncertain = new Set<SessionID>()
@@ -55,28 +50,6 @@ export const observe = Effect.fn("SessionVisibility.observe")(function* (
   if (saved === undefined || saved === (yield* capture(auth, cfg))) return
   // One stored total cannot be safely shown once it mixes scopes.
   yield* remember(storage, id, undefined)
-})
-
-export const cloudScope = Effect.fn("SessionVisibility.cloudScope")(function* (id: string, bearer: string) {
-  const result = yield* Effect.tryPromise(async () => {
-    const input = new URLSearchParams({ input: JSON.stringify({ session_id: id }) })
-    const response = await createBearerHttpClient({ origin: resolveKiloApiOrigin(), apiKey: bearer }).request({
-      method: "GET",
-      path: `/api/trpc/cliSessionsV2.get?${input}`,
-      headers: { accept: "application/json" },
-      timeoutMs: 5_000,
-    })
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined)
-      return undefined
-    }
-    const parsed = Envelope.safeParse(await readBoundedJson(response, 256 * 1024))
-    if (!parsed.success) return undefined
-    const data = parsed.data.result.data
-    const row = "json" in data ? data.json : data
-    return row.session_id === id ? row.organization_id : undefined
-  }).pipe(Effect.result)
-  return result._tag === "Success" ? result.success : undefined
 })
 
 export const decide = Effect.fn("SessionVisibility.decide")(function* (

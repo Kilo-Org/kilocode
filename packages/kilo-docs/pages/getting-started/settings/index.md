@@ -69,7 +69,7 @@ When the Kilo provider is enabled and you are signed in, choose the transcriptio
 
 ### Voice Transcription Source
 
-By default both the model list and the audio go to Kilo Gateway. Set **Models** > **Speech to Text Base URL** to send them to any OpenAI-compatible transcription API instead, with an optional bearer token:
+By default both the model list and the audio go to Kilo Gateway. Set **Models** > **Speech to Text Base URL** to send them to any OpenAI-compatible transcription API instead, with an optional bearer token. When you set a base URL, you must also set an explicit `experimental.speech_to_text_model` value; otherwise the microphone button does not appear, because Kilo does not fall back to a Kilo Gateway model for a custom endpoint:
 
 ```json
 {

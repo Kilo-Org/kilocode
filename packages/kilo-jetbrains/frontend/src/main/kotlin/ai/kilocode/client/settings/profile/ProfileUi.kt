@@ -2,8 +2,9 @@ package ai.kilocode.client.settings.profile
 
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.settings.base.SettingsBannerKind
+import ai.kilocode.client.settings.base.SettingsPanel
 import ai.kilocode.client.telemetry.Telemetry
-import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.util.UiTimerSource
 import ai.kilocode.client.util.UiTimers
 import ai.kilocode.log.KiloLog
@@ -21,14 +22,12 @@ import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.Messages
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.BorderLayout
 import java.awt.CardLayout
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -55,7 +54,7 @@ internal class ProfileUi(
     private val browse: (String) -> Unit = { BrowserUtil.browse(it) },
     private val confirm: (String?) -> Boolean = ::confirmReconnect,
     private val timers: UiTimerSource = UiTimers,
-) : JPanel(BorderLayout()) {
+) : SettingsPanel() {
 
     private companion object {
         private val LOG = KiloLog.create(ProfileUi::class.java)
@@ -116,10 +115,9 @@ internal class ProfileUi(
     private var shown: Card? = null
 
     init {
-        border = JBUI.Borders.empty(0, UiStyle.Gap.xl(), 0, UiStyle.Gap.xl())
         cards.add(out, Card.LOGGED_OUT.name)
         cards.add(account, Card.LOGGED_IN.name)
-        add(cards, BorderLayout.NORTH)
+        setContent(cards)
         sync()
     }
 
@@ -151,6 +149,13 @@ internal class ProfileUi(
         this.managed = state.managedAccount
         this.eligible = state.managedReconnectEligible
         val fresh = state.profile
+        when {
+            fresh?.requiresSelection == true ->
+                top.showBanner(KiloBundle.message("policy.select"), emptyList(), SettingsBannerKind.INFO)
+            fresh != null && !fresh.hasPersonalAccount && state.policy.status == "active" ->
+                top.showBanner(KiloBundle.message("policy.organization"), emptyList(), SettingsBannerKind.INFO)
+            else -> top.restriction(state.policy, null)
+        }
         if (state.profileSignedOut) clearUnavailable()
         if (fresh != null && prof != null && fresh != prof) notice = null
         if (fresh != null && unavailable && fresh != held) clearUnavailable()

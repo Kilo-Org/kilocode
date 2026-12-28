@@ -15,6 +15,17 @@ export async function readPolicy(client: KiloClient, directory: string, signal?:
   }
 }
 
+export type PolicySummary = {
+  status: PermissionManagedState["status"]
+  reason?: Extract<PermissionManagedState, { status: "unavailable" }>["reason"]
+}
+
+export function policySummary(policy: PermissionManagedState | undefined): PolicySummary | undefined {
+  if (!policy) return undefined
+  if (policy.status === "unavailable") return { status: policy.status, reason: policy.reason }
+  return { status: policy.status }
+}
+
 export function byok(policy: PermissionManagedState | undefined) {
   if (policy?.status === "personal" || policy?.status === "disabled") return "allowed"
   if (policy?.status === "active") {

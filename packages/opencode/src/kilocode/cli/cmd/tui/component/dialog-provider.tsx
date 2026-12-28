@@ -11,7 +11,12 @@ import type { ProviderAuthAuthorization, ProviderFailure } from "@kilocode/sdk/v
 import { KiloAutoMethod } from "@/kilocode/components/dialog-kilo-auto-method"
 export { selectProvider } from "@/kilocode/anaconda-desktop/tui/setup"
 export { cancelKiloDeviceAuthorization } from "@/kilocode/components/dialog-kilo-auto-method"
-export { isManagedKiloFailure, isNotAvailableInThisMode, isSignInInProgress } from "./managed-failure"
+export {
+  alreadySignedInMessage,
+  isManagedKiloFailure,
+  isNotAvailableInThisMode,
+  isSignInInProgress,
+} from "./managed-failure"
 
 // ---------------------------------------------------------------------------
 // Failed-state gutter/description helpers

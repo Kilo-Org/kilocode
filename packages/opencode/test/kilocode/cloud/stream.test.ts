@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { HostedAccount } from "@/kilocode/account/serve"
-import { HostedScopes } from "@/kilocode/account/uts"
+import { AccountError, HostedScopes } from "@/kilocode/account/uts"
 import { CloudAuth } from "@/kilocode/cloud/auth"
 import { PUBLIC_DIRECTORY_PREFIX, streamManagedEvents } from "@/kilocode/cloud/stream"
 import { Identifier } from "@/id/id"
@@ -97,4 +97,38 @@ test("a refused feed is a clear error, not an empty success", async () => {
   } finally {
     await server.stop(true)
   }
+})
+
+test("cancels the feed body when the post-response account check fails", async () => {
+  let checks = 0
+  let cancelled = false
+  const selected: HostedAccount = {
+    ...account,
+    organizationID: "22222222-2222-4222-8222-222222222222",
+    check() {
+      if (++checks === 2) throw new AccountError("Reconnect the selected organization", "reconnect_required")
+    },
+  }
+  const error = await Effect.runPromise(
+    streamManagedEvents({
+      origin: "http://cloud.test",
+      auth: { account: selected, organizationID: selected.organizationID },
+      sessionID: WEB_SESSION,
+      writeLine: () => undefined,
+      terminal: async () => false,
+      fetch: Object.assign(
+        async () =>
+          new Response(
+            new ReadableStream({
+              cancel() {
+                cancelled = true
+              },
+            }),
+          ),
+        { preconnect() {} },
+      ),
+    }).pipe(Effect.flip),
+  )
+  expect(error).toMatchObject({ _tag: "CloudAuthResolutionError", kind: "organization" })
+  expect(cancelled).toBe(true)
 })

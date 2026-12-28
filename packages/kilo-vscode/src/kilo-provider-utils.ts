@@ -38,6 +38,7 @@ export function mapPermission(req: PermissionRequest) {
       message: `Permission required: ${req.permission}`,
       tool: req.tool,
       ...(req.managed ? { managed: req.managed } : {}),
+      ...(req.approval ? { approval: req.approval } : {}),
     },
   }
 }

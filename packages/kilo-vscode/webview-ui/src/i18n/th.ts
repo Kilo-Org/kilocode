@@ -306,6 +306,8 @@ export const dict = {
     "การดำเนินการนี้จะรันคำสั่งทั้งหมดโดยไม่มีการจำกัดระบบไฟล์และเครือข่าย สำหรับคำสั่งนี้เท่านั้น Git ต้องเขียนลงใน .git ซึ่งเป็นแบบอ่านอย่างเดียวในแซนด์บ็อกซ์ และอยู่นอก worktree สำหรับ worktree ที่เชื่อมโยง กฎอนุญาตของ Bash และการอนุมัติอัตโนมัติจะไม่อนุมัติพร้อมท์นี้โดยอัตโนมัติ",
   "ui.permission.manageAutoApprove": "จัดการกฎการอนุมัติอัตโนมัติ",
   "ui.permission.managedApproval": "องค์กรของคุณกำหนดให้ใช้การอนุมัติแบบครั้งเดียวสำหรับการดำเนินการนี้",
+  "ui.permission.manualApproval":
+    "องค์กรของคุณปิดใช้งานการอนุมัติอัตโนมัติ การดำเนินการนี้จึงต้องได้รับการอนุมัติจากคุณ",
   "ui.permission.reject": "ปฏิเสธ",
   "ui.permission.feedbackPlaceholder": "บอก Kilo ว่าควรทำต่างออกไปอย่างไร",
   "ui.permission.feedbackHint": "Enter เพื่อปฏิเสธ, Esc เพื่อยกเลิก",
@@ -635,6 +637,14 @@ export const dict = {
   "session.tab.cloud": "คลาวด์",
   "session.tab.worktree": "เวิร์กทรี Git",
   "session.cloud.repoOnly": "เฉพาะรีโพซิทอรีนี้",
+  "session.cloud.failure.retryable": "เซสชันบนคลาวด์ไม่พร้อมใช้งานชั่วคราว",
+  "session.cloud.failure.signIn": "ลงชื่อเข้าใช้ Kilo เพื่อดูเซสชันบนคลาวด์",
+  "session.cloud.failure.reconnect": "เชื่อมต่อบัญชี Kilo อีกครั้ง หรือให้สิทธิ์องค์กรที่เลือกอีกครั้ง",
+  "session.cloud.failure.organization": "ให้สิทธิ์องค์กรที่เลือกเพื่อดูเซสชันบนคลาวด์",
+  "session.cloud.failure.unsupported": "อัปเดต Kilo เป็นเวอร์ชันที่รองรับเซสชันบนคลาวด์ในโหมดนี้",
+  "session.cloud.failure.denied": "บัญชีนี้ไม่มีสิทธิ์ดูเซสชันบนคลาวด์เหล่านี้",
+  "session.cloud.failure.invalid": "Kilo ได้รับข้อมูลเซสชันที่ไม่ถูกต้อง อัปเดต Kilo หรือติดต่อฝ่ายสนับสนุน",
+  "session.cloud.failure.notFound": "เซสชันบนคลาวด์เหล่านี้ไม่พร้อมใช้งานแล้ว",
   "session.cloud.import": "นำเข้าจากคลาวด์",
   "feedback.button": "ข้อเสนอแนะและการสนับสนุน",
   "feedback.dialog.message": "เรายินดีรับฟังข้อเสนอแนะของคุณหรือช่วยแก้ไขปัญหาที่คุณพบ",
@@ -1324,10 +1334,21 @@ export const dict = {
   "profile.policyOrganization.switchFailed": "ยืนยันการเปลี่ยนนโยบายองค์กรไม่สำเร็จ",
   "profile.policyOrganization.denied": "การเปลี่ยนนโยบายองค์กรไม่ได้รับอนุมัติในเบราว์เซอร์ของคุณ",
   "profile.policyOrganization.expired": "หมดเวลาอนุมัติในเบราว์เซอร์แล้ว ลองเปลี่ยนนโยบายองค์กรอีกครั้ง",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo ไม่สามารถเปิดเบราว์เซอร์เพื่ออนุมัติการเปลี่ยนองค์กรได้ ลองอีกครั้ง",
+  "profile.policyOrganization.accountBusy": "มีการเปลี่ยนแปลงบัญชี Kilo อื่นกำลังดำเนินอยู่ ลองอีกครั้งในอีกสักครู่",
+  "profile.policyOrganization.revocationPending":
+    "Kilo ไม่สามารถยืนยันว่าการลงชื่อเข้าใช้องค์กรก่อนหน้าถูกเพิกถอนแล้ว ออกจากระบบ Kilo เพื่อดำเนินการให้เสร็จ",
+  "profile.policyOrganization.rateLimited": "เปลี่ยนองค์กรบ่อยเกินไป ลองอีกครั้งในไม่ช้า",
+  "profile.policyOrganization.rateLimitedRetry": "เปลี่ยนองค์กรบ่อยเกินไป ลองอีกครั้งใน {{seconds}} วินาที",
+  "profile.policyOrganization.challenge": "ยืนยันรหัสนี้ในหน้าที่เปิดในเบราว์เซอร์ของคุณเพื่อเปลี่ยนองค์กร",
+  "profile.policyOrganization.challengeExpires": "รหัสหมดอายุใน {{time}}",
+  "profile.policyOrganization.browserChallenge": "ดำเนินการเปลี่ยนองค์กรให้เสร็จสิ้นในเบราว์เซอร์ของคุณ",
   "profile.policyOrganization.accountMismatch":
     "อนุมัติการเปลี่ยนแปลงในเบราว์เซอร์ด้วยบัญชี Kilo เดียวกับที่ใช้ใน VS Code",
   "profile.switchingAccount": "กำลังสลับบัญชี…",
   "profile.unavailableAccount": "บัญชีที่ใช้ไม่ได้",
+  "profile.selectOrganization": "เลือกองค์กร",
   "profile.switchFailed": "ยืนยันการสลับบัญชีไม่สำเร็จ",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/th.ts
 

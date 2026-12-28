@@ -7,7 +7,8 @@ import { VtScreen } from "./tui/vt/vt-screen"
 
 const OUTPUT_LIMIT = 20_000
 const LOG_TAIL = 80
-const IDLE_LIMIT = 25_000
+// Allow cold process startup plus the CLI's 30s worker handshake before diagnosing silence.
+const IDLE_LIMIT = 45_000
 const DIAGNOSTIC =
   /(?:TUI worker error\b|worker (?:unhandledRejection|uncaughtException)\b|(?:^|[\r\n])\s*(?:panic|fatal(?: error)?|unhandled exception|uncaught exception)\b)/i
 
@@ -53,9 +54,6 @@ export async function render(file: string, args: string[] = ["--pure"], timeout 
     // A release binary logs at INFO, which is too coarse to locate a startup stall.
     // KiloLog.init reads this, so the log tail attached on failure shows every step.
     KILO_LOG_LEVEL: process.env.KILO_PTY_SMOKE_LOG_LEVEL ?? "DEBUG",
-    // Must stay below IDLE_LIMIT so an unanswered worker call is reported in the log tail
-    // instead of being cut off by the silence watchdog.
-    KILO_RPC_HANDSHAKE_TIMEOUT: "8000",
     KILO_CONFIG_CONTENT: JSON.stringify({ enabled_providers: ["anthropic"], experimental: { openTelemetry: false } }),
     KILO_AUTH_CONTENT: "{}",
     ANTHROPIC_API_KEY: "dummy",

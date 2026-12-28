@@ -271,7 +271,23 @@ export const ProvidersListCommand = effectCmd({
       yield* Prompt.log.info(`${name} ${UI.Style.TEXT_DIM}${result.type}`)
     }
 
-    yield* Prompt.outro(`${results.length} credentials`)
+    // kilocode_change start - the managed Kilo account lives in the OS credential store, not auth.json
+    const managed = yield* Effect.promise(() =>
+      import("@/kilocode/account/status").then((status) => status.readLocalManagedAccountSummary()),
+    )
+    if (managed?.state === "active") {
+      const scope = managed.organizationId
+        ? "organization " + managed.organizationId
+        : managed.organizationRequired
+          ? "organization required"
+          : "personal"
+      yield* Prompt.log.info(`Kilo ${UI.Style.TEXT_DIM}managed account (${scope})`)
+    }
+    if (managed?.state === "revoking") {
+      yield* Prompt.log.info(`Kilo ${UI.Style.TEXT_DIM}managed account (sign-out pending; run kilo account logout)`)
+    }
+    yield* Prompt.outro(`${results.length + (managed?.state === "active" ? 1 : 0)} credentials`)
+    // kilocode_change end
 
     const activeEnvVars: Array<{ provider: string; envVar: string }> = []
 

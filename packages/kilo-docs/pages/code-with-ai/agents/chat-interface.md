@@ -85,15 +85,15 @@ Hover a session tab next to the active tab to see its shortcut. When the prompt 
 {% /tab %}
 {% tab label="CLI" %}
 
-**Essential controls:**
+**Essential keyboard controls:**
 
-- **Input prompt** - Type your requests and press Enter to send
-- **Action buttons** - Approve or reject proposed changes, answer questions
-- **Agent cycling** - Switch between agents using keybinds or slash commands
-- **Session management** - Start new sessions or [search and resume previous ones](/docs/code-with-ai/agents/session-history)
-- **New task** - Start a new task, available using the `+` button at the top or `New Task` button above the chat input
-- **Worktree** - Continue the current task with it's git state and session history in the Agent Manager in an isolated worktree
-- **File changes** - Shows the number of lines changed and opens a diff view
+- **Input prompt** - Type your requests and press `Enter` to send. Press `Escape` to interrupt the current response, and use `/editor` to write the prompt in your external editor.
+- **Permission and question prompts** - Approve or reject proposed changes and answer questions with the keyboard using the prompt's navigation and selection keys.
+- **Agent and model switching** - Press `Tab` or `Shift+Tab` to cycle agents, use `/agents` or `/models` to choose one, and press `Ctrl+P` to open the command palette.
+- **Session management** - Use `/new` to start a session or `/sessions` to [search and resume previous ones](/docs/code-with-ai/agents/session-history). `/resume` and `/continue` are aliases for `/sessions`.
+- **Diffs and modified files** - Use `/diff` to open the diff viewer. Press `Ctrl+X b` to toggle the sidebar, which shows **Modified Files** with line change counts.
+
+For the full list of commands, keybindings, and configuration, see the [CLI reference](/docs/code-with-ai/platforms/cli).
 
 **Providing context:**
 
@@ -175,7 +175,7 @@ This feature streamlines the interaction when Kilo Code requires clarification, 
 {% tab label="CLI" %}
 
 {% callout type="tip" %}
-**Switch agents for different tasks.** Use `/agents`, press `Tab` to cycle agents, or use `Ctrl+X a` to open the agent picker. Each agent is tuned for a different type of task — see [Using Agents](/docs/code-with-ai/agents/using-agents) for details.
+**Switch agents and models for different tasks.** Use `/agents`, press `Tab` or `Shift+Tab` to cycle agents, or use `/models` to switch models. Press `Ctrl+P` to open the command palette. Each agent is tuned for a different type of task — see [Using Agents](/docs/code-with-ai/agents/using-agents) for details.
 {% /callout %}
 
 {% callout type="tip" %}

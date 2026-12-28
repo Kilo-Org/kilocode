@@ -19,7 +19,7 @@ Browser Use requires an advanced agentic model. It is typically most reliable wi
 Browser automation is built into the extension and requires no manual setup. Enable it from **Settings → Web Tools → Browser Automation** and Kilo handles the rest automatically.
 
 {% callout type="note" title="Integrated Browser Is Separate" %}
-The experimental **Integrated Browser** under **Settings → Experimental** is a different feature. It shows local application previews inside Agent Manager and does not replace Playwright browser automation. The two features have independent settings.
+The experimental **Integrated Browser** under **Settings → Experimental** is a different feature. With the experimental `browser_open` tool, it opens local applications or public HTTPS pages in the editor-tab Integrated Browser for sidebar and editor-tab sessions, and in Agent Manager's Integrated Browser panel for Agent Manager sessions. It does not replace Playwright browser automation. The two features have independent settings.
 {% /callout %}
 
 {% /tab %}
@@ -81,13 +81,26 @@ Key characteristics:
 | Tool | Description | When to Use |
 |---|---|---|
 | `browser_navigate` | Navigates to a URL | Opening a web page |
+| `browser_navigate_back` | Goes back to the previous page | Returning to a prior page |
 | `browser_click` | Clicks an element on the page | Interacting with buttons, links, etc. |
 | `browser_type` | Types text into an input element | Filling forms, search boxes |
-| `browser_screenshot` | Captures a screenshot of the page | Inspecting visual state |
-| `browser_scroll` | Scrolls the page or a specific area | Viewing content above or below |
+| `browser_fill_form` | Fills multiple form fields at once | Completing forms with several inputs |
+| `browser_select_option` | Selects an option from a dropdown | Choosing from select elements |
+| `browser_press_key` | Presses a keyboard key | Submitting forms, keyboard shortcuts |
 | `browser_hover` | Hovers over an element | Revealing tooltips or menus |
-| `browser_select` | Selects an option from a dropdown | Choosing from select elements |
 | `browser_drag` | Drags an element to a target | Drag-and-drop interactions |
+| `browser_wait_for` | Waits for text or a duration | Waiting for content to load |
+| `browser_snapshot` | Captures an accessibility snapshot of the page | Inspecting page structure |
+| `browser_take_screenshot` | Captures a screenshot of the page | Inspecting visual state |
+| `browser_evaluate` | Runs JavaScript in the page | Extracting values or debugging |
+| `browser_resize` | Resizes the browser viewport | Testing responsive layouts |
+| `browser_tabs` | Lists, opens, selects, and closes tabs | Managing multiple pages |
+| `browser_handle_dialog` | Accepts or dismisses browser dialogs | Handling alerts and confirmations |
+| `browser_file_upload` | Uploads files through a file input | Attaching files to forms |
+| `browser_console_messages` | Retrieves console messages | Debugging page errors and logs |
+| `browser_network_requests` | Lists network requests | Inspecting API calls and failures |
+| `browser_install` | Installs the browser Playwright needs | Fixing a missing browser |
+| `browser_close` | Closes the browser page | Finishing a session |
 
 {% /tab %}
 {% /tabs %}

@@ -61,7 +61,7 @@ On the **General** tab:
 - **Default sandbox** — the sandbox for new sessions when a repository has no override. The dialog names the sandbox that **Platform default** resolves to, so you can see what a session uses when nothing else applies.
 - **Repository overrides** — set or clear a sandbox and an [agent environment profile](#agent-environment-profiles) for an individual repository.
 
-The **Profiles** tab hosts the full profile manager: the profile list on the left and a detail pane on the right with **Overview**, **Variables**, **Setup**, **Slash Cmds**, **MCP**, **Skills**, and **Agents**.
+The **Profiles** tab hosts the full profile manager: the profile list on the left and a detail pane on the right with **Overview**, **Variables**, **Setup**, **Slash Cmds**, **MCP**, **Skills**, **Agents**, **Instructions**, and **Import**.
 
 Each change saves as you make it. In an organization, members see the settings read-only; only owners and admins can change them.
 
@@ -81,7 +81,7 @@ Use the `kilo cloud` command to run Cloud Agent tasks without opening the browse
 kilo cloud start --prompt "Fix the flaky login test" --repo Kilo-Org/kilocode
 ```
 
-`kilo cloud` can start tasks, send follow-up prompts, and check task status and results. Repository, branch, model, mode, and organization are inferred from your local checkout and CLI defaults unless you pass the matching flags. Add `--stream` to `kilo cloud start` to print task events as JSONL until the task completes. See the [CLI reference](/docs/code-with-ai/platforms/cli-reference#kilo-cloud) for all commands and options.
+`kilo cloud` can start tasks, send follow-up prompts, and check task status and results. Repository, branch, model, mode, and organization are inferred from your local checkout and CLI defaults unless you pass the matching flags. When you pass `--org-id` to `kilo cloud start`, it must match your currently selected Kilo organization. Add `--stream` to `kilo cloud start` to print task events as JSONL until the task completes. See the [CLI reference](/docs/code-with-ai/platforms/cli-reference#kilo-cloud) for all commands and options.
 
 `kilo cloud start` and `kilo cloud send` require exactly one prompt source: `--prompt` or `--prompt-stdin`. Use `--prompt-stdin` to read a file or another command's output from standard input:
 
@@ -149,6 +149,17 @@ Agent environment profiles are reusable bundles of environment settings for clou
 Profiles are owned by either a user or an organization. Names are unique per owner, and each owner can have a single default profile. This lets teams share standard environment setups across multiple sessions and triggers.
 
 In the web app, manage profiles from the **Profiles** tab of the [Cloud Agent settings dialog](#choosing-where-sessions-run).
+
+### Importing a local configuration
+
+Use the **Import** tab in the web profile editor to bring settings from a local Kilo configuration directory into an agent environment profile.
+
+1. Open the profile in the web profile editor and select **Import**.
+2. Upload or drag a `.zip` archive of your local Kilo configuration directory.
+3. Review the detected agents, slash commands, skills, and instructions, and select the definitions to import.
+4. Confirm the import. Kilo replaces existing definitions that match the imported items.
+
+The import leaves the profile's variables, setup commands, MCP servers, and any definitions you did not select unchanged. To import a `kilo.json` configuration from the mobile app, see [Agent environment profiles](/docs/code-with-ai/platforms/mobile#agent-environment-profiles).
 
 ## Environment Variables & Secrets & Startup Commands
 

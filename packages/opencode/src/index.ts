@@ -41,14 +41,17 @@ import {
 const args = hideBin(process.argv)
 
 // kilocode_change start - standing account commands resolve by verb, never by an issuer or wire selector
-const command = () =>
+const parsed = () =>
   Parser.detailed(args, {
     boolean: ["help", "h", "version", "v", "print-logs", "pure"],
     string: ["log-level"],
     alias: { help: ["h"], version: ["v"] },
     configuration: { "populate--": true },
-  }).argv._[0]
+  }).argv
+const command = () => parsed()._[0]
 if (command() === "account") {
+  // A v1 login after the move would land in a store Kilo v2 doesn't use; help still prints.
+  if (parsed().help !== true) KiloCli.moved()
   const { runAccount } = await import("@/kilocode/account")
   const start = args.indexOf("account")
   process.exit(await runAccount(start === -1 ? args : args.slice(start), "kilo"))

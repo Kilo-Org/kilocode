@@ -1,5 +1,70 @@
 # kilo-code
 
+## 7.11.3
+
+### Minor Changes
+
+- [#17536](https://github.com/Kilo-Org/kilocode/pull/17536) [`30808d6`](https://github.com/Kilo-Org/kilocode/commit/30808d654b60c40e6b94bd3ed9e9ffddc1d7f9b4) - Clarify organization and local permission prompts in VS Code so organization-required one-time approvals, organizations that disable automatic approval, and ordinary local approvals each show the right explanation and keep the choices that are still available.
+
+### Patch Changes
+
+- [#17574](https://github.com/Kilo-Org/kilocode/pull/17574) [`4968cf0`](https://github.com/Kilo-Org/kilocode/commit/4968cf0fc09ba523ee6fc978fe24f5f22171425a) - Restore speech-to-text transcription for managed accounts by routing audio transcription requests through the Kilo Gateway with the signed-in account.
+
+- [#17564](https://github.com/Kilo-Org/kilocode/pull/17564) [`12d1482`](https://github.com/Kilo-Org/kilocode/commit/12d14828241033706c90e8cbaff4f7596d124459) Thanks [@WebReflection](https://github.com/WebReflection)! - Update dependencies to address open high-severity Dependabot security alerts (`cross-spawn`, `dompurify`, `domutils`, `es-toolkit`, `http-cache-semantics`, `mammoth`, `minimatch`, `parse5`, `tar`, and `ws`).
+
+- Updated dependencies [[`09de19a`](https://github.com/Kilo-Org/kilocode/commit/09de19ad7049855bc406cfb640229e84ed8009ad), [`12d1482`](https://github.com/Kilo-Org/kilocode/commit/12d14828241033706c90e8cbaff4f7596d124459)]:
+  - @kilocode/sdk@7.12.0
+  - @opencode-ai/core@7.11.3
+  - @kilocode/kilo-indexing@7.11.3
+  - @opencode-ai/ui@7.11.3
+  - @kilocode/kilo-ui@7.11.3
+  - @kilocode/plugin@7.11.3
+  - @kilocode/kilo-gateway@7.11.3
+
+## 7.11.2
+
+### Minor Changes
+
+- [#17266](https://github.com/Kilo-Org/kilocode/pull/17266) [`363e4e1`](https://github.com/Kilo-Org/kilocode/commit/363e4e1e7eebad6a7b2834f735e5c0b8709956f6) Thanks [@fpliger](https://github.com/fpliger)! - Stop Kilo v1 once Kilo v2 has taken over the machine, with a "You've moved to v2, please update" message and a link to the steps for going back to v1.
+
+### Patch Changes
+
+- [#17501](https://github.com/Kilo-Org/kilocode/pull/17501) [`9029eb9`](https://github.com/Kilo-Org/kilocode/commit/9029eb9cd1f4d0a3ab514cd63ae20073661823ac) - Stop logging expected 403 errors when fetching notifications in VS Code, use the active VS Code model for commit message generation, and include the model ID in commit message generation errors.
+
+- [#17504](https://github.com/Kilo-Org/kilocode/pull/17504) [`cbe381f`](https://github.com/Kilo-Org/kilocode/commit/cbe381fe13ff569e88e9435d4e7a6a8f36e1180d) - Prevent concurrent account operations in the same Kilo process from failing with busy-lock errors, show a loading state instead of flashing "Not logged in" while the VS Code Profile view loads, and offer a Log Out action when the Kilo profile cannot be loaded.
+
+- [#17494](https://github.com/Kilo-Org/kilocode/pull/17494) [`4d65e5d`](https://github.com/Kilo-Org/kilocode/commit/4d65e5d93df956dea4263165ec12598f83ac5876) - Restore cached required-organization grants on upgraded v7.9.0 accounts without re-login, promote required window organization switches to the shared account record, and stop background account refreshes from wiping legacy `auth.json` credentials used by co-running pre-7.9 editor windows.
+
+- [#17356](https://github.com/Kilo-Org/kilocode/pull/17356) [`db3b7ed`](https://github.com/Kilo-Org/kilocode/commit/db3b7edf89cfee4134868d3a173df4e8945346f5) - Show organization permission-policy and account admission refusals immediately in chat instead of retrying HTTP 409 responses, and improve managed-policy error and information presentation.
+
+- [#17500](https://github.com/Kilo-Org/kilocode/pull/17500) [`07e264a`](https://github.com/Kilo-Org/kilocode/commit/07e264abf28f26831b18206ebb1077894d6d8e19) - Allow signing in again without manually signing out when a saved Kilo login is no longer valid, show a clear expired-login message, offer Log Out when a sign-in conflicts with an existing account, and add a `Kilo Code: Sign Out` Command Palette command in VS Code.
+
+## 7.10.0
+
+## 7.9.3
+
+### Patch Changes
+
+- [#17265](https://github.com/Kilo-Org/kilocode/pull/17265) [`8e9ffa6`](https://github.com/Kilo-Org/kilocode/commit/8e9ffa693f4d162d22b4e6aefd681dbc6ef4767e) - Preserve imported cloud session history in model context when continuing a cloud session with a follow-up message.
+
+- [#17254](https://github.com/Kilo-Org/kilocode/pull/17254) [`d48e448`](https://github.com/Kilo-Org/kilocode/commit/d48e4488ade99a7babfa7b3b5aba13e1d7bdbe02) - Improve Kilo account sign-in and organization switching across CLI, TUI, and VS Code: support device-code challenges and browser reopen/cancel controls during organization switches, allow locked/organization-only SSO accounts to sign in from VS Code and TUI and then authorize their organization cleanly, fall back automatically to device login when a browser cannot open, display active managed Kilo accounts in `kilo auth list`, and document `kilo account` in `kilo --help`.
+
+## 7.9.1
+
+### Patch Changes
+
+- [#17203](https://github.com/Kilo-Org/kilocode/pull/17203) [`bf8e444`](https://github.com/Kilo-Org/kilocode/commit/bf8e444dc1c4e653ae98910b4d66f3414f67b0ec) - Restore anonymous access to free Kilo Gateway models (`kilo-auto/free`) when signed out, and stop leaking stale `models.dev` Kilo models or suggesting unrelated providers when the Kilo catalog is unavailable.
+
+- [#17169](https://github.com/Kilo-Org/kilocode/pull/17169) [`db3eb8a`](https://github.com/Kilo-Org/kilocode/commit/db3eb8aac9a330ed1de0b33816e618cc71067709) - Show, preview and continue cloud sessions when signed in with a managed Kilo account, with clear retry and reconnect guidance when they cannot load.
+
+- [#17224](https://github.com/Kilo-Org/kilocode/pull/17224) [`99a18e8`](https://github.com/Kilo-Org/kilocode/commit/99a18e8ce778889baa845207c9c2e4ec922a440a) - New VS Code windows now open the organization you last selected while each workspace keeps its own selection, and switching organizations right after sign-in no longer fails while sign-in is finishing.
+
+## 7.9.0
+
+### Patch Changes
+
+- [#17003](https://github.com/Kilo-Org/kilocode/pull/17003) [`648e193`](https://github.com/Kilo-Org/kilocode/commit/648e1936d3066ad8b165177cd296280d4a0551de) - Accept `kilo account personal`, show organization selection instead of an unavailable state for signed-in org-only accounts in VS Code, clear remembered workspace organizations on sign-out, and improve TUI `/profile`, `/teams`, and `/connect` messages when signed out or already signed in.
+
 ## 7.8.44
 
 ### Patch Changes

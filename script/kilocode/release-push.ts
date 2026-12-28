@@ -3,8 +3,8 @@
 /**
  * Creates the release commit and its tag in the release-push job of .github/workflows/publish.yml.
  *
- * The job runs in the release-keys environment with a Kilo Maintainer app token (passed as
- * GH_TOKEN) and installs nothing: this script imports only Node and Bun built-ins and this
+ * The job runs in the release-commit-push environment with a kilo-release-committer app token
+ * (passed as GH_TOKEN) and installs nothing: this script imports only Node and Bun built-ins and this
  * repository's release-check.ts.
  *
  *   bun script/kilocode/release-push.ts <release.bundle>
@@ -43,7 +43,7 @@ import { check, shape } from "./release-check"
 export type Api = {
   /** GITHUB_API_URL; a stand-in in tests. */
   url: string
-  /** GH_TOKEN, an installation token of the Kilo Maintainer app. */
+  /** GH_TOKEN, an installation token of the kilo-release-committer app. */
   token: string
   /** GITHUB_REPOSITORY, owner/name. */
   repository: string

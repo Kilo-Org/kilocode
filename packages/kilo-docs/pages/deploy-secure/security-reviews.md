@@ -33,7 +33,7 @@ Turning on Security Agent queues an initial sync for the selected repository sco
 
 Organization members can view the Security Agent dashboard, findings, and analysis evidence. They can also trigger manual syncs, start or retry analysis, start or retry remediation, and request remediation cancellation.
 
-Organization owners and billing managers can change Security Agent settings, turn the agent on or off, dismiss findings, clear orphaned findings, and access organization audit reports. Kilo platform admins can also access these reports for audited support and operations.
+Organization owners, admins, and billing managers can change Security Agent settings, turn the agent on or off, dismiss findings, clear orphaned findings, and access organization audit reports. Kilo platform admins can also access these reports for audited support and operations.
 
 Access to organization notifications is more restricted than access to settings: Security Agent emails go only to current organization owners.
 
@@ -96,12 +96,12 @@ Use filters and sorting to focus the list:
 |---|---|
 | Repository | All repositories or one repository in Security Agent scope. |
 | Severity | Critical, High, Medium, Low. |
-| Outcome | Not analyzed, Analysis failed, Exploitable, Not exploitable, Safe to dismiss, Needs review, Triage complete, Fixed, Dismissed. |
+| Outcome | All outcomes (default), Not analyzed, Analyzing, Analysis failed, Exploitable, Not exploitable, Safe to dismiss, Needs review, Triage complete, Fixed, Dismissed. |
 | Sort | Severity descending, severity ascending, or SLA due date when SLA tracking is enabled. |
 
 Each row shows severity, title, package, analysis outcome, remediation status, and next action. Common actions include Analyze, Retry, Review, Fix, View PR, Retry fix, Cancel, and View details.
 
-The Findings page shows current analysis capacity and the last sync time. It displays 20 findings per page and refreshes automatically while analysis or remediation is active.
+The Findings page shows current analysis capacity and the last sync time. It displays 10 findings per page and refreshes automatically while analysis or remediation is active.
 
 ## Inspect a finding
 
@@ -166,8 +166,9 @@ The remediation status tracks Cloud Agent fix attempts:
 |---|---|
 | Queued | The remediation attempt has been accepted and is waiting to run. |
 | Starting | Cloud Agent launch is being prepared. |
-| Running | Cloud Agent is working on the remediation. |
+| In progress | Cloud Agent is working on the remediation. |
 | Cancellation requested | User asked Cloud Agent to stop; cancellation is best effort. |
+| Draft PR opened | Security Agent opened a draft remediation PR for the expected repository and branch. |
 | PR opened | Security Agent verified a remediation PR for the expected repository and branch. |
 | No changes needed | Cloud Agent found no code change to make. Finding remains open. |
 | Blocked | Security Agent or Cloud Agent could not proceed safely. |
@@ -221,15 +222,18 @@ Auto Remediation is off by default. When enabled, Security Agent can start remed
 - analysis recommends opening a PR;
 - analysis provides a concrete fix path;
 - severity meets the configured Auto Remediation threshold;
-- there is no active attempt, known PR, or duplicate automatic terminal result.
+- there is no active attempt, known PR, or duplicate automatic terminal result;
+- approval is not required.
 
-Auto Remediation applies to future findings after their analysis completes. If Include existing findings is enabled, it also queues eligible findings that have already been analyzed. Duplicate PRs and duplicate automatic attempts for the same analysis result remain suppressed.
+When Require approval before auto-remediation is enabled, Security Agent rejects automatic remediation for eligible findings because approval is required and does not start a remediation attempt. Starting remediation manually from a finding is the approval action.
+
+Auto Remediation applies to future findings after their analysis completes. If Include existing findings is enabled and approval is not required, it also queues eligible findings that have already been analyzed. While approval is required, enabling Include existing findings does not queue an existing-finding remediation backlog. Turning approval off while Include existing findings is on checks eligible already-analyzed findings. Duplicate PRs and duplicate automatic attempts for the same analysis result remain suppressed.
 
 ### Retry and cancel
 
 You can retry an attempt that failed, was blocked or cancelled, or ended with no changes needed, provided the finding still passes the safety gates and no PR has opened.
 
-You can cancel a queued or running attempt. Cancellation is best effort. If Cloud Agent opens a verified PR before cancellation completes, Security Agent shows the status as PR opened.
+You can cancel a queued or in-progress attempt. Cancellation is best effort. If Cloud Agent opens a verified PR before cancellation completes, Security Agent shows the status as PR opened.
 
 ## Configure Security Agent
 
@@ -297,6 +301,7 @@ Automation settings include:
 | Auto-remediation | Off | Automatically starts remediation for eligible exploitable findings; successful attempts open PRs. |
 | Auto-remediation minimum severity | High and above | Critical only, High and above, Medium and above, or All severities. |
 | Auto-remediation include existing | Off | Queues already-analyzed eligible findings; duplicate PRs stay suppressed. |
+| Require approval before auto-remediation | On | Shown only when Auto-remediation is on. Automatic remediation does not start; start remediation manually from a finding to approve it. |
 | Auto-dismiss | Off | Automatically dismisses findings that analysis determines are not exploitable and recommends dismissing. |
 | Auto-dismiss confidence threshold | High confidence only | High confidence only, Medium or higher, or Any confidence. |
 
@@ -315,7 +320,9 @@ The selected [analysis mode](#choose-an-analysis-mode) controls the depth of eac
 
 #### Configure auto-remediation
 
-Auto-remediation acts only on eligible findings that meet its minimum severity, using the same cumulative severity bands as Auto-analysis. Include existing findings also applies the policy to eligible findings whose sandbox analysis is already complete. Re-enabling Auto-remediation or lowering its severity threshold while Include existing findings is on checks the existing backlog again. Duplicate PRs and duplicate automatic attempts remain suppressed.
+Auto-remediation acts only on eligible findings that meet its minimum severity, using the same cumulative severity bands as Auto-analysis. Include existing findings also applies the policy to eligible findings whose sandbox analysis is already complete, unless Require approval before auto-remediation is enabled. Re-enabling Auto-remediation or lowering its severity threshold while Include existing findings is on checks the existing backlog again. Duplicate PRs and duplicate automatic attempts remain suppressed.
+
+The Require approval before auto-remediation toggle appears in Automation settings only when Auto-remediation is on, on both web and mobile. While it is on, automatic remediation does not start for eligible findings and the include-existing backlog is not queued. Start remediation manually from a finding to approve it. Turning approval off while Include existing findings is on checks eligible findings that have already been analyzed.
 
 The automatic severity threshold does not restrict manual remediation. See [Auto remediation](#auto-remediation) for the complete eligibility and safety gates, or [Manual remediation](#manual-remediation) for user-triggered fixes.
 
@@ -455,9 +462,9 @@ If a report query fails, times out, or exceeds its budget, Kilo returns no repor
 
 Personal audit reports are available to the owning user.
 
-Organization audit reports are available to organization owners, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
+Organization audit reports are available to organization owners, admins, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners, admins, or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
 
-Security Agent does not need to be enabled to view an existing report. The report page is available after GitHub integration and the initial Security Agent configuration have been set up. Setup-only states redirect to Settings.
+Security Agent does not need to be enabled to view an existing report. The report page remains accessible before GitHub integration and initial Security Agent setup are complete, without redirecting to Settings, so you can review any recorded historical activity. The Audit report link stays visible in Security Agent navigation and is annotated **Setup required** until setup is complete.
 
 ## Clear orphaned findings
 

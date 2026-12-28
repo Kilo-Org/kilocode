@@ -12,12 +12,14 @@ const MANAGED_FAILURE_REASONS = {
   already_signed_in: true,
   account_busy: true,
   account_mismatch: true,
+  browser_unavailable: true,
   cancelled: true,
   denied: true,
   expired: true,
   inactive: true,
   invalid_request: true,
   reconnect_required: true,
+  organization_access_blocked: true,
   revocation_pending: true,
   store_inconsistent: true,
   store_prerequisite_absent: true,
@@ -58,4 +60,13 @@ export function isNotAvailableInThisMode(error: unknown): boolean {
  */
 export function isSignInInProgress(error: unknown): boolean {
   return failureReason(error) === "sign_in_in_progress"
+}
+
+/**
+ * Guidance for an authorize refusal because Kilo Gateway already holds a sign-in, instead of the raw wire error.
+ * Undefined for any other failure.
+ */
+export function alreadySignedInMessage(error: unknown): string | undefined {
+  if (failureReason(error) !== "already_signed_in") return undefined
+  return "Kilo Gateway is already signed in. Use /teams to switch organizations or /profile to manage your account."
 }

@@ -26,6 +26,7 @@ Kilo Code supports several local model providers:
 1.  **Ollama:** A popular open-source tool for running large language models locally. It supports a wide range of models.
 2.  **LM Studio:** A user-friendly desktop application that simplifies downloading and running local models, with a local server that emulates the OpenAI API.
 3.  **[Atomic Chat](https://atomic.chat/):** Open-source local AI with TurboQuant-optimized inference, a built-in chat UI, and an OpenAI-compatible API on port **1337**. Kilo Code can discover loaded models when you opt in (`provider.atomic-chat`, `atomicChat.autoDetect`, or an `atomic-chat/...` model).
+4.  **Anaconda Desktop:** A desktop application that serves local text-generation models through an OpenAI-compatible endpoint. Kilo Code discovers the running model server and imports the connection for you.
 
 ## Setting Up Local Models
 
@@ -34,6 +35,7 @@ For detailed setup instructions, see:
 - [Setting up Ollama](/docs/ai-providers/ollama)
 - [Setting up LM Studio](/docs/ai-providers/lmstudio)
 - [Setting up Atomic Chat](/docs/ai-providers/atomic-chat)
+- [Setting up Anaconda Desktop](/docs/ai-providers/anaconda-desktop)
 
 ## Troubleshooting
 

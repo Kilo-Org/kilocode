@@ -2,6 +2,7 @@ package ai.kilocode.backend.workspace
 
 import ai.kilocode.backend.app.ConfigWarning
 import ai.kilocode.backend.app.LoadError
+import ai.kilocode.rpc.dto.PolicyDto
 
 /**
  * Workspace data lifecycle state, combining connection readiness
@@ -20,6 +21,7 @@ sealed class KiloWorkspaceState {
         val commands: List<CommandInfo>,
         val skills: List<SkillInfo>,
         val warnings: List<ConfigWarning> = emptyList(),
+        val policy: PolicyDto = PolicyDto(),
     ) : KiloWorkspaceState()
     data class Unsupported(val reason: String) : KiloWorkspaceState()
     data class Missing(val path: String) : KiloWorkspaceState()

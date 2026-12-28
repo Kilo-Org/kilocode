@@ -158,6 +158,7 @@ test("managed prompts only offer once or reject and send a manual reply", async 
   try {
     const frame = await capture(app, "Allow once")
     expect(frame).not.toContain("Allow always")
+    expect(frame).toContain("Your organization requires a one-time approval for this action.")
     expect(requests).toEqual([])
     app.mockInput.pressEnter()
     await app.flush()

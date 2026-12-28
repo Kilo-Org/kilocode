@@ -168,7 +168,7 @@ const cloud = provider({
     signal: lifetime.signal,
     check: () => lifetime.signal.throwIfAborted(),
     hold: () => () => {},
-    credential: (scope, signal) => managed.hostedCredential(grant, scope, signal),
+    credential: (scope, signal) => managed.hostedCredential(grant, undefined, scope, signal),
   }),
   fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname, search } = new URL(String(input))

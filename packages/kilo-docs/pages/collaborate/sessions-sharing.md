@@ -5,7 +5,7 @@ description: "Share and collaborate on Kilo Code sessions"
 
 # Sessions & Sharing
 
-A session is your platform-agnostic interaction with Kilo. It remembers your repository, your task, and the conversation so you can pause and resume work without losing context. Local sessions stay on the machine where Kilo runs. Account-backed cloud sessions are private to your account by default. You can optionally share a session link with others who can read or fork it.
+A session is your platform-agnostic interaction with Kilo. It remembers your repository, your task, and the conversation so you can pause and resume work without losing context. Local session history and metadata stay in a local SQLite database on the machine where Kilo runs, though organization local v2 sessions can sync to Kilo Cloud. Account-backed cloud sessions are private to your account by default. You can optionally share a session link with others who can read or fork it.
 
 ## What a session keeps for you
 
@@ -41,9 +41,10 @@ Web and mobile session screens track the session and the message on screen, so y
 
 You can share a session with anyone via a link. A shared page:
 
-1. Shows who shared it, the session title, and a short preview of the conversation
-2. Provides safe “open in editor” or CLI actions so collaborators can try your session themselves
-3. Lives at a URL like `/s/SHARE_TOKEN` and is visible to anyone with the link
+1. Shows the full read-only conversation transcript, along with the sharer, session title, repository, branch, and creation date
+2. Rewrites private Cloud Agent workspace paths to a public workspace path in the shared copy
+3. Provides safe “open in editor” or CLI actions so collaborators can try your session themselves
+4. Lives at a URL like `/s/SHARE_TOKEN` and is visible to anyone with the link
 
 When you create a link, choose how long it lasts: **1 hour**, **1 day**, **7 days**, **30 days**, or **Never expires**. New links default to 7 days.
 
@@ -62,15 +63,17 @@ Note: Sharing creates a read‑only view for the public link so your private ses
 
 If someone shares a session with you, you can fork it to create your own copy:
 
-- From the share page, choose “Open in Editor” (recommended), or run one of these commands:
-  - CLI: kilocode --fork SHARE_ID
-  - In‑app command: /session fork SHARE_ID
+- From the share page, choose “Open in Editor” (recommended).
+- From the CLI, import the share link to get a local copy: `kilo import https://app.kilo.ai/s/SHARE_TOKEN`
+- In the CLI TUI, open a session and run `/fork` to fork it from a chosen message.
 
-Forking creates a new session in your account, with its own ID, and copies over the relevant context so you can continue independently.
+Forking creates a new session with its own ID and copies over the relevant context so you can continue independently.
 
 ## Where your session data lives
 
-Kilo stores local session history and metadata in an SQLite database on the machine where Kilo runs. Cloud sessions and shared-session copies use Kilo's cloud services and are separate from the local database. If you share a session, Kilo keeps the shared copy for the link's lifetime while the original session remains private.
+Kilo stores local session history and metadata in an SQLite database on the machine where Kilo runs. For organization accounts, local v2 sessions can also sync to Kilo Cloud. Local session sync is enabled by default; an organization owner or admin can turn it off with **Local session sync** in organization settings. Turning it off stops new uploads for the organization but does not delete sessions that were already synced to Kilo Cloud, and hosted Cloud Agent sessions are unaffected. Each child organization manages its own local session sync setting.
+
+Cloud sessions and shared-session copies use Kilo's cloud services and are separate from the local database. If you share a session, Kilo keeps the shared copy for the link's lifetime while the original session remains private.
 
 See [Session History and Search](/docs/code-with-ai/agents/session-history) to find the local database, search session titles or transcripts, and inspect sessions with the CLI or SQLite.
 

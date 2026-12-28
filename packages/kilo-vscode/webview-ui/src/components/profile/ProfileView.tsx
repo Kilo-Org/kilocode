@@ -11,10 +11,12 @@ import type {
   ProfileData,
   ProviderUsageData,
   DeviceAuthState,
+  OrganizationSwitchChallengeMessage,
   OrganizationSwitchResultMessage,
 } from "../../types/messages"
 import { ProviderUsageCards } from "./ProviderUsageCards"
-import { allowsPersonal, switchError } from "./organization"
+import { OrgDeviceChallenge } from "./OrgDeviceChallenge"
+import { allowsPersonal, needsOrganization, switchError } from "./organization"
 
 export type { ProfileData }
 
@@ -22,6 +24,8 @@ export interface ProfileViewProps {
   profileData: ProfileData | null | undefined
   /** Why the latest profile read returned no profile: a rejected login, or a read that could not complete. */
   profileStatus?: "expired" | "unavailable"
+  /** True while the initial profile read is still in flight so signed-in users do not flash "Not logged in". */
+  profileLoading?: boolean
   deviceAuth: DeviceAuthState
   /** The CLI verified no prior account; the user must approve the account it shows. */
   reconnectConfirm?: {
@@ -61,10 +65,14 @@ const shownAccount = (profile: ProfileData | null | undefined): string | undefin
   return profile?.profile.organizations?.[0]?.id ?? PERSONAL
 }
 
-/** One switch attempt: awaiting its correlated result, or failed with its message and target kept for retry. */
+/**
+ * One switch attempt: awaiting its correlated result, waiting on a device code the user approves in the browser, or
+ * failed with its message and target kept for retry.
+ */
 type Attempt =
   | { kind: "idle" }
   | { kind: "pending"; requestID: string; target: string }
+  | { kind: "challenge"; requestID: string; target: string; challenge: OrganizationSwitchChallengeMessage }
   | { kind: "failed"; result: OrganizationSwitchResultMessage; target: string; origin: string | undefined }
 
 const ProfileView: Component<ProfileViewProps> = (props) => {
@@ -107,8 +115,18 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
       }
       return
     }
+    if (message.type === "organizationSwitchChallenge") {
+      if (state.kind !== "pending" || state.requestID !== message.requestID) return
+      setAttempt({
+        kind: "challenge",
+        requestID: state.requestID,
+        target: state.target,
+        challenge: message,
+      })
+      return
+    }
     if (message.type !== "organizationSwitchResult") return
-    if (state.kind !== "pending" || state.requestID !== message.requestID) return
+    if ((state.kind !== "pending" && state.kind !== "challenge") || state.requestID !== message.requestID) return
     if (message.ok || message.cancelled) {
       setAttempt({ kind: "idle" })
       return
@@ -131,7 +149,12 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   // The selector is locked for the whole attempt, not just until the refreshed
   // profile arrives: the host pushes that profile before the result, and an
   // early second pick would replace the attempt and discard the first reply.
-  const switching = createMemo(() => attempt().kind === "pending")
+  const switching = createMemo(() => attempt().kind === "pending" || attempt().kind === "challenge")
+
+  const challenge = createMemo(() => {
+    const state = attempt()
+    return state.kind === "challenge" ? state : undefined
+  })
 
   const failure = createMemo(() => {
     const state = attempt()
@@ -143,7 +166,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     const option = orgOptions().find((o) => o.value === currentId())
     if (option || !policy()) return option
     // Keep Select controlled even with no verified selection; a pick cannot fill an uncontrolled value.
-    return { value: UNAVAILABLE, label: language.t("profile.unavailableAccount") }
+    const label = needsOrganization(props.profileData) ? "profile.selectOrganization" : "profile.unavailableAccount"
+    return { value: UNAVAILABLE, label: language.t(label) }
   })
 
   const submit = (target: string) => {
@@ -345,7 +369,21 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 <Show
                   when={props.deviceAuth.status !== "idle"}
                   fallback={
-                    <>
+                    <Show
+                      when={!props.profileLoading || props.profileStatus !== undefined}
+                      fallback={
+                        <p
+                          role="status"
+                          style={{
+                            "font-size": "var(--kilo-font-size-13)",
+                            color: "var(--vscode-descriptionForeground)",
+                            margin: "0 0 8px 0",
+                          }}
+                        >
+                          {language.t("common.loading")}...
+                        </p>
+                      }
+                    >
                       <p
                         style={{
                           "font-size": "var(--kilo-font-size-13)",
@@ -363,11 +401,20 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                           </Button>
                         }
                       >
-                        <Button variant="secondary" onClick={handleRefresh}>
-                          {language.t("common.retry")}
-                        </Button>
+                        <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+                          <Button variant="secondary" onClick={handleRefresh}>
+                            {language.t("common.retry")}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            onClick={handleLogout}
+                            style={{ color: "var(--vscode-errorForeground)" }}
+                          >
+                            {language.t("profile.action.logout")}
+                          </Button>
+                        </div>
                       </Show>
-                    </>
+                    </Show>
                   }
                 >
                   <DeviceAuthCard
@@ -377,9 +424,11 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     expiresIn={pendingAuth()?.expiresIn}
                     error={failedAuth()?.error}
                     retryAfterSeconds={failedAuth()?.retryAfterSeconds}
+                    reason={failedAuth()?.reason}
                     kind={props.deviceAuth.kind}
                     onCancel={handleCancelLogin}
                     onRetry={props.deviceAuth.kind === "reconnect" ? reconnect : handleLogin}
+                    onLogout={handleLogout}
                   />
                 </Show>
               </div>
@@ -458,6 +507,16 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     }}
                     disabled={switching() || orgOptions().length === 0}
                   />
+                  <Show when={challenge()}>
+                    {(state) => (
+                      <OrgDeviceChallenge
+                        challenge={state().challenge}
+                        onCancel={() =>
+                          vscode.postMessage({ type: "cancelOrganizationSwitch", requestID: state().requestID })
+                        }
+                      />
+                    )}
+                  </Show>
                   <Show when={failure()}>
                     {(message) => (
                       <div

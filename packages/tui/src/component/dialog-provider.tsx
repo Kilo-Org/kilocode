@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onMount, Show } from "solid-js"
 import { useSync } from "../context/sync"
-import { map, pipe, sortBy } from "remeda"
+import { filter, map, pipe, sortBy } from "remeda" // kilocode_change - filter added
 import { DialogSelect } from "../ui/dialog-select"
 import { useDialog } from "../ui/dialog"
 import { useSDK } from "../context/sdk"
@@ -17,6 +17,7 @@ import { useConnected } from "./use-connected"
 import { useBindings } from "../keymap"
 import { errorMessage } from "@/util/error" // kilocode_change
 import { useClipboard } from "../context/clipboard"
+import { byok, byokMessage, providerAllowed } from "../kilocode/policy" // kilocode_change
 
 const PROVIDER_PRIORITY: Record<string, number> = KiloProvider.PROVIDER_PRIORITY // kilocode_change
 
@@ -104,8 +105,17 @@ export function createDialogProviderOptions() {
   }
 
   const options = createMemo(() => {
+    const policy = sync.data.permission_policy // kilocode_change
+    const managedProviders = sync.data.console_state.consoleManagedProviders // kilocode_change
     return pipe(
       providerOptions(sync.data.provider_next.all),
+      // kilocode_change start - hide local credential providers under organization policy
+      filter((provider) => {
+        if (byok(policy) !== "restricted") return true
+        if (provider.type === "custom") return false
+        return providerAllowed(provider.providerID, policy, managedProviders)
+      }),
+      // kilocode_change end
       map((provider) => {
         if (provider.type === "custom") {
           return {
@@ -219,6 +229,13 @@ export function createDialogProviderOptions() {
                     if (current) dialog.clear()
                     return
                   }
+                  // Picking Kilo Gateway while signed in is not an error: say how to switch teams instead.
+                  const signedIn = result.error && KiloProvider.alreadySignedInMessage(result.error)
+                  if (signedIn) {
+                    toast.show({ variant: "info", message: signedIn })
+                    if (current) dialog.clear()
+                    return
+                  }
                   // A managed failure belongs only to the request that was refused. Once the
                   // original picker is gone it must not clear the dialog that replaced it; a
                   // sign-in-in-progress refusal also leaves the picker because another attempt owns it.
@@ -287,10 +304,30 @@ export function createDialogProviderOptions() {
   return options
 }
 
+// kilocode_change start - surface the organization BYOK restriction
 export function DialogProvider() {
+  const sync = useSync()
+  const { theme } = useTheme()
+  const notice = createMemo(() => byokMessage(sync.data.permission_policy))
   const options = createDialogProviderOptions()
-  return <DialogSelect title="Connect a provider" options={options()} />
+  return (
+    <DialogSelect
+      title="Connect a provider"
+      titleView={
+        <box flexDirection="column" flexShrink={1}>
+          <text fg={theme.text} attributes={TextAttributes.BOLD}>
+            Connect a provider
+          </text>
+          <Show when={notice()}>
+            <text fg={theme.warning}>{notice()}</text>
+          </Show>
+        </box>
+      }
+      options={options()}
+    />
+  )
 }
+// kilocode_change end
 
 interface AutoMethodProps {
   index: number

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import type { UiI18nParams } from "@kilocode/kilo-ui/context"
 import { Window } from "happy-dom"
+import { handleImportAndSend, type CloudSessionContext } from "../../src/kilo-provider/handlers/cloud-session"
+import { parseMessageFiles } from "../../src/kilo-provider/message-files"
 import type { ModelSelection, WebviewMessage } from "../../webview-ui/src/types/messages"
 
 const window = new Window({ url: "http://localhost" })
@@ -71,7 +73,7 @@ const { PromptInput } = await import("../../webview-ui/src/components/chat/Promp
 const { IndexingProvider } = await import("../../webview-ui/src/context/indexing")
 const { MemoryProvider } = await import("../../webview-ui/src/context/memory")
 const { SpeechToTextModelsProvider } = await import("../../webview-ui/src/context/speech-to-text-models")
-const { drafts, imageDrafts, reviewDrafts, browserDrafts, savePromptDraft } = await import(
+const { drafts, imageDrafts, reviewDrafts, browserDrafts, contextDrafts, savePromptDraft } = await import(
   "../../webview-ui/src/utils/draft-store"
 )
 
@@ -1245,6 +1247,110 @@ try {
       assert.equal(imageDrafts.has(scope), !success)
       assert.equal(value.submitting(), false)
     }
+  }
+  {
+    await seed("Continue from the cloud preview", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    assert.equal(input().value, "")
+    let imports = 0
+    const client = {
+      kilo: {
+        cloud: {
+          session: {
+            import: async () => {
+              imports++
+              return { error: { error: "unavailable" }, response: { status: 503 } }
+            },
+          },
+        },
+      },
+    } as unknown as CloudSessionContext["client"]
+    await handleImportAndSend(
+      {
+        client,
+        current: () => true,
+        currentSession: null,
+        trackedSessionIds: new Set(),
+        connectionService: { recordMessageSessionId: () => {} },
+        postMessage: (message) => post(structuredClone(message)),
+        getWorkspaceDirectory: () => "/test",
+        gatherEditorContext: async () => ({}),
+      },
+      request.cloudSessionId,
+      request.text,
+      request.messageID,
+      request.providerID,
+      request.modelID,
+      request.agent,
+      request.variant,
+      parseMessageFiles(request.files),
+    )
+    await settle()
+    assert.equal(imports, 1)
+    assert.equal(value.currentSessionID(), "cloud:preview")
+    assert.equal(input().value, "Continue from the cloud preview")
+    assert(host.querySelector(`img[src="${image.dataUrl}"]`))
+  }
+  {
+    await seed("Continue after switching away", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    savePromptDraft("acceptance:session:other-composer", "Other conversation draft", [], [])
+    value.setCurrentSessionID("other-composer")
+    await settle()
+    assert.equal(input().value, "Other conversation draft")
+    await emit({
+      type: "sendMessageFailed",
+      error: "The account or workspace changed. Your message was not sent.",
+      text: request.text,
+      sessionID: "cloud:preview",
+      messageID: request.messageID,
+      files: request.files,
+    })
+    assert.equal(input().value, "Other conversation draft")
+    assert.equal(drafts.get("acceptance:session:cloud:preview"), "Continue after switching away")
+    assert.deepEqual(
+      imageDrafts.get("acceptance:session:cloud:preview")?.map((item) => item.dataUrl),
+      [image.dataUrl],
+    )
+    value.setCurrentSessionID("cloud:preview")
+    await settle()
+    assert.equal(input().value, "Continue after switching away")
+  }
+  {
+    await seed("Late failure must not win", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    value.setCurrentSessionID("other-composer")
+    await settle()
+    const cloudKey = "acceptance:session:cloud:preview"
+    const failure = {
+      type: "sendMessageFailed",
+      error: "The account or workspace changed. Your message was not sent.",
+      text: request.text,
+      sessionID: "cloud:preview",
+      messageID: request.messageID,
+      files: request.files,
+    }
+    savePromptDraft(cloudKey, "Newer cloud draft", [], [])
+    await emit(failure)
+    assert.equal(drafts.get(cloudKey), "Newer cloud draft")
+    assert.equal(imageDrafts.get(cloudKey)?.length ?? 0, 0)
+
+    const context = { id: "context", filePath: "/test/file.ts", startLine: 1, endLine: 2, text: "const kept = true" }
+    savePromptDraft(cloudKey, "", [], [], 0, [], [context])
+    assert.deepEqual(contextDrafts.get(cloudKey), [context])
+    await emit(failure)
+    assert.equal(drafts.get(cloudKey) ?? "", "")
+    assert.deepEqual(contextDrafts.get(cloudKey), [context])
+    assert.equal(imageDrafts.get(cloudKey)?.length ?? 0, 0)
   }
   for (const success of [false, true]) {
     for (const cancel of ["button", "escape"] as const) {

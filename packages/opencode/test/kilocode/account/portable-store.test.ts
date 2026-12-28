@@ -11,7 +11,7 @@ import { fileCredentials } from "../../../src/kilocode/account/file"
 import { accountLocation } from "../../../src/kilocode/account/local"
 import { loadMacAccountBackend, nativeCredentials } from "../../../src/kilocode/account/native"
 import { accountStoreVersion, withAccountStore } from "../../../src/kilocode/account/store"
-import { windowsAccountFile } from "../../../src/kilocode/account/windows-path"
+import { windowsAccountFile, windowsOwnerTrusted } from "../../../src/kilocode/account/windows-path"
 import { openWindowsBrowser } from "../../../src/kilocode/account/windows-shell"
 import { AccountError } from "../../../src/kilocode/account/uts"
 
@@ -65,6 +65,9 @@ test("account data directory follows each supported platform store", () => {
   expect(normalize(accountLocation("darwin", {}, "/Users/u").dir)).toBe(
     "/Users/u/Library/Application Support/kilo-uts",
   )
+  expect(normalize(accountLocation("win32", { KILO_TEST_HOME: "C:\\tests\\home" }, "/ignored").dir)).toBe(
+    "C:/tests/home/kilo-uts",
+  )
   expect(normalize(accountLocation("darwin", { KILO_CLI_UTS_ENVIRONMENT: "staging" }, "/Users/u").env)).toBe("staging")
   expect(() => accountLocation("freebsd", {}, "/home/u")).toThrow("supported system credential store")
   let rejected: unknown
@@ -79,13 +82,15 @@ test("account data directory follows each supported platform store", () => {
 })
 
 test.if(process.platform === "win32")("an inherited LOCALAPPDATA cannot redirect the account store", () => {
-  const trusted = accountLocation().dir
+  const env = { ...process.env }
+  delete env.KILO_TEST_HOME
+  const trusted = accountLocation("win32", env).dir
   const injected = win32.join(homedir(), "kilo-injected-appdata")
   const module = new URL("../../../src/kilocode/account/local.ts", import.meta.url).href
   const result = Bun.spawnSync([
     process.execPath, "--no-env-file", "-e",
     `import { accountLocation } from ${JSON.stringify(module)}; process.stdout.write(accountLocation().dir)`,
-  ], { env: { ...process.env, LOCALAPPDATA: injected } })
+  ], { env: { ...env, LOCALAPPDATA: injected } })
   expect(result.exitCode).toBe(0)
   expect(result.stdout.toString()).toBe(trusted)
   expect(trusted).not.toBe(win32.join(injected, "kilo-uts"))
@@ -408,6 +413,20 @@ test.if(process.platform === "win32")("only owner-private store directories and 
   }
 })
 
+test("Windows account store owner check accepts TokenUser, TokenOwner, and BUILTIN\\Administrators while rejecting other owners", () => {
+  const user = 100n
+  const admin = 544n
+  const other = 1002n
+  const equal = (left: bigint, right: bigint) => left === right
+  const isAdmin = (sid: bigint) => sid === admin
+
+  expect(windowsOwnerTrusted(user, user, user, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(admin, user, admin, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(admin, user, user, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(0n, user, admin, equal, isAdmin)).toBe(false)
+  expect(windowsOwnerTrusted(other, user, admin, equal, isAdmin)).toBe(false)
+})
+
 test("a disappearing SQLite sidecar does not hide access errors or invalidate the database", () => {
   const file = "C:\\fixture\\account.sqlite"
   const info = { isFile: () => true, nlink: 1 }
@@ -671,6 +690,104 @@ test("an upgrade retires an untagged legacy handle through native custody", asyn
     )
     expect(vaults.native.has(handle)).toBe(false)
     expect(selected).toEqual([null, "native"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("in-process account store callers acquire the lock in FIFO order without starving", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-fifo-"))
+  const dir = join(root, "store")
+  const vault = new Map<string, string>()
+  const custody = (_env: string, name: string) => ({
+    async read() {
+      return vault.get(name)
+    },
+    async write(value: string) {
+      vault.set(name, value)
+    },
+    async clear() {
+      return vault.delete(name)
+    },
+  })
+  try {
+    const order: number[] = []
+    const firstEntered = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+    const first = withAccountStore(
+      dir,
+      "development",
+      async () => {
+        order.push(1)
+        firstEntered.resolve()
+        await releaseFirst.promise
+      },
+      custody,
+    )
+    await firstEntered.promise
+
+    // Queue 8 concurrent callers behind holder #1 and verify strict FIFO acquisition order with zero barging.
+    const rest = Array.from({ length: 8 }, (_, idx) =>
+      withAccountStore(
+        dir,
+        "development",
+        async () => {
+          order.push(idx + 2)
+          await Promise.resolve()
+        },
+        custody,
+      ),
+    )
+    releaseFirst.resolve()
+    await Promise.all([first, ...rest])
+    expect(order).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+
+    // Exercise the real wall-clock lock deadline (performance.now() + setTimeout) to prove a timed-out
+    // waiter leaves the FIFO queue cleanly without stalling the waiter queued behind it.
+    const blockerEntered = Promise.withResolvers<void>()
+    const releaseBlocker = Promise.withResolvers<void>()
+    const blocker = withAccountStore(
+      dir,
+      "development",
+      async () => {
+        blockerEntered.resolve()
+        await releaseBlocker.promise
+      },
+      custody,
+    )
+    await blockerEntered.promise
+    const timedOut = withAccountStore(dir, "development", async () => "never", custody, undefined, 30)
+    const afterTimeout = withAccountStore(dir, "development", async () => "survived", custody, undefined, 2_000)
+    await expect(timedOut).rejects.toMatchObject({ reason: "account_busy" })
+    releaseBlocker.resolve()
+    await blocker
+    expect(await afterTimeout).toBe("survived")
+
+    // If a holder finishes via microtask after a queued waiter's deadline has already elapsed
+    // (before its overdue timer fires), the expired waiter must reject and hand off to the next waiter.
+    const syncBlockerEntered = Promise.withResolvers<void>()
+    const releaseSyncBlocker = Promise.withResolvers<void>()
+    const syncBlocker = withAccountStore(
+      dir,
+      "development",
+      async () => {
+        syncBlockerEntered.resolve()
+        await releaseSyncBlocker.promise
+      },
+      custody,
+    )
+    await syncBlockerEntered.promise
+    const expiredAtHandoff = withAccountStore(dir, "development", async () => "expired", custody, undefined, 10)
+    const freshBehind = withAccountStore(dir, "development", async () => "fresh", custody, undefined, 2_000)
+    // Spin synchronously past the 10ms deadline so the setTimeout cannot fire before releaseSyncBlocker resolves.
+    const until = performance.now() + 25
+    while (performance.now() < until) {
+      // intentional short busy-wait to test microtask handoff before overdue timer firing
+    }
+    releaseSyncBlocker.resolve()
+    await syncBlocker
+    await expect(expiredAtHandoff).rejects.toMatchObject({ reason: "account_busy" })
+    expect(await freshBehind).toBe("fresh")
   } finally {
     await rm(root, { recursive: true, force: true })
   }

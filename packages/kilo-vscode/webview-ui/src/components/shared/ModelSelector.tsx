@@ -44,6 +44,7 @@ import {
   freeDataLabel,
   autoSummary,
   buildTriggerLabel,
+  modelAllowedByByokPolicy,
   sanitizeName,
   mostUsedModels,
   rankModelSearch,
@@ -149,7 +150,7 @@ export interface ModelSelectorBaseProps {
 }
 
 export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
-  const { connected, models, findModel, kiloUnavailable, failures, loadFailed } = useProvider()
+  const { connected, models, findModel, kiloUnavailable, failures, loadFailed, byokRestricted } = useProvider()
   const language = useLanguage()
   const vscode = useVSCode()
   // Session context is optional — ModelSelectorBase is also used in Settings
@@ -233,19 +234,23 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
 
   // Only show models from Kilo Gateway or connected providers.
   // kilo-auto/small is excluded unless includeAutoSmall is explicitly true.
+  // An organization policy that disables client BYOK restricts the picker to Kilo Gateway.
+  const restricted = () => byokRestricted?.() === true
   const available = (m: EnrichedModel, c: string[]) =>
-    (props.includeAutoSmall || !isSmall(m)) && (m.providerID === KILO_GATEWAY_ID || c.includes(m.providerID))
+    (props.includeAutoSmall || !isSmall(m)) &&
+    modelAllowedByByokPolicy(m, restricted()) &&
+    (m.providerID === KILO_GATEWAY_ID || c.includes(m.providerID))
 
   const visibleModels = createMemo(() => {
     if (!open()) return []
-    if (props.models) return props.models
+    if (props.models) return props.models.filter((m) => modelAllowedByByokPolicy(m, restricted()))
     const c = connected()
     return models().filter((m) => available(m, c))
   })
 
   // Keep trigger availability live without constructing the closed popup's catalog.
   const hasProviders = createMemo(() => {
-    if (props.models) return props.models.length > 0
+    if (props.models) return props.models.some((m) => modelAllowedByByokPolicy(m, restricted()))
     const c = connected()
     return models().some((m) => available(m, c))
   })

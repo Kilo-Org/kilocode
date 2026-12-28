@@ -20,6 +20,13 @@
     color: var(--text-base);
   }
 
+  &[data-variant="info"] {
+    padding: 12px;
+    background-color: color-mix(in srgb, var(--surface-info-strong) 10%, var(--surface-inset-base));
+    border-color: color-mix(in srgb, var(--border-info-base) 55%, var(--border-weaker-base));
+    color: var(--text-base);
+  }
+
   &[data-variant="warning"] {
     padding: 12px 14px;
   }

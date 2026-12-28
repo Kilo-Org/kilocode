@@ -69,6 +69,7 @@ enum class SessionActivityKindDto {
 data class SessionActivityDto(
     val directory: String,
     val kind: SessionActivityKindDto,
+    val parentID: String? = null,
 )
 
 @Serializable
@@ -96,4 +97,20 @@ data class SessionChangeDto(
     val id: String,
     val directory: String,
     val kind: SessionChangeKindDto,
+    val parentID: String? = null,
 )
+
+/** Core's scoped decision for rendering this session's dollar amounts. */
+@Serializable
+data class SessionVisibilityDto(
+    val status: SessionVisibilityStatusDto,
+    /** Epoch milliseconds after which a visible decision expires; null stays visible until refreshed. */
+    val expiresAt: Long? = null,
+)
+
+@Serializable
+enum class SessionVisibilityStatusDto {
+    VISIBLE,
+    RESTRICTED,
+    UNAVAILABLE,
+}

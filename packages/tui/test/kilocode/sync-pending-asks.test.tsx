@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
-import type { GlobalEvent, PermissionRequest, QuestionRequest, Session } from "@kilocode/sdk/v2"
+import type { GlobalEvent, PermissionManagedState, PermissionRequest, QuestionRequest, Session } from "@kilocode/sdk/v2"
 import { tmpdir } from "../fixture/fixture"
 import { json, mount, wait } from "../cli/cmd/tui/sync-fixture"
 
@@ -466,6 +466,36 @@ test("auto mode drops a protected ask answered while the SSE stream was down", a
 
     // The recovery must drop it instead of resurrecting an unanswerable prompt.
     expect(sync.data.permission[childID]).toBeUndefined()
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("syncs the permission policy and clears resolved policy errors on refresh", async () => {
+  await using tmp = await tmpdir()
+  await Bun.write(`${tmp.path}/kv.json`, "{}")
+  const bag: { policy: PermissionManagedState } = {
+    policy: { status: "unavailable", organization: "org", reason: "update-required" },
+  }
+  const { app, sync } = await mount((url) => {
+    if (url.pathname === "/permission/policy") return json(bag.policy)
+    return serveSessions([parent, child], () => ({}))(url)
+  }, tmp.path)
+
+  try {
+    expect(sync.data.permission_policy).toEqual(bag.policy)
+    sync.policy.setError(childID, {
+      reason: "policy_update_required",
+      stateReason: "update-required",
+      message: "Update Kilo to use this organization's permission policy.",
+    })
+    expect(sync.policy.error(childID)?.message).toContain("Update Kilo to use this organization's permission policy.")
+
+    bag.policy = { status: "active", organization: "org", revision: 2, unrestricted: true }
+    await sync.bootstrap()
+
+    expect(sync.policy.error(childID)).toBeUndefined()
+    expect(sync.data.permission_policy).toEqual(bag.policy)
   } finally {
     app.renderer.destroy()
   }

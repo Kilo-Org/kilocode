@@ -24,6 +24,10 @@ import ai.kilocode.rpc.dto.HostedWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRepositoryDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
 import ai.kilocode.rpc.dto.HostedWorkspaceListDto
@@ -88,6 +92,7 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.io.IOException
+import java.net.HttpURLConnection.HTTP_CONFLICT
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -118,9 +123,15 @@ class KiloBackendHostedManager(
         private val GITHUB = Regex("[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+")
         private val UUID = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
         private const val MAX_REPOSITORY_ID = 9_007_199_254_740_991L
+        private const val ENVIRONMENT_PAGE_LIMIT = 50
         private const val UNSUPPORTED = "hosted_workspace_repository_unsupported"
         private const val ACCESS_DENIED = "hosted_workspace_repository_access_denied"
         private const val CATALOG_UNAVAILABLE = "hosted_workspace_repository_catalog_unavailable"
+        private const val ENVIRONMENT_UNSUPPORTED = "hosted_workspace_environment_unsupported"
+        private const val ENVIRONMENT_CATALOG_UNAVAILABLE = "hosted_workspace_environment_catalog_unavailable"
+        private const val ENVIRONMENT_CONFLICT = "hosted_workspace_environment_repository_conflict"
+        private val ENVIRONMENT_PLATFORMS = setOf("github", "gitlab", "bitbucket")
+        private val SCOPE_ERRORS = setOf("organization_sign_in_required", "organization_mismatch")
         private val REPOSITORY_ERRORS = mapOf(
             "hosted_workspace_repository_scope_required" to 400,
             "hosted_workspace_repository_duplicate" to 400,
@@ -130,6 +141,17 @@ class KiloBackendHostedManager(
             "hosted_workspace_repository_integration_ambiguous" to 409,
             CATALOG_UNAVAILABLE to 503,
             UNSUPPORTED to 503,
+        )
+        private val ENVIRONMENT_ERRORS = mapOf(
+            "hosted_workspace_environment_draft" to setOf(400),
+            "hosted_workspace_environment_incompatible" to setOf(400),
+            ENVIRONMENT_UNSUPPORTED to setOf(400, 503),
+            ENVIRONMENT_CONFLICT to setOf(400),
+            "hosted_workspace_environment_foreign" to setOf(403),
+            "hosted_workspace_environment_revoked" to setOf(404),
+            "hosted_workspace_environment_stale" to setOf(409),
+            "hosted_workspace_environment_catalog_unavailable" to setOf(503),
+            "session_create_intent_conflict" to setOf(409),
         )
         private val CREATE_CONFLICTS = setOf("creation_in_progress", "operation_key_reuse_mismatch", "session_create_intent_conflict")
     }
@@ -429,6 +451,16 @@ class KiloBackendHostedManager(
         }
     }
 
+    /** Recreates retired leases without forgetting the live frontend owners that must receive them. */
+    suspend fun rebindContext() = lock.withLock {
+        synchronized(this@KiloBackendHostedManager) {
+            rebind(api)
+            sessions.clear()
+            val chat = this.chat
+            if (started && chat != null) begin(chat)
+        }
+    }
+
     /** Full teardown for application disposal, where no RPC collector can survive the service. */
     @Synchronized
     fun close() {
@@ -582,6 +614,71 @@ class KiloBackendHostedManager(
             )
         }
 
+    suspend fun workspaceEnvironments(request: HostedWorkspaceEnvironmentRequestDto): HostedWorkspaceEnvironmentPageDto =
+        withContext(Dispatchers.IO) {
+            val page = request.page ?: 1
+            val organizationID = request.organizationID
+            if (organizationID != null && !UUID.matches(organizationID) || !GITHUB.matches(request.primaryRepo) ||
+                page !in 1..100
+            ) {
+                return@withContext HostedWorkspaceEnvironmentPageDto(failure = environmentScopeFailure())
+            }
+            val path = buildString {
+                append("/kilocode/session-host/workspace/environments?")
+                if (organizationID != null) append("organizationID=").append(encode(organizationID))
+                else append("personal=true")
+                append("&primaryRepo=").append(encode(request.primaryRepo))
+                request.page?.let { append("&page=").append(it) }
+            }
+            val response = control("GET", path, null)
+            if (response.code !in 200..299) {
+                return@withContext HostedWorkspaceEnvironmentPageDto(
+                    failure = environmentFailure(response, "environment catalog"),
+                )
+            }
+            val root = parse(response.body) ?: return@withContext invalidEnvironmentPage()
+            if (root["hostedEnvironmentsVersion"] != JsonPrimitive(1)) {
+                return@withContext HostedWorkspaceEnvironmentPageDto(
+                    failure = HostedFailureDto(ENVIRONMENT_UNSUPPORTED, "Environment selection is unavailable"),
+                )
+            }
+            val wire = try {
+                json.decodeFromJsonElement<EnvironmentPage>(root)
+            } catch (_: SerializationException) {
+                return@withContext invalidEnvironmentPage()
+            }
+            val nextValid = wire.nextPage?.let { it in (page + 1)..100 } ?: true
+            val valid = wire.environments.size <= ENVIRONMENT_PAGE_LIMIT && nextValid &&
+                wire.environments.map { it.id.lowercase() }.distinct().size == wire.environments.size &&
+                wire.environments.all { environment ->
+                    UUID.matches(environment.id) && environment.name.isNotBlank() && environment.name.length <= 200 &&
+                        (environment.description == null || environment.description.length <= 1000) &&
+                        environment.configurationRevision in 1L..MAX_REPOSITORY_ID &&
+                        environment.repositories.isNotEmpty() &&
+                        environment.repositories.all { repository ->
+                            repository.platform in ENVIRONMENT_PLATFORMS && repository.repoFullName.isNotBlank() &&
+                                repository.repoFullName.length <= 500
+                        } &&
+                        environment.repositories.map { it.platform to it.repoFullName.lowercase() }.distinct().size ==
+                        environment.repositories.size
+                }
+            if (!valid) return@withContext invalidEnvironmentPage()
+            HostedWorkspaceEnvironmentPageDto(
+                environments = wire.environments.map { environment ->
+                    HostedWorkspaceEnvironmentDto(
+                        id = environment.id,
+                        name = environment.name,
+                        description = environment.description,
+                        configurationRevision = environment.configurationRevision,
+                        repositories = environment.repositories.map {
+                            HostedWorkspaceEnvironmentRepositoryDto(it.platform, it.repoFullName)
+                        },
+                    )
+                },
+                nextPage = wire.nextPage,
+            )
+        }
+
     suspend fun workspacePullRequest(
         ref: HostedWorkspaceRefDto,
         organizationID: String?,
@@ -658,19 +755,38 @@ class KiloBackendHostedManager(
     ): HostedMutationResultDto =
         withContext(Dispatchers.IO) {
             scope()?.let { return@withContext HostedMutationResultDto(failure = it) }
-            val selected = request.additionalRepositoryIDs.isNotEmpty()
-            if (selected && (request.organizationID?.let(UUID::matches) != true ||
+            val additional = request.additionalRepositoryIDs.isNotEmpty()
+            val environment = request.environment
+            if (environment != null && additional) {
+                return@withContext HostedMutationResultDto(failure = environmentConflictFailure())
+            }
+            val selected = additional || environment != null
+            if (additional && (request.organizationID?.let(UUID::matches) != true ||
                     request.integrationID?.let(UUID::matches) != true || request.repository.type != "github" ||
                     request.repository.repo?.let(GITHUB::matches) != true)
             ) {
                 return@withContext HostedMutationResultDto(failure = repositoryScopeFailure())
+            }
+            if (environment != null && (request.repository.type != "github" ||
+                    request.repository.repo?.let(GITHUB::matches) != true)
+            ) {
+                return@withContext HostedMutationResultDto(failure = environmentScopeFailure())
+            }
+            if (environment != null && (!UUID.matches(environment.id) ||
+                    environment.configurationRevision !in 1L..MAX_REPOSITORY_ID)
+            ) {
+                return@withContext HostedMutationResultDto(
+                    failure = HostedFailureDto("invalid_request", "Cloud environment selection is invalid"),
+                )
             }
             val body = createBody(request)
             val response = control("POST", "/kilocode/session-host/workspace", body)
             scope()?.let { return@withContext HostedMutationResultDto(failure = it) }
             if (response.code !in 200..299) {
                 if (!selected) return@withContext mutationFailure(response, "create workspace")
-                return@withContext HostedMutationResultDto(failure = repositoryFailure(response, "create workspace"))
+                val failure = if (environment != null) environmentFailure(response, "create workspace")
+                else repositoryFailure(response, "create workspace")
+                return@withContext HostedMutationResultDto(failure = failure)
             }
             val result = parseResult(response.body, request.messageID)
             if (result == null) {
@@ -950,18 +1066,17 @@ class KiloBackendHostedManager(
         directory: String,
         organizationID: String?,
         reply: PermissionReplyDto,
-    ) {
+    ): Boolean {
         val session = permissionOwner[requestId] ?: findOwner(requestId, directory, question = false)
         // The hosted transport accepts the decision and its message only; the human-answered flag is
         // a local CLI field with no hosted equivalent, and sending it would be rejected.
         val body = KiloCliDataParser.buildPermissionReplyJson(reply.copy(interactive = false))
         if (session != null) {
-            attached(session, organizationID) { attachment ->
+            return attached(session, organizationID) { attachment ->
                 post("/permission/$requestId/reply?workspace=${encode(attachment.id)}", body, "replyPermission")
             }
-            return
         }
-        postToWorkspace(directory, "/permission/$requestId/reply", body, "replyPermission", organizationID)
+        return postToWorkspace(directory, "/permission/$requestId/reply", body, "replyPermission", organizationID)
     }
 
     suspend fun replyQuestion(
@@ -1425,12 +1540,43 @@ class KiloBackendHostedManager(
     @Serializable
     private data class Repository(val id: Long, val fullName: String, @SerialName("private") val isPrivate: Boolean)
 
+    @Serializable
+    private data class EnvironmentPage(
+        val environments: List<EnvironmentSummary>,
+        val nextPage: Int? = null,
+    )
+
+    @Serializable
+    private data class EnvironmentSummary(
+        val id: String,
+        val name: String,
+        val description: String?,
+        val configurationRevision: Long,
+        val repositories: List<EnvironmentRepository>,
+    )
+
+    @Serializable
+    private data class EnvironmentRepository(val platform: String, val repoFullName: String)
+
     private fun invalidRepositoryPage() = HostedWorkspaceRepositoryPageDto(
         failure = HostedFailureDto("invalid_response", "Cloud returned an invalid repository page", retryable = true),
     )
 
+    private fun invalidEnvironmentPage() = HostedWorkspaceEnvironmentPageDto(
+        failure = HostedFailureDto("invalid_response", "Cloud returned an invalid environment page", retryable = true),
+    )
+
     private fun repositoryScopeFailure() = HostedFailureDto(
         "hosted_workspace_repository_scope_required", "An organization, GitHub primary, and pinned integration for subsequent pages or create are required",
+    )
+
+    private fun environmentScopeFailure() = HostedFailureDto(
+        "hosted_workspace_environment_scope_required",
+        "An explicit Cloud scope and GitHub primary repository are required to load environments",
+    )
+
+    private fun environmentConflictFailure() = HostedFailureDto(
+        ENVIRONMENT_CONFLICT, ENVIRONMENT_CONFLICT,
     )
 
     private fun createBody(request: HostedCreateWorkspaceDto): String = buildJsonObject {
@@ -1443,6 +1589,12 @@ class KiloBackendHostedManager(
             request.repository.branch?.takeIf { it.isNotBlank() }?.let { put("branch", it) }
         }
         request.profileID?.let { putJsonObject("profile") { put("id", it) } }
+        request.environment?.let { environment ->
+            putJsonObject("environment") {
+                put("id", environment.id)
+                put("configurationRevision", environment.configurationRevision)
+            }
+        }
         if (request.prompt.isNotBlank()) {
             put("prompt", request.prompt)
             put("messageID", request.messageID)
@@ -1515,14 +1667,33 @@ class KiloBackendHostedManager(
         val reason = sequenceOf(root?.wireString("kind"), message, (root?.get("data") as? JsonObject)?.wireString("message"))
             .filterNotNull().firstOrNull { REPOSITORY_ERRORS[it] == response.code }
         if (reason != null) return HostedFailureDto(reason, reason, retryable = reason == CATALOG_UNAVAILABLE)
-        return failure(response.copy(body = null), op)
+        val scope = response.code == 400 && root?.wireString("kind") in SCOPE_ERRORS
+        return failure(if (scope) response else response.copy(body = null), op)
+    }
+
+    private fun environmentFailure(response: Control, op: String): HostedFailureDto {
+        val root = parse(response.body)
+        val message = root?.wireString("message")
+        val code = root?.wireString("code")
+        val retryable = (root?.get("retryable") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        if (response.code == 409 && code != null && code in CREATE_CONFLICTS && message != null && retryable != null) {
+            return HostedFailureDto(code, message.take(300), retryable)
+        }
+        val reason = sequenceOf(root?.wireString("kind"), message, (root?.get("data") as? JsonObject)?.wireString("message"))
+            .filterNotNull().firstOrNull { response.code in ENVIRONMENT_ERRORS[it].orEmpty() }
+        if (reason != null) {
+            return HostedFailureDto(reason, reason, retryable = reason == ENVIRONMENT_CATALOG_UNAVAILABLE)
+        }
+        val scope = response.code == 400 && root?.wireString("kind") in SCOPE_ERRORS
+        return failure(if (scope) response else response.copy(body = null), op)
     }
 
     private fun JsonObject.wireString(name: String): String? =
         (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
 
     private fun failure(response: Control, op: String): HostedFailureDto {
-        val kind = when (response.code) {
+        val root = parse(response.body)
+        val code = root?.wireString("kind")?.takeIf { response.code == 400 && it in SCOPE_ERRORS } ?: when (response.code) {
             400 -> "invalid_request"
             401 -> "signed_out"
             402 -> "payment_required"
@@ -1532,12 +1703,12 @@ class KiloBackendHostedManager(
             503 -> "unavailable"
             else -> if (response.code >= 500) "unavailable" else "rejected"
         }
-        val message = parse(response.body)?.string("message")
-            ?: parse(response.body)?.string("code")
+        val message = root?.wireString("message")
+            ?: root?.wireString("code")
             ?: "$op failed: HTTP ${response.code}"
-        log.warn("hosted $op failed status=${response.code} code=$kind")
+        log.warn("hosted $op failed status=${response.code} code=$code")
         return HostedFailureDto(
-            code = kind,
+            code = code,
             message = message.take(300),
             retryable = response.code == 502 || response.code == 503 || response.code >= 500,
         )
@@ -1625,14 +1796,13 @@ class KiloBackendHostedManager(
         body: String,
         op: String,
         organizationID: String?,
-    ) {
+    ): Boolean {
         val ref = HostedWorkspaceRefDto.parse(directory) ?: throw IllegalArgumentException("Not a hosted workspace")
         val candidate = attachments.values.firstOrNull { it.ref == ref }?.session
         if (candidate != null) {
-            attached(candidate, organizationID) { attachment ->
+            return attached(candidate, organizationID) { attachment ->
                 post("$path?workspace=${encode(attachment.id)}", body, op)
             }
-            return
         }
         throw IllegalStateException("No hosted session attachment for $op")
     }
@@ -1652,7 +1822,7 @@ class KiloBackendHostedManager(
         }
     }
 
-    private fun post(path: String, body: String, op: String) {
+    private fun post(path: String, body: String, op: String): Boolean {
         val client = http ?: throw IllegalStateException("Hosted session manager not started")
         val url = base ?: throw IllegalStateException("Hosted session manager not started")
         val request = Request.Builder()
@@ -1666,8 +1836,10 @@ class KiloBackendHostedManager(
                     throw HostedHttpException(response.code, "$op failed: HTTP ${response.code}")
                 }
                 log.warn("hosted $op failed: HTTP ${response.code}")
+                if (response.code == HTTP_CONFLICT) refused(raw)
                 throw RuntimeException("$op failed: HTTP ${response.code}${raw?.let { ": ${it.take(200)}" }.orEmpty()}")
             }
+            return !path.startsWith("/permission/") || response.body.string().trim() == "true"
         }
     }
 

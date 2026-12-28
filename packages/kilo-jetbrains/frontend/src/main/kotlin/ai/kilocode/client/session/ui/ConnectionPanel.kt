@@ -9,6 +9,8 @@ import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionEditorStyleTarget
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.ui.UiStyle
+import ai.kilocode.client.ui.layout.Stack
+import com.intellij.ide.BrowserUtil
 import com.intellij.ide.DataManager
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionGroup
@@ -41,6 +43,7 @@ internal class ConnectionPanel @RequiresEdt constructor(
 
     companion object {
         internal const val CLI_GROUP_ID = "Kilo.CliGroup"
+        internal const val RESTORE_URL = "https://kilo.ai/docs/getting-started/restore-v1"
         private const val CHROME = 2
     }
 
@@ -85,6 +88,20 @@ internal class ConnectionPanel @RequiresEdt constructor(
         setRequestFocusEnabled(false)
     }
 
+    // Shown only when the machine moved to Kilo v2: the steps for going back to Kilo v1.
+    private val restore = ActionLink(KiloBundle.message("session.connection.movedToV2.restore")) {
+        BrowserUtil.browse(RESTORE_URL)
+    }.apply {
+        isVisible = false
+        horizontalAlignment = JBLabel.RIGHT
+        isFocusable = false
+        setRequestFocusEnabled(false)
+    }
+
+    private val actions = Stack.horizontal(UiStyle.Gap.md())
+        .next(restore)
+        .next(retry)
+
     private val details = JBTextArea().apply {
         isEditable = false
         // Details should read as inline expandable text, not a nested text box.
@@ -114,7 +131,7 @@ internal class ConnectionPanel @RequiresEdt constructor(
         left.add(toggle, BorderLayout.WEST)
         left.add(label, BorderLayout.CENTER)
         header.add(left, BorderLayout.CENTER)
-        header.add(retry, BorderLayout.EAST)
+        header.add(actions, BorderLayout.EAST)
         add(header, BorderLayout.NORTH)
         controller.addListener(this, this)
     }
@@ -129,7 +146,7 @@ internal class ConnectionPanel @RequiresEdt constructor(
             is SessionControllerEvent.ConnectionChanged.ShowDownloading -> showDownloading(event.percent, event.version, event.platform)
 
             is SessionControllerEvent.ConnectionChanged.ShowError -> {
-                showError(event.summary, event.detail)
+                showError(event.summary, event.detail, event.restore)
                 showPanel()
             }
 
@@ -149,6 +166,7 @@ internal class ConnectionPanel @RequiresEdt constructor(
         expanded = false
         toggle.isVisible = false
         retry.isVisible = false
+        restore.isVisible = false
         renderDetails()
         showPanel()
     }
@@ -165,14 +183,16 @@ internal class ConnectionPanel @RequiresEdt constructor(
         expanded = false
         toggle.isVisible = false
         retry.isVisible = false
+        restore.isVisible = false
         renderDetails()
         showPanel()
     }
 
-    private fun showError(text: String, detail: String?) {
+    private fun showError(text: String, detail: String?, moved: Boolean) {
         label.foreground = UiStyle.Colors.errorLabelForeground()
         label.text = text
         retry.isVisible = true
+        restore.isVisible = moved
         this.detail = detail?.takeIf { it.isNotBlank() }
         expanded = false
         toggle.isVisible = this.detail != null
@@ -183,6 +203,7 @@ internal class ConnectionPanel @RequiresEdt constructor(
         label.foreground = UiStyle.Colors.warningLabelForeground()
         label.text = text
         retry.isVisible = true
+        restore.isVisible = false
         this.detail = detail?.takeIf { it.isNotBlank() }
         expanded = false
         toggle.isVisible = this.detail != null
@@ -318,6 +339,10 @@ internal class ConnectionPanel @RequiresEdt constructor(
     }
 
     internal fun retryFocusable() = retry.isFocusable
+
+    internal fun restoreVisible() = restore.isVisible
+
+    internal fun restoreText() = restore.text
 
     internal fun hasSeparator() = border != null
 }

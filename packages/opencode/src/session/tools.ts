@@ -31,6 +31,7 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { Config } from "@/config/config"
 import { PermissionProvenance } from "@/kilocode/permission/provenance"
 import * as Managed from "@/kilocode/permission/managed"
+import * as ManagedTools from "@/kilocode/permission/managed-tools"
 import * as ToolNetwork from "@/kilocode/sandbox/network"
 import { McpApps } from "@/kilocode/mcp/apps"
 import { BoardEnabled } from "@/kilocode/board/enabled"
@@ -113,7 +114,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     // kilocode_change start
     const grants: NonNullable<Permission.AskOutcome["recheck"]>[] = []
     const refused = (err: Managed.Refused) =>
-      input.processor.metadata(options.toolCallId, { metadata: Managed.metadata(err.reason) })
+      input.processor.metadata(options.toolCallId, { metadata: Managed.metadata(err) })
     const recheck = () => Effect.forEach(grants, (check) => check(), { discard: true })
     const ask = (req: Parameters<Tool.Context["ask"]>[0], managedOnly?: boolean) => {
       let record = !req.managedFallback
@@ -217,9 +218,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             if (!GoalPolicy.available(ctx.sessionID, item.id))
               throw new Error(`Tool '${item.id}' is unavailable in the current Goal state.`)
             const fallback = Managed.fallback(item.id, ToolNetwork.isBuiltin(item))
-            if (fallback) {
+            if (fallback !== undefined) {
               yield* ctx.ask({
                 permission: fallback,
+                managedTools: ManagedTools.registered(item),
                 patterns: ["*"],
                 always: ["*"],
                 metadata: {},
@@ -298,6 +300,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             const permissionPatterns = parsed.server
               ? [`mcp:${parsed.server}:*`]
               : resourceServers.map((server) => `mcp:${server}:*`)
+            const selected = ManagedTools.resources(clients, parsed.server ? [parsed.server] : resourceServers) // kilocode_change
             yield* plugin.trigger(
               "tool.execute.before",
               { tool: MCP_RESOURCE_TOOLS.list, sessionID: ctx.sessionID, callID: opts.toolCallId },
@@ -305,20 +308,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             )
             yield* ctx.ask({
               permission: "read",
+              managedOperation: MCP_RESOURCE_TOOLS.list, // kilocode_change
+              managedTools: selected.origins, // kilocode_change
               metadata: parsed.server ? { server: parsed.server } : {},
               patterns: permissionPatterns,
               always: permissionPatterns,
             })
-            yield* ctx.ask({
-              permission: MCP_RESOURCE_TOOLS.list,
-              metadata: {},
-              patterns: permissionPatterns,
-              always: [],
-              managedFallback: true,
-            }) // kilocode_change
             if (ctx.recheck) yield* ctx.recheck() // kilocode_change
 
-            const resources = Object.values(yield* mcp.resources(parsed.server))
+            const resources = Object.values(yield* mcp.resources(parsed.server, selected.targets)) // kilocode_change
             const filtered = resources
               .filter((resource) => !parsed.server || resource.client === parsed.server)
               .toSorted((a, b) =>
@@ -386,6 +384,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             const permissionPatterns = parsed.server
               ? [`mcp:${parsed.server}:*`]
               : resourceServers.map((server) => `mcp:${server}:*`)
+            const selected = ManagedTools.resources(clients, parsed.server ? [parsed.server] : resourceServers) // kilocode_change
             yield* plugin.trigger(
               "tool.execute.before",
               { tool: MCP_RESOURCE_TOOLS.listTemplates, sessionID: ctx.sessionID, callID: opts.toolCallId },
@@ -393,20 +392,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             )
             yield* ctx.ask({
               permission: "read",
+              managedOperation: MCP_RESOURCE_TOOLS.listTemplates, // kilocode_change
+              managedTools: selected.origins, // kilocode_change
               metadata: parsed.server ? { server: parsed.server } : {},
               patterns: permissionPatterns,
               always: permissionPatterns,
             })
-            yield* ctx.ask({
-              permission: MCP_RESOURCE_TOOLS.listTemplates,
-              metadata: {},
-              patterns: permissionPatterns,
-              always: [],
-              managedFallback: true,
-            }) // kilocode_change
             if (ctx.recheck) yield* ctx.recheck() // kilocode_change
 
-            const templates = Object.values(yield* mcp.resourceTemplates(parsed.server))
+            const templates = Object.values(yield* mcp.resourceTemplates(parsed.server, selected.targets)) // kilocode_change
             const filtered = templates
               .filter((template) => !parsed.server || template.client === parsed.server)
               .toSorted((a, b) =>
@@ -478,20 +472,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             )
             yield* ctx.ask({
               permission: "read",
+              managedOperation: MCP_RESOURCE_TOOLS.read, // kilocode_change
+              managedTools: [ManagedTools.resource(parsed.server, client)], // kilocode_change
               metadata: { server: parsed.server, uri: parsed.uri },
               patterns: [`mcp:${parsed.server}:${parsed.uri}`],
               always: [`mcp:${parsed.server}:*`],
             })
-            yield* ctx.ask({
-              permission: MCP_RESOURCE_TOOLS.read,
-              metadata: {},
-              patterns: [`mcp:${parsed.server}:${parsed.uri}`],
-              always: [],
-              managedFallback: true,
-            }) // kilocode_change
             if (ctx.recheck) yield* ctx.recheck() // kilocode_change
 
-            const content = yield* mcp.readResource(parsed.server, parsed.uri)
+            const content = yield* mcp.readResource(parsed.server, parsed.uri, client) // kilocode_change
             if (!content) throw new Error(`Failed to read MCP resource: ${parsed.server}/${parsed.uri}`)
 
             const formatted = formatMcpResourceContent(parsed.server, parsed.uri, content)
@@ -557,7 +546,13 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             ctx.sessionID,
             entry, // kilocode_change - retain the native entry's local/remote network authority marker
             Effect.gen(function* () {
-              yield* ctx.ask({ permission: key, metadata: { mcpInput: args }, patterns: ["*"], always: ["*"] })
+              yield* ctx.ask({
+                permission: key,
+                managedTools: [ManagedTools.mcp(key, entry.client)],
+                metadata: { mcpInput: args },
+                patterns: ["*"],
+                always: ["*"],
+              })
               if (ctx.recheck) yield* ctx.recheck()
               return yield* Effect.promise(() => execute(args, opts))
             }),

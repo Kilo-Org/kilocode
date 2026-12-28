@@ -27,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -424,6 +425,31 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `failed policy refresh rejects an unsaved telemetry opt-out and keeps collection off`() = runBlocking {
+        mock.config = """{"experimental":{"openTelemetry":true}}"""
+        val svc = create()
+        svc.connect()
+        withTimeout(5_000) {
+            svc.appState.first { it is KiloAppState.Ready && it.data.config.telemetry == true }
+        }
+
+        mock.policyStatus = 503
+        val failure = assertFailsWith<LoadFailure> { svc.setTelemetryLevel(false) }
+        assertEquals("telemetry", failure.error.resource)
+        assertEquals("unavailable", failure.error.detail)
+        assertNull(mock.lastTelemetryLevelBody)
+        assertFalse(ready(svc).data.policy.telemetry)
+        assertEquals(false, svc.config?.telemetry)
+
+        mock.policyStatus = 200
+        svc.retry()
+        assertEquals(true, svc.config?.telemetry)
+        svc.setTelemetryLevel(false)
+        assertEquals("""{"enabled":false}""", mock.lastTelemetryLevelBody)
+        assertEquals(false, svc.config?.telemetry)
+    }
+
+    @Test
     fun `core telemetry save updates state even when config reads fail`() = runBlocking {
         mock.config = """{"model":"initial","experimental":{"openTelemetry":true}}"""
         val svc = create()
@@ -605,6 +631,174 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `profile ignores unconsumed client context union`() = runBlocking {
+        mock.profile = """{
+            "profile":{"email":"alice@test.com","name":"Alice","organizations":[],"hasPersonalAccount":true},
+            "balance":null,
+            "kiloPass":null,
+            "currentOrgId":null,
+            "accountVersion":"version-alice",
+            "clientContext":{
+                "status":"available",
+                "organizations":[{"id":"org_1","managed":true}],
+                "hasPersonalAccount":true,
+                "lockedOrganizationId":null
+            }
+        }"""
+        mock.authStatus = """{"authenticated":true,"uts":{"state":"signed_in","version":"version-alice"}}"""
+        val svc = create()
+        svc.connect()
+
+        ready(svc)
+
+        assertEquals("alice@test.com", svc.profile?.profile?.email)
+        assertEquals("version-alice", svc.profile?.accountVersion)
+    }
+
+    @Test
+    fun `organization challenge uses the exact pending attempt before publishing the fresh profile`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"attempt_2","kind":"device",
+            "url":"https://example.test/device","completeUrl":"https://example.test/confirm","code":"SAFE"}"""
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_2"}"""
+        mock.policy = """{"status":"active","organization":"org_2","revision":0,"unrestricted":false}"""
+        val result = svc.setOrganization("org_2", device = true) { challenge ->
+            assertEquals("org_1", svc.profile?.currentOrgId)
+            assertEquals("https://example.test/confirm", challenge.verificationUrl)
+            assertEquals("SAFE", challenge.code)
+            assertEquals("attempt_2", challenge.attemptID)
+            assertNull(mock.lastOrganizationComplete)
+        }
+        assertEquals("""{"organizationId":"org_2","flow":"device"}""", mock.lastOrganizationSetBody)
+        assertEquals("""{"attemptID":"attempt_2"}""", mock.lastOrganizationComplete)
+        assertEquals("org_2", result?.currentOrgId)
+        withTimeout(5_000) { svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_2" } }
+        assertEquals(0L, appStateDto(svc.appState.value).policy.revision)
+    }
+
+    @Test
+    fun `stale policy refresh from previous organization context is discarded`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        mock.policy = """{"status":"active","organization":"org_1","revision":1,"unrestricted":false}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        withTimeout(5_000) {
+            svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_1" }
+        }
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mock.policyEntered = entered
+        mock.policyRelease = release
+        val stale = async(Dispatchers.IO) { svc.refreshPolicy() }
+        val seen = mutableListOf<Pair<String, Long?>>()
+        var watch: Job? = null
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the pre-switch policy refresh never reached the server")
+            mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_2"}"""
+            mock.policy = """{"status":"active","organization":"org_2","revision":2,"unrestricted":false}"""
+            mock.policyEntered = null
+            mock.policyRelease = null
+            svc.setOrganization("org_2")
+            watch = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+                svc.appState.collect { state ->
+                    if (state is KiloAppState.Ready) {
+                        synchronized(seen) { seen.add(state.data.policy.organization.orEmpty() to state.data.policy.revision) }
+                    }
+                }
+            }
+            val baseline = synchronized(seen) { seen.size }
+            release.countDown()
+            withTimeout(5_000) {
+                svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_2" }
+            }
+            delay(100)
+            val publishedStale = synchronized(seen) {
+                seen.drop(baseline).any { it.first == "org_1" && it.second == 1L }
+            }
+            assertFalse(publishedStale, "the stale org_1 policy revision was published after the organization switch")
+        } finally {
+            mock.policyEntered = null
+            mock.policyRelease = null
+            release.countDown()
+            watch?.cancel()
+        }
+        stale.await()
+        val state = assertIs<KiloAppState.Ready>(svc.appState.value)
+        assertEquals("org_2", state.data.policy.organization)
+        assertEquals(2L, state.data.policy.revision)
+    }
+
+    @Test
+    fun `declined and cancelled organization challenges preserve the confirmed account`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        val before = mock.requestCount("/kilo/profile")
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"opaque/1","kind":"browser","url":"https://example.test/confirm"}"""
+        mock.organizationCompleteStatus = 409
+        for (reason in listOf("denied", "cancelled")) {
+            mock.organizationCompleteResponse = """{"error":"$reason"}"""
+            val failure = assertFailsWith<LoadFailure> {
+                svc.setOrganization("org_2") { challenge ->
+                    assertNull(challenge.code)
+                    if (reason == "cancelled") assertTrue(svc.cancelOrganization(requireNotNull(challenge.attemptID)))
+                }
+            }
+            assertEquals(reason, failure.error.detail)
+            assertEquals("org_1", svc.profile?.currentOrgId)
+        }
+        assertEquals("/kilo/organization?scope=policy&attemptID=opaque%2F1", mock.lastOrganizationCancel)
+        assertEquals(before, mock.requestCount("/kilo/profile"))
+    }
+
+    @Test
+    fun `cancelling a consent flow cannot hang on an unresponsive organization delete`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"exact/1","kind":"browser","url":"https://example.test/confirm"}"""
+        val gate = CountDownLatch(1)
+        mock.cancelRelease = gate
+        val started = CompletableDeferred<Unit>()
+        val switch = launch(Dispatchers.Default) {
+            svc.setOrganization("org") {
+                started.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        try {
+            withTimeout(10_000) {
+                started.await()
+                switch.cancel()
+                switch.join()
+            }
+            assertTrue(switch.isCancelled)
+            assertEquals("/kilo/organization?scope=policy&attemptID=exact%2F1", mock.lastOrganizationCancel)
+            assertNull(mock.lastOrganizationComplete)
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test
+    fun `organization delete honors the Core boolean and rate limiting has a typed reason`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.cancelBody = "false"
+        assertFalse(svc.cancelOrganization("retired"))
+        mock.organizationSetStatus = 429
+        mock.organizationSetResponseBody = "{}"
+        assertEquals("rate_limited", assertFailsWith<LoadFailure> { svc.setOrganization("org") }.error.detail)
+    }
+
+    @Test
     fun `set organization sends explicit null body for personal account`() = runBlocking {
         val svc = create()
         svc.connect()
@@ -677,6 +871,21 @@ class KiloBackendAppServiceTest {
         val err = svc.appState.value as KiloAppState.Error
         assertEquals("Failed to load required data", err.message)
         assertTrue(err.errors.any { it.resource == "config" })
+        val capture = withTimeout(5_000) { mock.captured.await() }
+        assertContains(capture, "Backend Load Failed")
+        assertFalse(capture.contains("internal"))
+    }
+
+    @Test
+    fun `a restricted organization suppresses telemetry even before the app is ready`() = runBlocking {
+        mock.configStatus = 400
+        mock.policy = """{"status":"active","organization":"org","revision":3,"unrestricted":true,
+            "client_configuration":{"disable_telemetry":true}}"""
+        val svc = create()
+        svc.connect()
+        withTimeout(10_000) { svc.appState.first { it is KiloAppState.Error } }
+        assertTrue(log.awaitMessage { it.contains("Skipping Backend Load Failed: telemetry blocked by policy") })
+        assertFalse(mock.captured.isCompleted)
     }
 
     @Test
@@ -850,6 +1059,35 @@ class KiloBackendAppServiceTest {
         assertContains(err.errors.map { it.resource }, "connection")
         assertEquals("stderr: missing dependency", err.errors.first { it.resource == "connection" }.detail)
         assertTrue(log.messages.any { it.contains("App error: CLI startup failed") })
+    }
+
+    @Test
+    fun `moved to v2 exit code reaches the app state and the DTO`() = runBlocking {
+        val failing = object : ai.kilocode.backend.cli.CliServer {
+            override var forceExtract = false
+            override fun process(): Process? = null
+            override suspend fun init(onProgress: (CliDownload) -> Unit, onResolved: () -> Unit) = ai.kilocode.backend.cli.CliServer.State.Error(
+                message = "CLI process exited with code 78 before announcing a port",
+                details = "You've moved to v2, please update",
+                code = ai.kilocode.rpc.dto.KiloCliExit.MOVED_TO_V2,
+            )
+            override fun exited(proc: Process) {}
+            override fun stop() {}
+            override fun dispose() {}
+        }
+        val svc = KiloBackendAppService.create(scope, failing, log)
+        svc.connect()
+
+        withTimeout(5_000) {
+            svc.appState.first { it is KiloAppState.Error }
+        }
+
+        val err = svc.appState.value as KiloAppState.Error
+        val conn = err.errors.single { it.resource == "connection" }
+        assertEquals(78, conn.status)
+        assertEquals("You've moved to v2, please update", conn.detail)
+        val dto = ai.kilocode.backend.rpc.appStateDto(err)
+        assertEquals(78, dto.errors.single { it.resource == "connection" }.status)
     }
 
     @Test
@@ -1840,6 +2078,114 @@ class KiloBackendAppServiceTest {
         received.cancel()
     }
 
+    /**
+     * Deleting a worktree disposes only that worktree's CLI instance, and the global SSE stream
+     * reports it as `server.instance.disposed` with the worktree's directory. Treating that as a
+     * full app reload put every worktree into Loading and marked every running session interrupted.
+     */
+    @Test
+    fun `instance disposal only interrupts its directory and does not reload the app`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        assertTrue(mock.awaitSseConnection(), "SSE client did not connect")
+
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_wt", "/repo/wt"))
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_main", "/repo/main"))
+        withTimeout(5_000) {
+            while (
+                svc.sessions.sessionDirectory("ses_wt") != "/repo/wt" ||
+                svc.sessions.sessionDirectory("ses_main") != "/repo/main"
+            ) delay(10)
+        }
+
+        mock.pushEvent("session.status", sessionStatus("ses_wt", "busy"))
+        mock.pushEvent("session.status", sessionStatus("ses_main", "busy"))
+        withTimeout(5_000) {
+            svc.sessions.statuses.first { it["ses_wt"]?.type == "busy" && it["ses_main"]?.type == "busy" }
+        }
+
+        val interrupted = Channel<String>(Channel.UNLIMITED)
+        val events = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            svc.chat.events.collect {
+                if (it is ChatEventDto.SessionInterrupted) interrupted.trySend(it.sessionID)
+            }
+        }
+        val states = mutableListOf<KiloAppState>()
+        val watch = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            svc.appState.collect { states.add(it) }
+        }
+        val configBefore = mock.requestCount("/global/config")
+
+        mock.pushEvent(
+            "server.instance.disposed",
+            """{"directory":"/repo/wt","payload":{"type":"server.instance.disposed","properties":{"directory":"/repo/wt"}}}""",
+        )
+
+        assertEquals("ses_wt", withTimeout(5_000) { interrupted.receive() })
+        assertNull(withTimeoutOrNull(300) { interrupted.receive() }, "sessions outside the disposed directory must not be interrupted")
+        assertTrue(
+            log.messages.any { it.contains("scoped to /repo/wt; skipping application reload") },
+            "instance disposal must not trigger an app reload; logs=${log.messages}",
+        )
+        assertEquals(configBefore, mock.requestCount("/global/config"))
+        assertTrue(states.none { it is KiloAppState.Loading }, "instance disposal must not put the app into Loading: $states")
+        assertIs<KiloAppState.Ready>(svc.appState.value)
+
+        events.cancel()
+        watch.cancel()
+    }
+
+    @Test
+    fun `directory-less instance disposal keeps the full reload fallback`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        val initial = ready(svc)
+        assertTrue(mock.awaitSseConnection(), "SSE client did not connect")
+
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_a", "/repo/a"))
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_b", "/repo/b"))
+        withTimeout(5_000) {
+            while (
+                svc.sessions.sessionDirectory("ses_a") != "/repo/a" ||
+                svc.sessions.sessionDirectory("ses_b") != "/repo/b"
+            ) delay(10)
+        }
+        mock.pushEvent("session.status", sessionStatus("ses_a", "busy"))
+        mock.pushEvent("session.status", sessionStatus("ses_b", "busy"))
+        withTimeout(5_000) {
+            svc.sessions.statuses.first { it["ses_a"]?.type == "busy" && it["ses_b"]?.type == "busy" }
+        }
+
+        val interrupted = Channel<String>(Channel.UNLIMITED)
+        val events = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            svc.chat.events.collect {
+                if (it is ChatEventDto.SessionInterrupted) interrupted.trySend(it.sessionID)
+            }
+        }
+        val before = mock.requestCount("/global/config")
+
+        mock.pushEvent("server.instance.disposed", """{"type":"server.instance.disposed"}""")
+
+        val ids = setOf(withTimeout(5_000) { interrupted.receive() }, withTimeout(5_000) { interrupted.receive() })
+        assertEquals(setOf("ses_a", "ses_b"), ids)
+        assertTrue(
+            mock.awaitRequestCount("/global/config", before + 1),
+            "directory-less disposal must trigger a full reload; logs=${log.messages}",
+        )
+        withTimeout(15_000) { svc.appState.first { it is KiloAppState.Ready && it.rev > initial.rev } }
+        events.cancel()
+    }
+
+    /** One wrapped `session.created` GlobalEvent the CLI's global SSE endpoint would send. */
+    private fun sessionLifecycle(type: String, id: String, dir: String): String =
+        """{"directory":"$dir","payload":{"type":"$type","properties":{"sessionID":"$id","info":""" +
+            """{"id":"$id","projectID":"prj","directory":"$dir","title":"T","version":"1",""" +
+            """"time":{"created":1,"updated":2}}}}}"""
+
+    private fun sessionStatus(id: String, type: String): String =
+        """{"payload":{"type":"session.status","properties":{"sessionID":"$id","status":{"type":"$type","message":"Running..."}}}}"""
+
     @Test
     fun `restart lifecycle transitions correctly`() = runBlocking {
         val svc = create()
@@ -2013,12 +2359,12 @@ class KiloBackendAppServiceTest {
     private val hostedAttachPath = "/kilocode/session-host/session/cloud/ses_cloud/attach"
 
     /** Opens both hosted SSE feeds for one retained session, so logout has live state to drop. */
-    private suspend fun hostedLive(svc: KiloBackendAppService) {
+    private suspend fun hostedLive(svc: KiloBackendAppService, organization: String? = null) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            svc.hosted.systemEvents(HostedWorkspaceRefDto("cloud", "wrk_1"), "ses_cloud", null).collect {}
+            svc.hosted.systemEvents(HostedWorkspaceRefDto("cloud", "wrk_1"), "ses_cloud", organization).collect {}
         }
-        svc.hosted.retain(hostedSession, null)
-        svc.hosted.messages(hostedSession, null)
+        svc.hosted.retain(hostedSession, organization)
+        svc.hosted.messages(hostedSession, organization)
         assertTrue(mock.awaitFeed(hostedNativeFeed), "native stream did not open")
         assertTrue(mock.awaitFeed(hostedSystemFeed), "system stream did not open")
         assertTrue(mock.requestCount(hostedAttachPath) >= 1, "no attachment was minted")
@@ -2252,10 +2598,33 @@ class KiloBackendAppServiceTest {
             mock.awaitRequestCount("/kilocode/session-host/attachment/wrk_att_test", 1),
             "attachment was not detached",
         )
+        assertEquals(attaches, mock.requestCount(hostedAttachPath), "old hosted owners survived the scope switch")
 
         svc.hosted.retain(hostedSession, "org_1")
         svc.hosted.messages(hostedSession, "org_1")
 
+        assertEquals(attaches + 1, mock.requestCount(hostedAttachPath))
+        assertTrue(mock.lastHostedAttachPath.orEmpty().contains("organizationID=org_1"))
+    }
+
+    @Test
+    fun `same organization reauthorization rebinds hosted owners`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com","name":"Alice"},"balance":null,"currentOrgId":"org_1"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        hostedLive(svc, "org_1")
+        val attaches = mock.requestCount(hostedAttachPath)
+
+        mock.hostedAttach =
+            """{"attachmentID":"wrk_att_next","session":{"providerID":"cloud","sessionID":"ses_cloud"},"expiresAt":${System.currentTimeMillis() + 600_000}}"""
+        svc.setOrganization("org_1")
+
+        assertTrue(mock.awaitFeedClosed(hostedNativeFeed), "retired native stream stayed open")
+        assertTrue(mock.awaitFeedClosed(hostedSystemFeed), "retired system stream stayed open")
+        assertTrue(mock.awaitRequestCount("/kilocode/session-host/attachment/wrk_att_test", 1))
+        assertTrue(mock.awaitFeed("/event?workspace=wrk_att_next"), "replacement native stream did not reopen")
+        assertTrue(mock.awaitFeed("/cloud-agent/event?workspace=wrk_att_next"), "replacement system stream did not reopen")
         assertEquals(attaches + 1, mock.requestCount(hostedAttachPath))
         assertTrue(mock.lastHostedAttachPath.orEmpty().contains("organizationID=org_1"))
     }

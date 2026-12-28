@@ -7,6 +7,57 @@ description: "New features, improvements, bug fixes, and security updates in eac
 
 Kilo Desktop updates itself automatically on macOS and Windows, and tells you when an update is available on Linux (see [Updates](/docs/desktop/installation#updates)). To check which version you're running or to install an update, open the **About** section of the [General settings](/docs/desktop/settings/general#about).
 
+## Kilo Desktop 1.0.3
+
+Released December 18, 2026
+
+**What's new**
+
+- The **Changes** tab can now show the commits on your branch: switch from **Uncommitted** to **Committed** to compare the branch with its base branch.
+- The agent picker now lists the workspace's own agents, and new chats start on the workspace's `default_agent`.
+- Kilo Desktop now loads your global instructions from `~/.config/kilo/AGENTS.md`.
+- When a chat is compacted, a **Conversation summarized** card shows why it ran, which messages were kept, and the summary.
+- Select **Refresh tools** in **Settings → Agent Behavior** to pick up an MCP server's new tools without restarting.
+- The model picker now shows details for models from every provider, and **Copy** for the model ID of models outside the Kilo Gateway.
+
+**Improvements and bug fixes**
+
+- **Coding tools and instructions** is now on by default for local models, except models that don't support tool calling.
+- Chat-only local models now show a **Chat only** badge, and a note when a reply claims work that wasn't done.
+- Long chats with local models now compact before the context fills, instead of cutting off the reply.
+- **Review first** now asks before the agent reads `.env` files or prints environment variables.
+- Tool calls from Pages now show the page's title, with a link that opens it in your browser.
+- Closing the **Import** dialog while an environment import runs now moves the import to the background.
+- The context meter now shows **Unknown** instead of 0% when a model's context window isn't known.
+- Fixed workspaces and sessions failing to load when saved data contained an entry Kilo Desktop didn't recognize.
+- On Windows, the window controls no longer show a colored strip behind them.
+
+## Kilo Desktop 1.0.2
+
+Released December 11, 2026
+
+**What's new**
+
+- Open the Kilo Desktop documentation from **Settings → About**, or on macOS from **Help → Documentation**.
+- Choose any accent color with **Custom color** in **Settings → Appearance**.
+- A package install link can now install several packages at once.
+- Local model downloads are faster, retry when the connection drops, and continue where they left off.
+
+**Improvements and bug fixes**
+
+- Environment dialogs in Settings now offer only the channels in your conda settings, and explain why a search, update check, or install was refused.
+- Conda now trusts your operating system's certificates, so installs work on networks that inspect HTTPS traffic.
+- Agent tabs now show their chat's title.
+- The sidebar update notice has a new design, and selecting it shows the release notes.
+- Settings, menus, and tooltips have a refreshed look, and the **App Navigation** shortcuts no longer need expanding.
+- Sending a message without an available model now explains why instead of showing *Working…* forever.
+- Anaconda sign-in no longer fails when port 8000 is in use.
+- Subagent permission prompts raised while you were away from the chat now appear.
+- Notifications now show above open dialogs, including Settings.
+- Fixed the window going blank after clicking a link to a file outside the workspace.
+- Fixed the **Read** button doing nothing on the first launch of the day.
+- On Windows, Smart App Control no longer blocks Kilo Desktop at launch.
+
 ## Kilo Desktop 1.0.1
 
 Released December 7, 2026

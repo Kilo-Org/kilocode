@@ -56,6 +56,10 @@ export const GettingStartedNav: NavSection[] = [
         children: "Migrating from Cursor",
       },
       {
+        href: "/getting-started/restore-v1",
+        children: "Go Back to Kilo v1",
+      },
+      {
         href: "/getting-started/troubleshooting",
         children: "Troubleshooting",
         subLinks: [
@@ -69,6 +73,7 @@ export const GettingStartedNav: NavSection[] = [
         href: "/getting-started/using-docs-with-agents",
         children: "Using Docs with Agents",
       },
+      { href: "/community", children: "Community Projects" },
     ],
   },
 ]

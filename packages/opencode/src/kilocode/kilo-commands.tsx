@@ -15,11 +15,18 @@ import { DialogConfirm } from "@tui/ui/dialog-confirm"
 import { reconcile } from "solid-js/store"
 import type { Organization } from "@kilocode/kilo-gateway"
 import { DialogKiloTeamSelect } from "./components/dialog-kilo-team-select.js"
+import {
+  DialogKiloOrganizationChallenge,
+  isAmbiguousSwitchFailure,
+  organizationSwitchError,
+  startKiloOrganizationSwitch,
+} from "./components/kilo-organization-switch.js"
 import { DialogKiloProfile } from "./components/dialog-kilo-profile.js"
 import { DialogIndexing } from "./components/dialog-indexing.js"
 import { DialogProviderUsage } from "./components/dialog-provider-usage.js"
 import { indexingEnabled } from "./indexing-feature"
 import { refreshBalance } from "./balance-refresh"
+import { profileFailure } from "./profile-failure"
 import { showAboutDialog } from "./cli/cmd/tui/component/dialog-about.js"
 
 // These types are OpenCode-internal and imported at runtime
@@ -166,18 +173,27 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             const response = await sdk.client.kilo.profile({ scope: "policy" })
 
             if (response.error || !response.data) {
-              const message =
-                response.response?.status === 401
-                  ? "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again."
-                  : "Could not load your Kilo profile. Kilo may be unreachable, try again later."
+              const message = await profileFailure(
+                response.response?.status,
+                () => sdk.client.kilo.authStatus(),
+                "Could not load your Kilo profile. Kilo may be unreachable, try again later.",
+              )
               dialog.replace(() => <DialogAlert title="Error" message={message} />)
               return
             }
 
-            const { profile, balance, currentOrgId } = response.data
+            const { profile, balance, balanceScope, currentOrgId } = response.data
 
             // Show profile dialog with clickable usage link
-            dialog.replace(() => <DialogKiloProfile profile={profile} balance={balance} currentOrgId={currentOrgId} />)
+            dialog.replace(() => (
+              <DialogKiloProfile
+                profile={profile}
+                balance={balance}
+                balanceScope={balanceScope}
+                currentOrgId={currentOrgId}
+                policyOrganization={response.data.policyOrganization}
+              />
+            ))
           } catch (error) {
             dialog.replace(() => <DialogAlert title="Error" message={`Failed to fetch profile: ${error}`} />)
           }
@@ -248,7 +264,8 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
         },
       },
 
-      // /teams command
+      // /teams command — kept available even before a required organization is authorized,
+      // matching /profile, so locked/org-only accounts can still recover via /teams.
       {
         name: "kilo.teams",
         title: "Teams",
@@ -256,18 +273,17 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
         category: "Kilo",
         slashName: "teams",
         slashAliases: ["team", "org", "orgs"],
-        enabled: isKiloConnected(),
-        hidden: !isKiloConnected(),
         run: async () => {
           try {
             // Fetch profile to get organizations
             const response = await sdk.client.kilo.profile({ scope: "policy" })
 
             if (response.error || !response.data) {
-              const message =
-                response.response?.status === 401
-                  ? "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again."
-                  : "Could not load your Kilo teams. Kilo may be unreachable, try again later."
+              const message = await profileFailure(
+                response.response?.status,
+                () => sdk.client.kilo.authStatus(),
+                "Could not load your Kilo teams. Kilo may be unreachable, try again later.",
+              )
               dialog.replace(() => <DialogAlert title="Error" message={message} />)
               return
             }
@@ -291,36 +307,46 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                 currentOrgId={currentOrgId}
                 hasPersonalAccount={profile.hasPersonalAccount !== false}
                 onSelect={async (orgId, signal) => {
+                  const teamName = orgId
+                    ? (profile.organizations!.find((o: Organization) => o.id === orgId)?.name ?? orgId)
+                    : "Personal"
+                  const finish = async (canClose: () => boolean) => {
+                    await sdk.client.instance.dispose()
+                    await sync.bootstrap({ fatal: false }).catch(() => undefined)
+                    refreshBalance()
+                    if (!canClose()) return
+                    toast.show({ message: `Switched to: ${teamName}`, variant: "success" })
+                    dialog.clear()
+                  }
                   try {
-                    // Switch to team immediately using server endpoint. The picker's signal
-                    // aborts when it closes, cancelling an uncommitted switch.
-                    const result = await sdk.client.kilo.organization.set(
-                      {
-                        organizationId: orgId,
-                        scope: "policy",
-                      },
-                      { signal },
-                    )
-                    if (result.data !== true) {
-                      const err = result.error
-                      const pendingRevocation =
-                        typeof err === "object" && err !== null && "error" in err && err.error === "revocation_pending"
-                      const ambiguous =
-                        signal.aborted ||
-                        (err instanceof DOMException && err.name === "AbortError") ||
-                        pendingRevocation ||
-                        result.response === undefined ||
-                        result.response.status >= 500
-                      if (ambiguous) {
-                        // The switch may have committed, and the active organization alone
-                        // cannot prove it. Refresh in the background and close the picker
-                        // rather than prompt for a duplicate approval.
+                    const outcome = await startKiloOrganizationSwitch({
+                      client: sdk.client,
+                      organizationId: orgId,
+                      signal,
+                    })
+                    if (outcome.status === "pending") {
+                      if (signal.aborted) return
+                      dialog.replace(() => (
+                        <DialogKiloOrganizationChallenge
+                          challenge={outcome.challenge}
+                          title={`Authorize ${teamName}`}
+                          client={sdk.client}
+                          fallback="Failed to switch team"
+                          onRefresh={refreshBalance}
+                          onCommitted={finish}
+                        />
+                      ))
+                      return
+                    }
+                    if (outcome.status === "failed") {
+                      const check = isAmbiguousSwitchFailure(outcome.error, outcome.httpStatus, signal.aborted)
+                      if (check.ambiguous) {
                         void sync.bootstrap({ fatal: false }).catch(() => undefined)
                         refreshBalance()
                         if (!signal.aborted) {
                           toast.show({
                             variant: "warning",
-                            message: pendingRevocation
+                            message: check.pendingRevocation
                               ? "Organization change left previous grant revocation pending. Account state is refreshing."
                               : "Could not confirm whether the organization switch completed. Account state is refreshing.",
                           })
@@ -328,47 +354,21 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                         }
                         return
                       }
-                      if (signal.aborted) {
-                        void sync.bootstrap({ fatal: false }).catch(() => undefined)
-                        refreshBalance()
-                      }
                       if (!signal.aborted)
                         toast.show({
-                          message: result.error?.message || "Failed to switch team",
+                          message: organizationSwitchError(outcome.error, "Failed to switch team", outcome.httpStatus),
                           variant: "error",
                         })
                       return
                     }
-
-                    // The switch committed even if the picker was dismissed while it ran:
-                    // reconcile account state without touching the dialog stack.
-                    await sdk.client.instance.dispose()
-                    await sync.bootstrap({ fatal: false }).catch(() => undefined)
-                    refreshBalance()
-                    if (signal.aborted) return
-
-                    // Show success toast
-                    const teamName = orgId
-                      ? profile.organizations!.find((o: Organization) => o.id === orgId)?.name
-                      : "Personal"
-
-                    toast.show({
-                      message: `Switched to: ${teamName}`,
-                      variant: "success",
-                    })
-
-                    // Close dialog
-                    dialog.clear()
+                    await finish(() => !signal.aborted)
                   } catch (error) {
                     if (signal.aborted) {
                       void sync.bootstrap({ fatal: false }).catch(() => undefined)
                       return
                     }
                     if (error instanceof DOMException && error.name === "AbortError") return
-                    toast.show({
-                      message: "Failed to switch team",
-                      variant: "error",
-                    })
+                    toast.show({ message: "Failed to switch team", variant: "error" })
                   }
                 }}
               />

@@ -1,5 +1,5 @@
 # kilocode_change - new file
-# Reproduce the release-only compiled TUI PTY smoke on any branch, without cutting a release.
+# Reproduce release-only compiled CLI validation on any branch, without cutting a release.
 #
 # publish.yml owns the `validate-cli-unix` / `validate-cli-windows` jobs that run
 # `kilo --pure __pty-smoke` against the compiled binary, but publish.yml is
@@ -7,8 +7,8 @@
 # or PR. test.yml only covers the pty-smoke *unit* tests (synthetic renderers from
 # source), not the standalone binary.
 #
-# This builds the CLI for the host platform only (--single) and runs the same smoke
-# step on the enabled native targets. No signing, no release, no
+# This builds the CLI for the host platform only (--single), runs the same smoke,
+# and exercises the shared managed-policy lab against the native binary. No signing, no release, no
 # publish, no ~1 GB artifact hand-off.
 #
 # Bubblewrap bundling is skipped so the Linux build does not need the Zig toolchain
@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   smoke:
-    name: Compiled PTY smoke (${{ matrix.target }})
+    name: Compiled CLI validation (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -116,3 +116,30 @@ jobs:
           } finally {
             Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
           }
+
+      - name: Run compiled managed policy lab
+        if: runner.os != 'Windows'
+        working-directory: packages/opencode
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
+        run: |
+          binary="$PWD/dist/${MATRIX_PACKAGE}/bin/kilo"
+          env -u KILO_CLIENT -u KILO_PLATFORM \
+            KILO_TEST_NATIVE_CLI_PATH="$binary" \
+            bun test ./test/kilocode/uts-account-cli.test.ts \
+              -t "serves scoped v2 policy" \
+              --timeout 90000
+
+      - name: Run compiled managed policy lab (Windows)
+        if: runner.os == 'Windows'
+        working-directory: packages/opencode
+        shell: pwsh
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
+        run: |
+          $package = $env:MATRIX_PACKAGE.Replace("/", "\")
+          $env:KILO_TEST_NATIVE_CLI_PATH = (Resolve-Path ".\dist\$package\bin\kilo.exe").Path
+          Remove-Item Env:KILO_CLIENT -ErrorAction SilentlyContinue
+          Remove-Item Env:KILO_PLATFORM -ErrorAction SilentlyContinue
+          bun test ./test/kilocode/uts-account-cli.test.ts -t "serves scoped v2 policy" --timeout 90000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

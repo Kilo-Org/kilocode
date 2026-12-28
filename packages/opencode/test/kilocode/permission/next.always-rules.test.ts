@@ -172,6 +172,47 @@ describe("saveAlwaysRules", () => {
     ),
   )
 
+  it.live("clears always capability and downgrades always approval when metadata disables persistence", () =>
+    withDir({ git: true }, () =>
+      Effect.gen(function* () {
+        const id = PermissionV1.ID.make("permission_disable_always")
+        const input = {
+          sessionID: SessionID.make("session_test"),
+          permission: "bash",
+          patterns: ["npm install"],
+          metadata: { rules: ["npm *"], disableAlways: true },
+          always: ["npm *"],
+          ruleset: [],
+        } as const
+        const asking = yield* ask({ ...input, id }).pipe(Effect.forkScoped)
+
+        const items = yield* waitForPending(1)
+        expect(items[0]).toMatchObject({
+          id,
+          always: [],
+          approval: { provenance: "local", capabilities: { always: false, automatic: true } },
+          metadata: { rules: ["npm *"], disableAlways: true },
+        })
+        expect(items[0]?.managed).toBeUndefined()
+        expect(yield* saveAlwaysRules({ requestID: id, approvedAlways: ["npm *"] })).toBe(false)
+        expect(yield* reply({ requestID: id, reply: "always" })).toBe(true)
+        yield* Fiber.join(asking)
+
+        const againID = PermissionV1.ID.make("permission_disable_always_again")
+        const again = yield* ask({ ...input, id: againID }).pipe(Effect.forkScoped)
+        const next = yield* waitForPending(1)
+        expect(next[0]?.id).toBe(againID)
+        expect(next[0]).toMatchObject({
+          always: [],
+          approval: { provenance: "local", capabilities: { always: false, automatic: true } },
+        })
+        yield* reply({ requestID: againID, reply: "reject" })
+        const exit = yield* Fiber.await(again)
+        expect(Exit.isFailure(exit)).toBe(true)
+      }),
+    ),
+  )
+
   it.live("ignores patterns not in metadata.rules or always", () =>
     withDir({ git: true }, () =>
       Effect.gen(function* () {

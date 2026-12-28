@@ -6,7 +6,6 @@
  */
 
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
-import { TextAttributes } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
 import { useDialog } from "@tui/ui/dialog"
 import { useSync } from "@tui/context/sync"
@@ -15,6 +14,7 @@ import { Link } from "@tui/ui/link"
 import * as Clipboard from "@tui/clipboard"
 import { DialogConfirm } from "@tui/ui/dialog-confirm"
 import { DialogKiloOrganization } from "./dialog-kilo-organization.js"
+import { KiloChallengeBox } from "./kilo-organization-switch.js"
 import type { KiloClient, ProviderAuthAuthorization } from "@kilocode/sdk/v2"
 import { isNotAvailableInThisMode } from "@/kilocode/cli/cmd/tui/component/managed-failure"
 
@@ -290,14 +290,7 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   })
 
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text}>
-          {props.title}
-        </text>
-        <text fg={theme.textMuted}>esc</text>
-      </box>
-
+    <KiloChallengeBox title={props.title} theme={theme}>
       <box gap={1}>
         <Link href={props.authorization.url} fg={theme.primary} />
         <text fg={theme.textMuted}>{props.authorization.instructions}</text>
@@ -314,10 +307,6 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
       <Show when={status() === "error"}>
         <text fg={theme.warning}>Using personal account</text>
       </Show>
-
-      <text fg={theme.text}>
-        c <span style={{ fg: theme.textMuted }}>copy</span>
-      </text>
-    </box>
+    </KiloChallengeBox>
   )
 }

@@ -432,7 +432,7 @@ class MessageView(
 
     private fun isSuppressed(content: Content): Boolean {
         if (isPromptMention(content)) return true
-        if (content !is Tool) return false
+        if (content !is Tool || content.denial != null) return false
         if (role == SessionUiStyle.View.Message.USER_ROLE && content.name == "read") return true
         if (content.name == "todoread") return true
         return content.name == "todowrite" && content.state != ToolExecState.COMPLETED

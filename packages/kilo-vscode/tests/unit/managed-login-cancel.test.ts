@@ -16,7 +16,7 @@ import {
   signOutSerial,
   signedOutCount,
 } from "../../src/kilo-provider/account-generation"
-import { handleLogin, handleLogout, type AuthContext } from "../../src/kilo-provider/handlers/auth"
+import { handleLogin, handleLogout, handleLogoutResult, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
 
@@ -521,5 +521,118 @@ describe("managed sign-in cancellation races", () => {
     expect(site.posted.at(-1)).toEqual(
       expect.objectContaining({ type: "deviceAuthFailed", error: alreadySignedIn().message }),
     )
+  })
+
+  test("surfaces structured BadRequest reasons instead of bare BadRequest", async () => {
+    const cases: Array<{ reason: string; expected: RegExp }> = [
+      { reason: "store_unavailable", expected: /credential store.*KILO_ACCOUNT_BACKEND=file/ },
+      { reason: "account_busy", expected: /Another Kilo account operation is running/ },
+      { reason: "already_signed_in", expected: /Already signed in to Kilo/ },
+      { reason: "store_inconsistent", expected: /kilo account logout/ },
+      { reason: "reconnect_required", expected: /Reconnect Kilo/ },
+    ]
+    for (const { reason, expected } of cases) {
+      resetAccountForTests()
+      const authorize = deferred<unknown>()
+      const site = context(authorize)
+      const err = new Error("BadRequest", {
+        cause: { status: 400, body: { name: "BadRequest", data: { reason } } },
+      })
+      authorize.promise = Promise.reject(err)
+      await handleLogin(site.ctx, 1, () => 1)
+      const msg = site.posted.at(-1) as { type: string; error?: string; reason?: string }
+      expect(msg.type).toBe("deviceAuthFailed")
+      expect(msg.reason).toBe(reason)
+      expect(msg.error).not.toBe("BadRequest")
+      expect(msg.error).toMatch(expected)
+    }
+  })
+
+  test("confirmed logout settles any stale device-auth error card and distinguishes logout outcomes", async () => {
+    resetAccountForTests()
+    const posted: unknown[] = []
+    const ctx = loginContext(
+      {
+        auth: { remove: () => Promise.resolve({ data: true }) },
+        kilo: {
+          authStatus: () =>
+            Promise.resolve({ data: { authenticated: false, uts: { state: "signed_out", version: null } } }),
+        },
+        global: { dispose: () => Promise.resolve() },
+      },
+      posted,
+    )
+    expect(await handleLogoutResult(ctx)).toBe("signed_out")
+    expect(posted).toContainEqual({ type: "profileData", data: null })
+    expect(posted).toContainEqual({ type: "deviceAuthCancelled" })
+
+    const resetPosted: unknown[] = []
+    const resetCtx = loginContext(
+      {
+        auth: { remove: () => Promise.resolve({ data: "local_reset" }) },
+        kilo: {
+          authStatus: () =>
+            Promise.resolve({ data: { authenticated: false, uts: { state: "signed_out", version: null } } }),
+        },
+        global: { dispose: () => Promise.resolve() },
+      },
+      resetPosted,
+    )
+    expect(await handleLogoutResult(resetCtx)).toBe("local_reset")
+
+    const replacedPosted: unknown[] = []
+    const replacedCtx = loginContext(
+      {
+        auth: { remove: () => Promise.resolve({ data: true }) },
+        kilo: {
+          authStatus: () =>
+            Promise.resolve({ data: { authenticated: true, uts: { state: "signed_in", version: "newer" } } }),
+        },
+        global: { dispose: () => Promise.resolve() },
+      },
+      replacedPosted,
+    )
+    expect(await handleLogoutResult(replacedCtx)).toBe("still_signed_in")
+    expect(replacedPosted).toEqual([])
+
+    const failedPosted: unknown[] = []
+    const failedCtx = loginContext(
+      {
+        auth: { remove: () => Promise.reject(new Error("offline")) },
+        kilo: {
+          authStatus: () =>
+            Promise.resolve({ data: { authenticated: true, uts: { state: "signed_in", version: "still-here" } } }),
+        },
+        global: { dispose: () => Promise.resolve() },
+      },
+      failedPosted,
+    )
+    expect(await handleLogoutResult(failedCtx)).toBe("failed")
+  })
+
+  test("fresh login clears any leftover workspace organization choice", async () => {
+    resetAccountForTests()
+    const authorize = deferred<unknown>()
+    const site = context(authorize)
+    let forgotten = 0
+    const flow = handleLogin(
+      {
+        ...site.ctx,
+        forgetWorkspaceOrganization: async () => {
+          forgotten++
+        },
+      },
+      1,
+      () => 1,
+    )
+    authorize.resolve({
+      data: {
+        url: "http://localhost:8800/device",
+        instructions: "Open URL and enter code: ABCD-1234",
+        attemptID: "attempt-forget",
+      },
+    })
+    await flow
+    expect(forgotten).toBe(1)
   })
 })

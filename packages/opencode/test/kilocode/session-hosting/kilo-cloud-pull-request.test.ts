@@ -116,10 +116,19 @@ function client(
   app: ReturnType<typeof harness>,
   signedIn = true,
   env: Record<string, string | undefined> = {},
+  organizationID?: string,
 ) {
   return kiloCloud({
     account: signedIn
-      ? async () => ({ userID: "fixture", ingestOwner: "fixture-owner", signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: async (scope) => scope })
+      ? async () => ({
+          userID: "fixture",
+          ...(organizationID ? { organizationID } : {}),
+          ingestOwner: "fixture-owner",
+          signal: new AbortController().signal,
+          check() {},
+          hold: () => () => {},
+          credential: async (scope) => scope,
+        })
       : testAccount(undefined),
     env: { ...testHostedEnv(app.worker.url), ...env },
     clock: () => NOW,
@@ -152,22 +161,19 @@ it.live("reads the cached PR passively with exact personal auth and never refres
   }),
 )
 
-it.live("refuses an organization-selected PR read or refresh with its remedy and without a Cloud request", () =>
+it.live("propagates an organization through PR read and refresh", () =>
   Effect.gen(function* () {
     const app = yield* fixture
     const input = { ...INPUT, organizationID: ORG }
-    const refused = {
-      code: "organization_sign_in_required",
-      retryable: false,
-      message: expect.stringContaining("Clear the selected organization"),
-    }
+    const explicit = client(app, true, {}, ORG)
+    const configured = client(app, true, { KILO_ORG_ID: ORG }, ORG)
 
-    expect(yield* Effect.flip(client(app).getWorkspacePullRequest!(input))).toMatchObject(refused)
-    expect(yield* Effect.flip(client(app).refreshWorkspacePullRequest!(input))).toMatchObject(refused)
-    expect(yield* Effect.flip(client(app, true, { KILO_ORG_ID: ORG }).getWorkspacePullRequest!(INPUT))).toMatchObject(
-      refused,
-    )
-    expect(app.worker.calls).toEqual([])
+    expect(yield* explicit.getWorkspacePullRequest!(input)).toMatchObject({ state: "available" })
+    expect(yield* explicit.refreshWorkspacePullRequest!(input)).toMatchObject({ state: "available" })
+    expect(yield* configured.getWorkspacePullRequest!(INPUT)).toMatchObject({ state: "available" })
+    expect(app.worker.calls).toHaveLength(3)
+    expect(app.worker.calls.every((call) => call.org === ORG)).toBe(true)
+    expect(JSON.parse(app.worker.calls[1]?.body ?? "{}")).toEqual({ workspaceId: WORKSPACE })
   }),
 )
 

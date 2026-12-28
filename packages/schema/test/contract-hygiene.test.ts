@@ -40,6 +40,7 @@ describe("contract hygiene", () => {
       Model.Ref,
       Model.Capabilities,
       Model.Cost,
+      Model.Fact, // kilocode_change
       Model.Api,
       Project.Icon,
       Project.Commands,

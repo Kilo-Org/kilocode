@@ -28,12 +28,24 @@ data class LoadProgressDto(
     val profile: ProfileStatusDto = ProfileStatusDto.PENDING,
 )
 
+/**
+ * For resource `connection`, [status] is the CLI's exit code when it exited before announcing a port.
+ */
 @Serializable
 data class LoadErrorDto(
     val resource: String,
     val status: Int? = null,
     val detail: String? = null,
 )
+
+/** Exit codes of the Kilo CLI that clients map to their own message. */
+object KiloCliExit {
+    /**
+     * The Kilo v1 CLI stopped because Kilo v2 has taken over this machine (`<XDG data home>/kilo/v2-install.json`
+     * exists). Owned by `packages/opencode/src/kilocode/cli/moved.ts`.
+     */
+    const val MOVED_TO_V2 = 78
+}
 
 @Serializable
 data class ConfigWarningDto(
@@ -239,7 +251,9 @@ data class ProfileDto(
     val balance: ProfileBalanceDto? = null,
     val kiloPass: ProfileKiloPassDto? = null,
     val currentOrgId: String? = null,
-)
+) {
+    val requiresSelection: Boolean get() = !hasPersonalAccount && currentOrgId == null && organizations.isNotEmpty()
+}
 
 /**
  * Result of a profile refresh that follows a completed account step (sign-in, organization switch).
@@ -264,6 +278,8 @@ data class ProfileSyncDto(
     /** Display name for the confirmation, falling back to the verified email. */
     val accountName: String? = null,
     val superseded: Boolean = false,
+    /** A switch is still awaiting consent; no account has been published yet. */
+    val challenge: DeviceAuthDto? = null,
 )
 
 @Serializable
@@ -290,6 +306,23 @@ data class ManagedAccountStateDto(
     val reason: String? = null,
     val retryAfterSeconds: Int? = null,
 )
+
+@Serializable
+data class PolicyDto(
+    val status: String = "personal",
+    val organization: String? = null,
+    val revision: Long? = null,
+    val reason: String? = null,
+    val unrestricted: Boolean = true,
+    val disableAutoApprove: Boolean = false,
+    val disableTelemetry: Boolean = false,
+    val disableClientByok: Boolean = false,
+) {
+    val available: Boolean get() = status == "personal" || status == "active" || status == "disabled"
+    val automatic: Boolean get() = available && !disableAutoApprove
+    val credentials: Boolean get() = available && !disableClientByok
+    val telemetry: Boolean get() = available && !disableTelemetry
+}
 
 @Serializable
 data class KiloAppStateDto(
@@ -319,4 +352,5 @@ data class KiloAppStateDto(
      * could not be read, matching VS Code's `features()` fallback.
      */
     val backgroundSubagents: Boolean = false,
+    val policy: PolicyDto = PolicyDto(),
 )

@@ -49,7 +49,7 @@ export interface BackgroundJobInfo {
   }
 }
 import type { QuestionRequest, SuggestionRequest, TodoItem } from "./questions"
-import type { ModelSelection, ModelUsageMap, Provider, ProviderAuthState } from "./providers"
+import type { ManagedPolicySummary, ModelSelection, ModelUsageMap, Provider, ProviderAuthState } from "./providers"
 import type { SpeechToTextModelDef } from "../../../../src/speech-to-text/models"
 import type { AgentInfo, SkillInfo, SlashCommandInfo } from "./agents"
 import type {
@@ -151,6 +151,7 @@ export interface ErrorMessage {
 export interface SendMessageFailedMessage {
   type: "sendMessageFailed"
   error: string
+  reason?: string
   text: string
   sessionID?: string
   draftID?: string
@@ -326,8 +327,26 @@ export interface SessionsLoadedMessage {
 
 export interface CloudSessionsLoadedMessage {
   type: "cloudSessionsLoaded"
+  requestID: string
   sessions: CloudSessionInfo[]
   nextCursor: string | null
+}
+
+export type CloudSessionFailure =
+  | "retryable"
+  | "sign_in"
+  | "reconnect"
+  | "organization_auth"
+  | "unsupported"
+  | "denied"
+  | "invalid"
+  | "not_found"
+
+export interface CloudSessionsFailedMessage {
+  type: "cloudSessionsFailed"
+  requestID: string
+  failure: CloudSessionFailure
+  reset?: true
 }
 
 export interface GitRemoteUrlLoadedMessage {
@@ -487,9 +506,42 @@ export interface OrganizationSwitchResultMessage {
   ok: boolean
   data: ProfileData | null
   cancelled?: true
-  reason?: "denied" | "expired" | "account_mismatch"
+  reason?:
+    | "denied"
+    | "expired"
+    | "account_mismatch"
+    | "browser_unavailable"
+    | "rate_limited"
+    | "account_busy"
+    | "revocation_pending"
+  retryAfterSeconds?: number
   error?: string
 }
+
+/**
+ * The browser or device challenge an organization switch waits on, for the `setOrganization` request `requestID`.
+ * The host (or CLI for local browser flow) already opened the approval page; the webview shows status, Open Browser,
+ * and Cancel (plus code and countdown for device flow) until the correlated result arrives.
+ */
+export type OrganizationSwitchChallengeMessage =
+  | {
+      type: "organizationSwitchChallenge"
+      requestID: string
+      organizationId: string | null
+      kind: "device"
+      url: string
+      completeUrl?: string
+      code: string
+      /** Epoch milliseconds after which the code no longer works. */
+      expiresAt: number
+    }
+  | {
+      type: "organizationSwitchChallenge"
+      requestID: string
+      organizationId: string | null
+      kind: "browser"
+      url: string
+    }
 
 export interface DeviceAuthStartedMessage {
   type: "deviceAuthStarted"
@@ -620,6 +672,8 @@ export interface ProvidersLoadedMessage {
   authMethods: Record<string, ProviderAuthMethod[]>
   authStates: Record<string, ProviderAuthState>
   byokRestricted?: boolean
+  /** Summary of the current permission policy so transient policy errors can clear when resolved. */
+  policy?: ManagedPolicySummary
   /** The organization's Kilo catalog failed to load, so Kilo has no models to pick. */
   kiloUnavailable?: boolean
   /** Typed reasons providers failed to load, so the UI can explain why instead of hiding them. */
@@ -1943,11 +1997,13 @@ export type ExtensionMessage =
   | MessageCreatedMessage
   | SessionsLoadedMessage
   | CloudSessionsLoadedMessage
+  | CloudSessionsFailedMessage
   | GitRemoteUrlLoadedMessage
   | ActionMessage
   | ProfileDataMessage
   | ProfileStatusMessage
   | OrganizationSwitchResultMessage
+  | OrganizationSwitchChallengeMessage
   | ProviderUsageLoadedMessage
   | DeviceAuthStartedMessage
   | DeviceAuthCompleteMessage

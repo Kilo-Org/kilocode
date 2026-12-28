@@ -164,6 +164,8 @@ internal interface ActiveItem {
      */
     val identity: Any get() = key
     val title: String
+    /** Paint the title in the weak secondary color. */
+    val muted: Boolean get() = false
     val note: String? get() = null
     val description: String? get() = null
     /** Hover tooltip text; defaults to [description] when not overridden. */

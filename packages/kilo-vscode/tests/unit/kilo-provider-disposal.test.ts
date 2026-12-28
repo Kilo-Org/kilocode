@@ -474,13 +474,9 @@ describe("KiloProvider disposal reconciliation", () => {
     const later = handleLogin(fixture.internal.authCtx, ++attempt, () => attempt)
     await until(() => reads.length === 2)
     reads[1].resolve({ data: second })
-    await until(() => reads.length === 3)
-    reads[2].resolve({ data: second })
     await later
     // The older sign-in answers only now: its generation is superseded, so its account must not replace the newer one.
     reads[0].resolve({ data: first })
-    await until(() => reads.length === 4)
-    reads[3].resolve({ data: first })
     await earlier
 
     expect(fixture.broadcasts).toEqual([{ type: "profileData", data: second }])
@@ -490,22 +486,15 @@ describe("KiloProvider disposal reconciliation", () => {
   })
 
   it("reports a terminal state when the committed profile read fails", async () => {
-    const account = { profile: { email: "committed@example.invalid" } }
-    let calls = 0
     const fixture = createFixture({
       profile: async () => {
-        calls++
-        // The disposal read publishes the account; the final read rejects with the same generation still current.
-        if (calls === 1) return { data: account }
         throw new Error("profile unavailable")
       },
     })
     await handleLogin(fixture.internal.authCtx, 1, () => 1)
 
-    // The card must leave the device code even though the last read failed.
-    expect(
-      fixture.messages.some((message) => message.type === "deviceAuthComplete" || message.type === "deviceAuthFailed"),
-    ).toBe(true)
+    // The card must leave the device code even though the committed profile read failed.
+    expect(fixture.messages.some((message) => message.type === "deviceAuthFailed")).toBe(true)
   })
 
   it("drops a held profile that another surface's sign-in superseded", async () => {
@@ -527,8 +516,6 @@ describe("KiloProvider disposal reconciliation", () => {
     await handleLogin(panel.internal.authCtx, 1, () => 1)
 
     reads[0].resolve({ data: sidebarAccount })
-    await until(() => reads.length === 2)
-    reads[1].resolve({ data: sidebarAccount })
     await held
 
     expect(sidebar.broadcasts).toEqual([])
@@ -569,8 +556,6 @@ describe("KiloProvider disposal reconciliation", () => {
     expect(fixture.messages.some((message) => message.type === "deviceAuthFailed")).toBe(false)
 
     reads[0].resolve({ data: account })
-    await until(() => reads.length === 3)
-    reads[2].resolve({ data: account })
     await first
   })
 

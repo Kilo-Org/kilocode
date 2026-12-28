@@ -66,7 +66,7 @@ Depth increases when AI touches multiple stages of the same task. Each handoff r
 3. **Review** — Use Code Reviews to critique it
 
 {% callout type="tip" %}
-Linking coding → review → deploy actions significantly boosts your Depth score.
+Chaining coding, Cloud Agent, and Reviewer Agent sessions significantly boosts your Depth score.
 {% /callout %}
 
 ### Give AI Better Context
@@ -86,7 +86,7 @@ Better context leads to:
 
 Generated code that never runs is hard to trust. Teams that can verify AI output against live environments tend to retain more of that code long-term.
 
-**Action:** Use [Kilo Deploy](/docs/deploy-secure/deploy) to spin up live URLs for branches, allowing your team to verify changes before merging.
+**Action:** Run your changes in a local or preview environment before merging to verify that AI-generated code works as expected.
 
 ---
 
@@ -111,9 +111,9 @@ This increases efficacy and improves trust in AI-facilitated tasking.
 
 ### Activate Unused Seats
 
-Coverage is partly a numbers game. If you have team members who haven't logged in or aren't using the tool, your score will reflect that.
+Coverage is averaged across active users only, so team members who haven't logged in or aren't using the tool don't directly lower the score. Activating them still broadens adoption across your team and helps usage become more consistent.
 
-**Action:** Check your Organization Dashboard for inactive seats. Consider whether those team members need:
+**Action:** Check your Organization Dashboard for inactive seats and consider onboarding them. Those team members may need:
 
 - A reminder that access exists
 - A walkthrough or onboarding session
@@ -179,7 +179,7 @@ Other ways to spread usage:
 1. Introduce chained workflows (plan → build → review)
 2. Focus on Depth—are suggestions being accepted and retained?
 3. Address any inactive seats or low-usage pockets
-4. Consider Kilo Deploy to validate AI output
+4. Validate AI output in a local or preview environment
 
 ### If You're at 76–90 (Strong Adoption)
 

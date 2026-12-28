@@ -50,6 +50,7 @@ object KiloBackendHttpClients {
 
     // Test seam: holds a call before admission so a shutdown can interleave.
     @Volatile internal var beforeRegister: (() -> Unit)? = null
+    @Volatile internal var beforeBodyRead: (() -> Unit)? = null
 
     /**
      * Tracks calls until their response body closes. [Dispatcher.cancelAll] forgets a
@@ -121,6 +122,16 @@ object KiloBackendHttpClients {
 
             private fun stream(): BufferedSource = stream ?:
                 object : ForwardingSource(delegate.source()) {
+                    private var readStarted = false
+
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        if (!readStarted) {
+                            readStarted = true
+                            KiloBackendHttpClients.beforeBodyRead?.invoke()
+                        }
+                        return super.read(sink, byteCount)
+                    }
+
                     override fun close() {
                         synchronized(sourceLock) {
                             if (closed) return

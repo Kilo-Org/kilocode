@@ -119,6 +119,8 @@ abstract class SessionUiTestBase : BasePlatformTestCase() {
         // branch dock). Lay out the Stack before the Align so the prompt receives its full width.
         find<PromptPanel>(ui).parent.parent.doLayout()
         find<PromptPanel>(ui).parent.doLayout()
+        // Propagate the bottom stack's height change through the transcript's BorderLayout.
+        scrollComponent().parent.doLayout()
         scrollComponent().doLayout()
         (scrollView() as? Container)?.doLayout()
     }

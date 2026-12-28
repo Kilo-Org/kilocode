@@ -11,7 +11,9 @@ import { consumeRenameAdoption, markRenameAdopted } from "@/kilo-sessions/rename
 import type { RemoteWS } from "@/kilo-sessions/remote-ws"
 import { GlobalBus } from "@/bus/global"
 import { RemoteAttachments } from "@/kilocode/remote-attachments"
+import { forgetIngestOwner } from "@/kilocode/session/ingest-owner"
 import { Session } from "@/session/session"
+import { Storage } from "@/storage/storage"
 import type { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
 import { Question } from "@/question"
@@ -373,6 +375,7 @@ export namespace RemoteSender {
       (async (id: SessionID) => {
         const { AppRuntime } = await import("@/effect/app-runtime")
         await AppRuntime.runPromise(Session.Service.use((svc) => svc.remove(id)))
+        await AppRuntime.runPromise(Storage.Service.use((storage) => forgetIngestOwner(storage, id)))
       })
     // kilocode_change end
     // kilocode_change - local creation and title operations used by the sender
