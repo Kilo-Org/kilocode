@@ -174,6 +174,14 @@ describe("active documentation integrity", () => {
     expect(whatsChanged).not.toMatch(/project config is read when the project opens/i)
   })
 
+  it("documents the bash tool fresh-process behavior accurately", () => {
+    const shell = fs.readFileSync(path.join(pages, "automate/extending/shell-integration.md"), "utf8")
+
+    expect(shell).not.toMatch(/persistent shell session/i)
+    expect(shell).toContain("Each command runs in a fresh child process with stdin ignored")
+    expect(shell).toContain("Shell state does not persist between commands.")
+  })
+
   it("references existing local images, including PNG files", () => {
     const missing = new Set<string>()
     for (const file of files) {
