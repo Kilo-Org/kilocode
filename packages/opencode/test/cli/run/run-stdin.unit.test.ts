@@ -5,7 +5,7 @@
 // that hung the CLI (see script/kilocode/repro-run-stdin-hang.sh). The real
 // stdin behavior of the abort is covered by run-stdin.subprocess.test.ts.
 import { describe, expect, test } from "bun:test"
-import { readPipedStdin } from "@/cli/cmd/run-stdin"
+import { decodePipedStdin, readPipedStdin } from "@/cli/cmd/run-stdin"
 
 function neverRead(): Promise<string> {
   return new Promise<string>(() => {})
@@ -80,5 +80,42 @@ describe("readPipedStdin", () => {
     expect(value).toBeUndefined()
     reject(new Error("late stdin failure"))
     await Bun.sleep(50)
+  })
+})
+
+describe("decodePipedStdin", () => {
+  const encode = (text: string, encoding: "utf-16le" | "utf-16be") => {
+    const bytes = new Uint8Array(text.length * 2 + 2)
+    bytes[0] = encoding === "utf-16le" ? 0xff : 0xfe
+    bytes[1] = encoding === "utf-16le" ? 0xfe : 0xff
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i)
+      bytes[2 + i * 2 + (encoding === "utf-16le" ? 0 : 1)] = code & 0xff
+      bytes[2 + i * 2 + (encoding === "utf-16le" ? 1 : 0)] = code >> 8
+    }
+    return bytes
+  }
+
+  // Windows PowerShell 5.1 `>` writes UTF-16LE with a BOM.
+  test("decodes UTF-16LE input with a BOM", () => {
+    expect(decodePipedStdin(encode("MARKER-7 plain ascii prompt", "utf-16le"))).toBe("MARKER-7 plain ascii prompt")
+  })
+
+  test("decodes UTF-16BE input with a BOM", () => {
+    expect(decodePipedStdin(encode("hello", "utf-16be"))).toBe("hello")
+  })
+
+  test("strips a UTF-8 BOM", () => {
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode("hello")])
+    expect(decodePipedStdin(bytes)).toBe("hello")
+  })
+
+  test("plain UTF-8 passes through unchanged", () => {
+    expect(decodePipedStdin(new TextEncoder().encode("héllo ✓"))).toBe("héllo ✓")
+  })
+
+  test("empty and BOM-only input decode to an empty string", () => {
+    expect(decodePipedStdin(new Uint8Array())).toBe("")
+    expect(decodePipedStdin(new Uint8Array([0xff, 0xfe]))).toBe("")
   })
 })

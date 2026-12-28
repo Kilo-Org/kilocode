@@ -44,21 +44,41 @@ export async function readPipedStdin(opts: {
 }
 
 // Piped stdin as one string, or undefined when aborted. Cancelling the reader
-// stops Bun from buffering later pipe data into the abandoned read.
+// stops Bun from buffering later pipe data into the abandoned read. Chunks are
+// kept as bytes and decoded once at EOF so a BOM split across chunks is still
+// recognised (see decodePipedStdin).
 async function readStdin(signal: AbortSignal): Promise<string | undefined> {
   const reader = Bun.stdin.stream().getReader()
   const aborted = new Promise<undefined>((resolve) => {
     signal.addEventListener("abort", () => resolve(undefined), { once: true })
   })
-  const decoder = new TextDecoder()
-  const parts: string[] = []
+  const chunks: Uint8Array[] = []
+  let size = 0
   for (;;) {
     const next = await Promise.race([reader.read(), aborted])
     if (next === undefined) {
       await reader.cancel()
       return undefined
     }
-    if (next.done) return parts.join("") + decoder.decode()
-    parts.push(decoder.decode(next.value, { stream: true }))
+    if (next.done) break
+    chunks.push(next.value)
+    size += next.value.byteLength
   }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return decodePipedStdin(bytes)
+}
+
+// Windows PowerShell 5.1 writes redirected output as UTF-16LE with a BOM, so
+// `kilo run < prompt.txt` used to hand the model NUL-separated text. Sniff the
+// BOM and decode UTF-16 when present; everything else stays UTF-8, whose
+// decoder already strips a UTF-8 BOM.
+export function decodePipedStdin(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes)
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes)
+  return new TextDecoder().decode(bytes)
 }
