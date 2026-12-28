@@ -95,7 +95,7 @@ export function make(input: {
     const started = performance.now()
     // kilocode_change start
     const authMethod: AuthMethod = {
-      description: "Run `kilo auth login` in the terminal",
+      description: "Run `kilo account login` in the terminal",
       name: "Login with Kilo",
       id: AuthMethodID,
     }
@@ -105,7 +105,7 @@ export function make(input: {
       authMethod._meta = {
         "terminal-auth": {
           command: "kilo", // kilocode_change
-          args: ["auth", "login"],
+          args: ["account", "login"], // kilocode_change
           label: "Kilo Login",
         },
       }

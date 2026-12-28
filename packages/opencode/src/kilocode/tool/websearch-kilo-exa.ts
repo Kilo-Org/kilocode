@@ -71,7 +71,9 @@ export const callKiloExa = Effect.fn("WebSearchKiloExa.call")(function* (
   if (!response.ok) {
     void response.body?.cancel().catch(() => {})
     if (status === 401 || status === 403)
-      return yield* Effect.die(new Error(`Kilo exa request unauthorized (${status}); sign in with \`kilo auth login\``))
+      return yield* Effect.die(
+        new Error(`Kilo exa request unauthorized (${status}); run \`kilo account logout\` then \`kilo account login\``),
+      )
     return yield* Effect.die(new Error(`Kilo exa request failed (${status})`))
   }
   const data: unknown = yield* Effect.promise(() => response.json())

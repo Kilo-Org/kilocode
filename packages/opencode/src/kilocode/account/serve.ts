@@ -1149,11 +1149,22 @@ export function managedAccount(
   }
 
   async function exa(body: string, signal: AbortSignal) {
-    const { state: status } = await waitForAccount(read(), signal)
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(25_000)])
+    const { state: status } = await waitForAccount(read(), bounded)
     if (status.state !== "signed_in") return
-    return dispatch(status.version, { signal }, 25_000, (grant, oauth, organization, signal, check) =>
+    return dispatch(status.version, { signal: bounded }, 25_000, (grant, oauth, organization, signal, check) =>
       oauth.exa(grant, organization, body, signal, check),
-    )
+    ).catch((error: unknown) => {
+      bounded.throwIfAborted()
+      if (
+        error instanceof AccountError &&
+        (error.reason === "inactive" ||
+          error.reason === "revocation_pending" ||
+          error.reason === "organization_access_blocked")
+      )
+        return undefined
+      throw error
+    })
   }
 
   function readSessions(queries: readonly SessionReadRequest[], signal: AbortSignal) {

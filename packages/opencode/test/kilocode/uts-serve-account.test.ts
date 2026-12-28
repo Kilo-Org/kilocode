@@ -1095,7 +1095,36 @@ test("managed Exa uses only the current account and organization, never a signed
     check()
     return Response.json({ results: [] })
   }
-  await expect(account.exa(body, signal)).rejects.toMatchObject({ reason: "inactive" })
+  expect(await account.exa(body, signal)).toBeUndefined()
+})
+
+test.each(["caller", "deadline"])("managed Exa stops when the %s cancels the request", async (source) => {
+  const { account, issuer, storeState } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  const caller = new AbortController()
+  const deadline = new AbortController()
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  using timer = spyOn(AbortSignal, "timeout").mockImplementation((ms) => (ms === 25_000 ? deadline.signal : timeout(ms)))
+  const reason = new Error(source)
+  issuer.exa = async (_grant, _org, _body, signal) => {
+    expect(signal.aborted).toBe(false)
+    const controller = source === "caller" ? caller : deadline
+    controller.abort(reason)
+    signal.throwIfAborted()
+    return Response.json({ results: [] })
+  }
+  await expect(account.exa("{}", caller.signal)).rejects.toBe(reason)
+})
+
+test("managed Exa does not replay a failed receiver request through an anonymous provider", async () => {
+  const { account, issuer, storeState } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  issuer.exa = async () => {
+    throw new AccountError("search temporarily unavailable", "unavailable")
+  }
+  await expect(account.exa("{}", AbortSignal.any([]))).rejects.toMatchObject({ reason: "unavailable" })
 })
 
 test("a managed account generation cannot request tickets after logout", async () => {
@@ -3000,6 +3029,7 @@ test("non-interactive serve sign-in for a locked SSO org commits fail-closed unt
   await rejects(managed.hostedAccount({ personal: true }), { reason: "organization_access_blocked" })
   expect(await managed.sessionIngestCredential(owner)).toBeUndefined()
   expect(ingestCalls).toBe(0)
+  expect(await managed.exa("{}", AbortSignal.timeout(5_000))).toBeUndefined()
   const presenceBefore = managed.presenceSession()
   expect(presenceBefore).toBeDefined()
   expect(await presenceBefore!.requestTicket("http://localhost:3010", AbortSignal.timeout(5_000))).toBeUndefined()

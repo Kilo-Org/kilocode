@@ -186,19 +186,12 @@ describe("callKiloExa response formatting", () => {
 })
 
 describe("callKiloExa error handling", () => {
-  test("dies with auth-required message on 401", async () => {
-    const exit = await runCall({ query: "x" }, () => jsonResponse(401, {}))
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isSuccess(exit)) return
-    expect(String((exit as Extract<typeof exit, { _tag: "Failure" }>).cause)).toContain("unauthorized")
-    expect(String((exit as Extract<typeof exit, { _tag: "Failure" }>).cause)).toContain("kilo auth login")
-  })
-
-  test("dies with auth-required message on 403", async () => {
-    const exit = await runCall({ query: "x" }, () => jsonResponse(403, {}))
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isSuccess(exit)) return
-    expect(String((exit as Extract<typeof exit, { _tag: "Failure" }>).cause)).toContain("unauthorized")
+  test.each([401, 403])("explains how to reconnect the managed account on %d", async (status) => {
+    const exit = await runCall({ query: "x" }, () => jsonResponse(status, {}))
+    if (Exit.isSuccess(exit)) throw new Error("expected an authorization error")
+    expect(Cause.pretty(exit.cause)).toContain(
+      `unauthorized (${status}); run \`kilo account logout\` then \`kilo account login\``,
+    )
   })
 
   test("dies with status code on other non-2xx", async () => {
