@@ -1,9 +1,7 @@
-// kilocode_change - new file
 import { Duration, Effect, Schema } from "effect"
-import { HttpClient, HttpClientRequest } from "effect/unstable/http"
-import { KILO_API_BASE } from "@kilocode/kilo-gateway"
+import { assertNetwork } from "@kilocode/sandbox"
+import { serveAccount } from "@/kilocode/account/serve"
 
-export const KILO_EXA_URL = `${KILO_API_BASE}/api/exa/search`
 export const MAX_KILO_EXA_RESULTS = 10
 
 const ExaResult = Schema.Struct({
@@ -38,36 +36,45 @@ export type KiloExaParams = {
 }
 
 export const callKiloExa = Effect.fn("WebSearchKiloExa.call")(function* (
-  http: HttpClient.HttpClient,
   params: KiloExaParams,
-  kiloToken: string,
+  abort: AbortSignal,
+  required: boolean,
 ) {
-  const numResults = Math.min(params.numResults ?? MAX_KILO_EXA_RESULTS, MAX_KILO_EXA_RESULTS)
-  const request = yield* HttpClientRequest.post(KILO_EXA_URL).pipe(
-    HttpClientRequest.bearerToken(kiloToken),
-    HttpClientRequest.acceptJson,
-    HttpClientRequest.bodyJson({
-      query: params.query,
-      type: params.type ?? "auto",
-      numResults,
-      contents: { highlights: true },
-    }),
-  )
-  const response = yield* http.execute(request).pipe(
+  // Managed requests use a pinned transport. Leave restricted sessions on the sandbox-aware MCP client.
+  const network = yield* Effect.result(assertNetwork("tool:websearch", "executeTool"))
+  if (network._tag === "Failure") {
+    if (required) return yield* Effect.fail(network.failure)
+    return undefined
+  }
+  const body = JSON.stringify({
+    query: params.query,
+    type: params.type ?? "auto",
+    numResults: Math.min(params.numResults ?? MAX_KILO_EXA_RESULTS, MAX_KILO_EXA_RESULTS),
+    contents: { highlights: true },
+  })
+  const response = yield* Effect.promise((signal) => serveAccount.exa(body, AbortSignal.any([signal, abort]))).pipe(
     Effect.timeoutOrElse({
       duration: Duration.seconds(25),
       orElse: () => Effect.die(new Error("kilo exa request timed out")),
     }),
   )
+  if (!response) {
+    if (required)
+      return yield* Effect.die(
+        new Error(
+          "KILO_WEBSEARCH_PROVIDER=kilo-exa requires Kilo search access. Set KILO_WEBSEARCH_PROVIDER=exa to use MCP.",
+        ),
+      )
+    return undefined
+  }
   const status = response.status
-  if (status === 401 || status === 403) {
-    return yield* Effect.die(new Error(`Kilo exa request unauthorized (${status}); sign in with \`kilo auth login\``))
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {})
+    if (status === 401 || status === 403)
+      return yield* Effect.die(new Error(`Kilo exa request unauthorized (${status}); sign in with \`kilo auth login\``))
+    return yield* Effect.die(new Error(`Kilo exa request failed (${status})`))
   }
-  if (status < 200 || status >= 300) {
-    const body = yield* response.text
-    return yield* Effect.die(new Error(`Kilo exa request failed (${status}): ${body.slice(0, 200)}`))
-  }
-  const data = yield* response.json
+  const data: unknown = yield* Effect.promise(() => response.json())
   const decode = Schema.decodeUnknownEffect(ExaResponse)
   const parsed = yield* decode(data).pipe(Effect.orDie)
   return formatResults(parsed)

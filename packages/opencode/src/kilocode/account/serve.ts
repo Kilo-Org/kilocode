@@ -1148,6 +1148,14 @@ export function managedAccount(
     )
   }
 
+  async function exa(body: string, signal: AbortSignal) {
+    const { state: status } = await waitForAccount(read(), signal)
+    if (status.state !== "signed_in") return
+    return dispatch(status.version, { signal }, 25_000, (grant, oauth, organization, signal, check) =>
+      oauth.exa(grant, organization, body, signal, check),
+    )
+  }
+
   function readSessions(queries: readonly SessionReadRequest[], signal: AbortSignal) {
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
     return dispatch(undefined, { signal: bounded }, 30_000, async (grant, oauth, organization, signal, check, policy) => {
@@ -1547,6 +1555,7 @@ export function managedAccount(
     projectedVersion,
     gateway,
     autoRouting,
+    exa,
     readSessions,
     hostedAccount,
     liveConnectCredential,

@@ -338,6 +338,21 @@ describe("ACP service sessions", () => {
     }
   }
 
+  // kilocode_change start
+  it("offers kilo auth login only to clients advertising terminal-auth", async () => {
+    const { service } = makeService()
+    const init = (enabled: boolean) =>
+      Effect.runPromise(
+        service.initialize({ protocolVersion: 1, clientCapabilities: { _meta: { "terminal-auth": enabled } } }),
+      )
+    expect((await init(true)).authMethods?.at(0)?._meta?.["terminal-auth"]).toMatchObject({
+      command: "kilo",
+      args: ["auth", "login"],
+    })
+    expect((await init(false)).authMethods?.at(0)?._meta?.["terminal-auth"]).toBeUndefined()
+  })
+  // kilocode_change end
+
   it("creates a backed session with config options and command update", async () => {
     const { service, updates, mcpAdds } = makeService()
     const result = await Effect.runPromise(

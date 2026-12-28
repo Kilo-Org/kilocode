@@ -1,76 +1,115 @@
-// kilocode_change - new file
-import { describe, expect, test } from "bun:test"
-import { Effect, Exit, Layer } from "effect"
-import { HttpBody, HttpClient, HttpClientResponse } from "effect/unstable/http"
-import {
-  KILO_EXA_URL,
-  MAX_KILO_EXA_RESULTS,
-  type KiloExaParams,
-  callKiloExa,
-} from "../../../src/kilocode/tool/websearch-kilo-exa"
+import { describe, expect, spyOn, test } from "bun:test"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { run } from "@kilocode/sandbox"
+import { Cause, Effect, Exit, Layer } from "effect"
+import { HttpClient, HttpClientResponse } from "effect/unstable/http"
+import { Agent } from "@/agent/agent"
+import { RuntimeFlags } from "@/effect/runtime-flags"
+import { Env } from "@/env"
+import { serveAccount } from "@/kilocode/account/serve"
+import { MAX_KILO_EXA_RESULTS, type KiloExaParams, callKiloExa } from "@/kilocode/tool/websearch-kilo-exa"
+import { MessageID, SessionID } from "@/session/schema"
+import { Truncate } from "@/tool/truncate"
+import { WebSearchTool } from "@/tool/websearch"
+import { testEffect } from "../../lib/effect"
 
-type Recorded = {
-  url?: string
-  method?: string
-  authorization?: string
-  body?: string
-}
+type Recorded = { body?: string }
+const jsonResponse = (status: number, body: unknown) => Response.json(body, { status })
+const okJson = (body: unknown) => Response.json(body)
 
-const readBody = async (body: HttpBody.HttpBody): Promise<string> => {
-  if (body._tag === "Uint8Array") return new TextDecoder().decode(body.body)
-  if (body._tag === "Raw") return JSON.stringify(body.body)
-  return ""
-}
-
-const jsonResponse = (status: number, body: unknown): Response =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
+async function runCall(params: KiloExaParams, respond: () => Response, recorded?: Recorded) {
+  using account = spyOn(serveAccount, "exa").mockImplementation(async (body) => {
+    if (recorded) recorded.body = body
+    return respond()
   })
+  return await Effect.runPromiseExit(callKiloExa(params, AbortSignal.any([]), true))
+}
 
-const okJson = (body: unknown) => jsonResponse(200, body)
+const it = testEffect(
+  Layer.mergeAll(
+    AppNodeBuilder.build(Truncate.node),
+    AppNodeBuilder.build(Agent.node),
+    AppNodeBuilder.build(Env.node),
+    RuntimeFlags.layer(),
+  ),
+)
 
-const fakeHttp = (respond: (status: number) => Response, recorded?: Recorded): HttpClient.HttpClient =>
-  HttpClient.make((request) =>
-    Effect.gen(function* () {
-      const url = request.url
-      const method = request.method
-      const authorization = request.headers["authorization"]
-      const body = yield* Effect.promise(() => readBody(request.body))
-      if (recorded) {
-        recorded.url = url
-        recorded.method = method
-        recorded.authorization = authorization
-        recorded.body = body
-      }
-      return HttpClientResponse.fromWeb(
-        request as unknown as Parameters<typeof HttpClientResponse.fromWeb>[0],
-        respond(200),
-      )
-    }),
-  )
+it.instance("uses managed Exa only after permission and keeps MCP fallback, override and BYOK distinct", () =>
+  Effect.gen(function* () {
+    const env = yield* Env.Service
+    yield* env.set("KILO_WEBSEARCH_PROVIDER", "exa")
+    yield* env.remove("EXA_API_KEY")
+    yield* env.remove("PARALLEL_API_KEY")
+    const requests: string[] = []
+    const http = HttpClient.make((request) => {
+      requests.push(request.url)
+      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({
+        result: { content: [{ type: "text", text: "MCP answer" }] },
+      })))
+    })
+    let allowed = false
+    let granted = false
+    using account = spyOn(serveAccount, "exa").mockImplementation(async () => {
+      expect(allowed).toBe(true)
+      return granted ? Response.json({ results: [{ url: "https://example.invalid/managed" }] }) : undefined
+    })
+    const info = yield* WebSearchTool.pipe(Effect.provideService(HttpClient.HttpClient, http))
+    const tool = yield* info.init()
+    const ctx = {
+      sessionID: SessionID.make("ses_search"),
+      messageID: MessageID.make("msg_search"),
+      agent: "build",
+      abort: AbortSignal.any([]),
+      messages: [],
+      metadata: () => Effect.void,
+      ask: () => Effect.sync(() => { allowed = true }),
+    }
+    const search = tool.execute({ query: "drone" }, ctx)
+    const fallback = yield* search
+    expect(fallback.metadata.transport).toBe("mcp-exa-unauth")
+    expect(fallback.output).toBe("MCP answer")
+    expect(requests).toEqual(["https://mcp.exa.ai/mcp"])
+    granted = true
+    const hosted = yield* search
+    expect(hosted.metadata.transport).toBe("kilo-rest")
+    expect(hosted.output).toContain("https://example.invalid/managed")
+    yield* env.set("EXA_API_KEY", "byok")
+    expect((yield* search).metadata.transport).toBe("mcp-exa-byok")
+    yield* env.set("KILO_WEBSEARCH_PROVIDER", "parallel")
+    expect((yield* search).metadata.transport).toBe("mcp-parallel")
+    expect(account).toHaveBeenCalledTimes(2)
+    yield* env.set("KILO_WEBSEARCH_PROVIDER", "kilo-exa")
+    expect((yield* search).metadata.transport).toBe("kilo-rest")
+    granted = false
+    const missing = yield* Effect.exit(search)
+    if (Exit.isSuccess(missing)) throw new Error("forced managed search fell back to MCP")
+    expect(Cause.pretty(missing.cause)).toContain("requires Kilo search access")
+    expect(requests).toEqual([
+      "https://mcp.exa.ai/mcp",
+      "https://mcp.exa.ai/mcp?exaApiKey=byok",
+      "https://search.parallel.ai/mcp",
+    ])
+  }),
+)
 
-const runCall = async (
-  params: KiloExaParams,
-  respond: (status: number) => Response,
-  recorded?: Recorded,
-  kiloToken = "kilo-test-token",
-) =>
-  Effect.runPromiseExit(
-    Effect.gen(function* () {
-      const http = fakeHttp(respond, recorded)
-      return yield* callKiloExa(http, params, kiloToken)
-    }),
-  )
+test("a restricted sandbox never sends a query over the managed account transport", async () => {
+  using account = spyOn(serveAccount, "exa").mockResolvedValue(Response.json({ results: [] }))
+  const denied = {
+    filesystem: { allowWrite: [], denyWrite: [], denyNames: [] },
+    network: { mode: "deny" as const, allowedHosts: [] },
+    environment: { deny: [], set: {} },
+  }
+  const exit = await Effect.runPromiseExit(run(denied, callKiloExa({ query: "private" }, AbortSignal.any([]), true)))
+  if (Exit.isSuccess(exit)) throw new Error("sandboxed network request succeeded")
+  expect(Cause.pretty(exit.cause)).toContain("Sandbox denied outbound network access")
+  expect(account).not.toHaveBeenCalled()
+})
 
 describe("callKiloExa request shape", () => {
-  test("posts to KILO_EXA_URL with bearer token and highlights-only contents", async () => {
+  test("sends highlights-only contents to the managed account", async () => {
     const recorded: Recorded = {}
     const exit = await runCall({ query: "drone" }, () => okJson({ results: [] }), recorded)
     expect(Exit.isSuccess(exit)).toBe(true)
-    expect(recorded.url).toContain("/api/exa/search")
-    expect(recorded.method).toBe("POST")
-    expect(recorded.authorization).toBe("Bearer kilo-test-token")
     const parsed = JSON.parse(recorded.body!)
     expect(parsed.query).toBe("drone")
     expect(parsed.type).toBe("auto")
@@ -95,16 +134,12 @@ describe("callKiloExa request shape", () => {
     await runCall({ query: "x", type: "deep" }, () => okJson({ results: [] }), recorded)
     expect(JSON.parse(recorded.body!).type).toBe("deep")
   })
-
-  test("KILO_EXA_URL is built from KILO_API_BASE", () => {
-    expect(KILO_EXA_URL).toMatch(/\/api\/exa\/search$/)
-  })
 })
 
 describe("callKiloExa response formatting", () => {
-  const okValue = <E>(exit: Exit.Exit<string, E>): string => {
-    if (Exit.isFailure(exit)) throw new Error("expected success")
-    return (exit as Extract<typeof exit, { _tag: "Success" }>).value as string
+  const okValue = <E>(exit: Exit.Exit<string | undefined, E>): string => {
+    if (Exit.isFailure(exit) || exit.value === undefined) throw new Error("expected a hosted response")
+    return exit.value
   }
 
   test("formats results with title, url, date and highlights", async () => {

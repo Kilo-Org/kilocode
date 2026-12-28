@@ -131,6 +131,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false, scope: "personal" } },
     async gateway() { throw new Error("unexpected Gateway call") },
     async autoRouting() { throw new Error("unexpected auto-routing call") },
+    async exa() { throw new Error("unexpected Exa call") },
     async sessionRead() { throw new Error("unexpected cloud session read") },
     async hostedCredential() { throw new Error("unexpected hosted credential mint") },
     async liveConnectCredential() { throw new Error("unexpected relay mint") },
@@ -169,7 +170,7 @@ function relayIssuer() {
       const identity = { sub, sid, iss: url.origin, client_id: "kilo-cli", exp: Math.floor(Date.now() / 1000) + 60 }
       if (url.pathname === "/api/profile") return Response.json({ user: { id: sub, ...profile } })
       if (url.pathname === "/introspect") {
-        return faults.introspect ?? Response.json({ ...identity, active: true, token_type: "refresh_token", scope: profileScope })
+        return faults.introspect ?? Response.json({ ...identity, active: true, token_type: "refresh_token", scope: `${profileScope} ${liveScope}` })
       }
       if (url.pathname === "/api/user/cli") {
         const bearer = request.headers.get("Authorization")?.slice(7)
@@ -1077,6 +1078,26 @@ for (const [operation, outcome] of [
     expect(workerRequests).toBe(0)
   })
 }
+test("managed Exa uses only the current account and organization, never a signed-out or stale lease", async () => {
+  const { account, issuer, storeState } = fixture()
+  const signal = AbortSignal.any([])
+  const body = JSON.stringify({ query: "fixture" })
+  expect(await account.exa(body, signal)).toBeUndefined()
+  const org = randomUUID()
+  storeState.version = randomUUID()
+  storeState.record = { phase: "active", grant, policy: { ...grant, org } }
+  issuer.exa = async (personal, selected, request, _signal, check) => {
+    expect(personal).toEqual(grant)
+    expect(selected).toBe(org)
+    expect(request).toBe(body)
+    check()
+    storeState.version = randomUUID()
+    check()
+    return Response.json({ results: [] })
+  }
+  await expect(account.exa(body, signal)).rejects.toMatchObject({ reason: "inactive" })
+})
+
 test("a managed account generation cannot request tickets after logout", async () => {
   const { account, issued, counts } = fixture()
   const base = "http://127.0.0.1:8809"

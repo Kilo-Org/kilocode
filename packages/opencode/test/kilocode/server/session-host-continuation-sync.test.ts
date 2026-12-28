@@ -111,7 +111,7 @@ const server = Bun.serve({
         iss: server.url.origin,
         client_id: "kilo-cli",
         token_type: "refresh_token",
-        scope: PROFILE_SCOPE,
+        scope: [PROFILE_SCOPE, INGEST_SCOPE, "cloud-agent-next:sessions.read", "cloud-agent-next:sessions.write"].join(" "),
         exp: Math.floor(Date.now() / 1000) + 600,
       })
     }
