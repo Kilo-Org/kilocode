@@ -13,14 +13,14 @@ MCP servers add to your context, so be careful with which ones you enable. Certa
 
 ## Configuration Location
 
-The CLI accepts several config filenames. The recommended file is `kilo.json`:
+The CLI creates and reads `kilo.jsonc` by default. It also supports these config files and locations:
 
-| Scope | Recommended Path | Also supported |
+| Scope | Locations | Supported files |
 |---|---|---|
-| **Global** | `~/.config/kilo/kilo.json` | `kilo.jsonc`, `config.json` |
-| **Project** | `./kilo.json` or `./.kilo/kilo.json` | `kilo.jsonc` |
+| **Global** | `~/.config/kilo/` | `kilo.jsonc` (default), `kilo.json`, `opencode.jsonc`, `opencode.json`, `config.json` |
+| **Project** | Project root, `.kilo/`, and legacy `.kilocode/` | `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` |
 
-Project-level configuration takes precedence over global settings.
+Config files are merged, with project-level configuration taking precedence over global settings.
 
 ## Configuration Format
 
