@@ -17,7 +17,7 @@ The CLI creates and reads `kilo.jsonc` by default. It also supports these config
 
 | Scope | Locations | Supported files |
 |---|---|---|
-| **Global** | `~/.config/kilo/` | `kilo.jsonc` (default), `kilo.json`, `opencode.jsonc`, `opencode.json`, `config.json` |
+| **Global** | `~/.config/kilo/`, `~/.kilo/`, and legacy `~/.kilocode/` | `kilo.jsonc` (default), `kilo.json`, `opencode.jsonc`, `opencode.json`, `config.json` |
 | **Project** | Project root, `.kilo/`, and legacy `.kilocode/` | `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` |
 
 Config files are merged, with project-level configuration taking precedence over global settings.

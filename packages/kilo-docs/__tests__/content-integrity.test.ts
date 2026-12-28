@@ -140,10 +140,12 @@ describe("active documentation integrity", () => {
       expect(content, guide).not.toContain("The recommended file is `kilo.json`")
       expect(content, guide).toContain("`kilo.jsonc` (default)")
       for (const file of ["kilo.json", "opencode.jsonc", "opencode.json", "config.json"]) {
-        expect(content, `${guide} -> ${file}`).toContain(file)
+        expect(content, `${guide} -> ${file}`).toContain(`\`${file}\``)
       }
-      expect(content, guide).toContain(".kilocode/")
-      expect(content, guide).toContain(".kilo/")
+      expect(content, guide).toContain("`~/.kilo/`")
+      expect(content, guide).toContain("`~/.kilocode/`")
+      expect(content, guide).toContain("legacy `.kilocode/`")
+      expect(content, guide).toContain("`.kilo/`")
     }
   })
 
