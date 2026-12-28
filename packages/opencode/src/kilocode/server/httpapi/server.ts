@@ -56,7 +56,7 @@ export const provide = Layer.provide([
   sandboxHandlers,
   sessionHostHandlers.pipe(Layer.provide(SessionHost.layer())),
   sessionImportHandlers,
-  sessionVisibilityHandlers,
+  sessionVisibilityHandlers.pipe(Layer.provide(SessionHost.layer())),
   suggestionHandlers,
   telemetryHandlers,
 ])
