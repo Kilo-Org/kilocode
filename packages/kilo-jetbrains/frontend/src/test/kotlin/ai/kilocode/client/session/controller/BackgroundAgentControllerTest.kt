@@ -61,25 +61,15 @@ class BackgroundAgentControllerTest : SessionControllerTestBase() {
         assertTrue(notifications.isEmpty())
     }
 
-    fun `test dismiss hides finished agents locally without calling the CLI`() {
+    fun `test clear hides finished agents locally without calling the CLI`() {
         val (m, _, _) = prompted()
         pushJobs("ses_test", listOf(job("job1", "ses_child1", status = "completed")))
         waitFor { m.model.backgroundAgents.size == 1 }
 
-        edt { m.dismissBackgroundAgents(setOf("job1")) }
+        edt { m.clearBackgroundAgents(setOf("job1")) }
 
         assertTrue(m.model.backgroundAgents.isEmpty())
         assertTrue(rpc.cancelledBackgroundJobs.isEmpty())
-    }
-
-    fun `test dismissing a running agent has no effect`() {
-        val (m, _, _) = prompted()
-        pushJobs("ses_test", listOf(job("job1", "ses_child1")))
-        waitFor { m.model.backgroundAgents.size == 1 }
-
-        edt { m.dismissBackgroundAgents(setOf("job1")) }
-
-        assertEquals(1, m.model.backgroundAgents.size)
     }
 
     fun `test a pending child permission marks the agent as waiting without a new jobs emission`() {

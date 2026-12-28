@@ -81,28 +81,37 @@ runs:
 
     - name: Install dependencies
       if: inputs.install != 'false' # kilocode_change
+      # kilocode_change start
+      env:
+        NODEDIR: ${{ steps.node-gyp.outputs.nodedir }}
+        INSTALL_FLAGS: ${{ inputs.install-flags }}
+      # kilocode_change end
       run: |
         # kilocode_change start
         if [ "$RUNNER_OS" != "Windows" ]; then
-          export npm_config_nodedir="${{ steps.node-gyp.outputs.nodedir }}"
+          export npm_config_nodedir="$NODEDIR"
         fi
         # kilocode_change end
 
         # Workaround for patched peer variants
         # e.g. ./patches/ for standard-openapi
         # https://github.com/oven-sh/bun/issues/28147 # kilocode_change
+        # kilocode_change start
+        extra_flags=()
+        if [ -n "$INSTALL_FLAGS" ]; then
+          read -r -a extra_flags <<< "$INSTALL_FLAGS"
+        fi
         if [ "$RUNNER_OS" = "Windows" ]; then
-          # kilocode_change start
-          if ! bun install --frozen-lockfile --linker hoisted ${{ inputs.install-flags }}; then
+          if ! bun install --frozen-lockfile --linker hoisted "${extra_flags[@]}"; then
             echo "::warning::Bun install failed on Windows; retrying with conservative extraction"
             sleep 5
             BUN_FEATURE_FLAG_DISABLE_STREAMING_INSTALL=1 \
-              bun install --frozen-lockfile --linker hoisted --network-concurrency 16 ${{ inputs.install-flags }}
+              bun install --frozen-lockfile --linker hoisted --network-concurrency 16 "${extra_flags[@]}"
           fi
-          # kilocode_change end
         else
-          bun install --frozen-lockfile ${{ inputs.install-flags }} # kilocode_change
+          bun install --frozen-lockfile "${extra_flags[@]}"
         fi
+        # kilocode_change end
       shell: bash
 
     # kilocode_change start

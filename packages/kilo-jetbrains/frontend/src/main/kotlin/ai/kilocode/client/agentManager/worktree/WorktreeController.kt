@@ -50,7 +50,8 @@ class WorktreeController(
     private val pending = LinkedHashMap<String, WorktreeDto>()
     private val tasks = LinkedHashMap<String, String>()
     private val moves = LinkedHashSet<String>()
-    var onSelect: ((String) -> Unit)? = null
+    /** Selected row key, plus the pending key it replaces when a creation or move finishes. */
+    var onSelect: ((String, String?) -> Unit)? = null
 
     /** Fired on the EDT once a worktree exists, so callers can refresh state git just changed. */
     var onCreated: ((WorktreeDto) -> Unit)? = null
@@ -271,7 +272,7 @@ class WorktreeController(
             tasks[temp.id] = KiloBundle.message("worktree.progress.creating")
             place(temp.id, null)
             publish { model.add(0, temp) }
-            publish { onSelect?.invoke(temp.id) }
+            publish { onSelect?.invoke(temp.id, null) }
             cs.launch {
                 val result = try {
                     service.create(
@@ -303,7 +304,7 @@ class WorktreeController(
             tasks[temp.id] = KiloBundle.message("worktree.progress.creating")
             place(temp.id, null)
             model.add(0, temp)
-            onSelect?.invoke(temp.id)
+            onSelect?.invoke(temp.id, null)
         }
         cs.launch {
             val result = service.importPr(directory, url)
@@ -342,7 +343,7 @@ class WorktreeController(
                 // The model holds linked worktrees only; the primary checkout renders from [current],
                 // so adding it here would give the list two rows for one key.
                 publish { model.replaceAll(if (created.main) rows else listOf(created) + rows) }
-                publish { onSelect?.invoke(created.id) }
+                publish { onSelect?.invoke(created.id, temp.id) }
                 publish { onCreated?.invoke(created) }
                 telemetry("Worktree Created", mapOf("branch" to branch))
                 return@edt
@@ -436,7 +437,7 @@ class WorktreeController(
         pending[temp.id] = temp
         tasks[temp.id] = label(MoveStage.CAPTURING)
         model.add(0, temp)
-        onSelect?.invoke(temp.id)
+        onSelect?.invoke(temp.id, null)
         cs.launch {
             var stage = MoveStage.CAPTURING
             runCatching {
@@ -464,7 +465,7 @@ class WorktreeController(
                                 // Queue the forked session for the editor the selection is about to
                                 // open; the tab's identity stays the worktree path alone.
                                 event.session?.let { service<PendingWorktreeSession>().put(worktree.path, it) }
-                                onSelect?.invoke(worktree.id)
+                                onSelect?.invoke(worktree.id, temp.id)
                                 onCreated?.invoke(worktree)
                                 telemetry(
                                     "Continue in Worktree",

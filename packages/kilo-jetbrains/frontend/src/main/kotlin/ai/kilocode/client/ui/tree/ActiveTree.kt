@@ -186,6 +186,12 @@ internal class ActiveTree(
     fun clearSelection() = view.clearSelection()
 
     @RequiresEdt
+    fun selectionStamp(): Long = view.userSelectionStamp
+
+    @RequiresEdt
+    fun noteUserSelection() = view.noteUserSelection()
+
+    @RequiresEdt
     fun focus() = view.focusTree()
 
     @RequiresEdt
@@ -285,7 +291,16 @@ internal class ActiveTreeView(
     private var popups = 0
     private var popupProperty: Any? = null
     private var restoring = false
+    private var internalSelection = 0
     private var dragging = false
+    internal var userSelectionStamp: Long = 0L
+        private set
+
+    @RequiresEdt
+    internal fun noteUserSelection() {
+        checkEdt()
+        userSelectionStamp++
+    }
     private var baseCursor: Cursor = Cursor.getDefaultCursor()
     private var externalGroup: ActionGroup? = null
     private var installed = false
@@ -349,6 +364,7 @@ internal class ActiveTreeView(
             animation.update()
             pending = null
             anchorKey = selectedEntry()?.key
+            if (internalSelection == 0) userSelectionStamp++
             onSelect?.invoke()
         }
         addTreeExpansionListener(object : javax.swing.event.TreeExpansionListener {
@@ -608,7 +624,12 @@ internal class ActiveTreeView(
             return false
         }
         pending = null
-        reveal(entry, scroll, expand = expand)
+        internalSelection++
+        try {
+            reveal(entry, scroll, expand = expand)
+        } finally {
+            internalSelection--
+        }
         return true
     }
 
@@ -667,7 +688,12 @@ internal class ActiveTreeView(
         checkEdt()
         pending = null
         anchorKey = null
-        selectionModel.clearSelection()
+        internalSelection++
+        try {
+            selectionModel.clearSelection()
+        } finally {
+            internalSelection--
+        }
     }
 
     @RequiresEdt
@@ -799,13 +825,7 @@ internal class ActiveTreeView(
         val fg = if (entry.allowsChildren) UIUtil.getListForeground()
             else UIUtil.getTreeForeground(active, active || focused)
         val background = background
-        // Branches keep the tree surface; the geometry painter underlines the selected header.
-        val highlight = when {
-            entry.allowsChildren -> null
-            selected -> UIUtil.getTreeBackground(true, active)
-            hovered -> JBUI.CurrentTheme.Tree.Hover.background(focused)
-            else -> null
-        }
+        val highlight = highlight(entry, selected, active, hovered, focused)
         val backdrop = highlight ?: background
         val actions = actionsVisible(enabled, selected, hovered, active)
         return ActiveRenderState(
@@ -830,6 +850,16 @@ internal class ActiveTreeView(
             interactive = ui is CustomBoundsTreeUI,
         )
     }
+
+    // Section fills stay fixed; the geometry painter underlines the selected header.
+    @RequiresEdt
+    private fun highlight(entry: ActiveEntry, selected: Boolean, active: Boolean, hovered: Boolean, focused: Boolean) =
+        when {
+            entry.allowsChildren -> if (entry.item.fixedBackdrop) UIUtil.getTreeBackground(true, false) else null
+            selected -> UIUtil.getTreeBackground(true, active)
+            hovered -> JBUI.CurrentTheme.Tree.Hover.background(focused)
+            else -> null
+        }
 
     private fun actionsVisible(enabled: Boolean, selected: Boolean, hovered: Boolean, active: Boolean): Boolean =
         enabled && when {

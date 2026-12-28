@@ -4,6 +4,8 @@ import ai.kilocode.jetbrains.api.model.KiloNotifications200ResponseInner
 import ai.kilocode.jetbrains.api.model.KiloProfile200Response
 import ai.kilocode.backend.migration.LegacyMigrationDetection
 import ai.kilocode.rpc.dto.ConfigDto
+import ai.kilocode.rpc.dto.ManagedAccountStateDto
+import ai.kilocode.rpc.dto.PolicyDto
 
 /**
  * Full application lifecycle state, combining CLI transport connection
@@ -57,4 +59,10 @@ data class AppData(
     val profile: KiloProfile200Response?,
     val config: ConfigDto,
     val notifications: List<KiloNotifications200ResponseInner>,
+    /** Managed-mode account state from `GET /kilo/auth-status`; null for the legacy credential store. */
+    val managedAccount: ManagedAccountStateDto? = null,
+    /** Host-derived eligibility for the guided Reconnect action. */
+    val managedReconnectEligible: Boolean = false,
+    val profileSignedOut: Boolean = false,
+    val policy: PolicyDto = PolicyDto(),
 )

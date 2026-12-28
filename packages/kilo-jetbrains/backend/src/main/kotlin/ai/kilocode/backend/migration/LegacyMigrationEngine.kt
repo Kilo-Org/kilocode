@@ -80,8 +80,7 @@ class LegacyMigrationEngine(
                 settings.alwaysAllowMcp != null ||
                 settings.alwaysAllowModeSwitch != null ||
                 settings.alwaysAllowSubtasks != null ||
-                !settings.language.isNullOrEmpty() ||
-                settings.autocomplete != null
+                !settings.language.isNullOrEmpty()
 
         val hasData = providerList.isNotEmpty() || mcpList.isNotEmpty() || modeList.isNotEmpty() ||
                 hasSettings || sessions.isNotEmpty()
@@ -373,13 +372,6 @@ class LegacyMigrationEngine(
             val msg = "Language preference is not configurable in this version"
             results.add(LegacyMigrationResultItem("Language preference", MigrationItemCategory.settings, MigrationItemStatus.warning, msg))
             sink.item(LegacyMigrationItemProgress("Language preference", MigrationItemProgressStatus.warning, msg))
-        }
-
-        // Autocomplete settings are persisted by the JetBrains frontend before backend migration starts.
-        if (selections.settings.autocomplete && settings.autocomplete != null) {
-            sink.item(LegacyMigrationItemProgress("Autocomplete settings", MigrationItemProgressStatus.migrating))
-            results.add(LegacyMigrationResultItem("Autocomplete settings", MigrationItemCategory.settings, MigrationItemStatus.success))
-            sink.item(LegacyMigrationItemProgress("Autocomplete settings", MigrationItemProgressStatus.success))
         }
 
         return LegacyMigrationReport(results)

@@ -32,9 +32,8 @@ object KiloNotifications {
         notification.notify(project)
     }
 
-    fun warning(project: Project?, title: String, content: String? = null) {
-        build(title, content, NotificationType.WARNING).notify(project)
-    }
+    fun warning(project: Project?, title: String, content: String? = null): Notification =
+        build(title, content, NotificationType.WARNING).also { it.notify(project) }
 
     /** Warning notification with a single expiring action (e.g. open the page that can retry). */
     fun warning(title: String, content: String?, actionLabel: String, action: () -> Unit) {
@@ -54,28 +53,31 @@ object KiloNotifications {
     }
 
     fun info(project: Project?, title: String, content: String? = null) {
-        val notification = NotificationGroupManager.getInstance()
-            .getNotificationGroup(GROUP)
-            ?.createNotification(title, content ?: "", NotificationType.INFORMATION)
-            ?: Notification(GROUP, title, content ?: "", NotificationType.INFORMATION)
-        notification.notify(project)
+        build(title, content, NotificationType.INFORMATION).notify(project)
     }
 
     /** Info notification with a single expiring action (e.g. opening a link that was just copied). */
-    fun info(project: Project?, title: String, content: String?, actionLabel: String, action: () -> Unit) {
-        val notification = NotificationGroupManager.getInstance()
-            .getNotificationGroup(GROUP)
-            ?.createNotification(title, content ?: "", NotificationType.INFORMATION)
-            ?: Notification(GROUP, title, content ?: "", NotificationType.INFORMATION)
+    fun info(project: Project?, title: String, content: String?, actionLabel: String, action: () -> Unit): Notification {
+        val notification = build(title, content, NotificationType.INFORMATION)
         notification.addAction(NotificationAction.createSimpleExpiring(actionLabel) { action() })
         notification.notify(project)
+        return notification
+    }
+
+    /** Keep the action available until the operation that owns this notification expires it. */
+    internal fun pending(
+        project: Project?, title: String, content: String, actionLabel: String, action: (Notification) -> Unit,
+    ): Notification {
+        val notification = build(title, content, NotificationType.INFORMATION).setRemoveWhenExpired(true)
+        notification.addAction(NotificationAction.create(actionLabel) { _, current ->
+            if (!current.isExpired) action(current)
+        })
+        notification.notify(project)
+        return notification
     }
 
     fun suggestion(project: Project?, title: String, content: String?, actionLabel: String, action: () -> Unit) {
-        val notification = NotificationGroupManager.getInstance()
-            .getNotificationGroup(GROUP)
-            ?.createNotification(title, content ?: "", NotificationType.INFORMATION)
-            ?: Notification(GROUP, title, content ?: "", NotificationType.INFORMATION)
+        val notification = build(title, content, NotificationType.INFORMATION)
         notification.setSuggestionType(true)
         notification.addAction(NotificationAction.createSimpleExpiring(actionLabel) { action() })
         notification.addAction(NotificationAction.createSimpleExpiring(KiloBundle.message("common.dont.show.again")) {})

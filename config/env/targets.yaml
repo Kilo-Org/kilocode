@@ -1,0 +1,10 @@
+# Centralized non-secret environment variable targets for Kilo-Org/kilocode.
+# Validated and reconciled by Kilo-Org/cloud's @kilocode/env-config engine.
+
+visibility: public
+targets:
+  vercel:docs:
+    kind: vercel
+    projectName: docs
+    projectId: prj_4NHmDpAHYa39ZDwZqLaz6K6aooDR
+    teamId: team_ItxRShuUkJaEd9GmXMEEgunb

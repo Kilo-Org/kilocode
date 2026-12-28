@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
 import { failedDescription, renderGutter } from "../../../../../src/kilocode/cli/cmd/tui/component/dialog-provider"
+import { managedCallbackInput } from "../../../../../src/kilocode/components/dialog-kilo-auto-method"
 
 describe("failedDescription", () => {
   test("returns undefined when the provider is not failed", () => {
@@ -66,5 +67,15 @@ describe("renderGutter", () => {
 
   test("returns a renderer when the provider is failed", () => {
     expect(renderGutter("kilo", ["kilo"], theme)).toBeTypeOf("function")
+  })
+})
+
+describe("managed Kilo callback", () => {
+  test("names the exact attempt the CLI authorized", () => {
+    expect(managedCallbackInput("kilo", 0, { attemptID: "attempt-1" })).toEqual({
+      providerID: "kilo",
+      method: 0,
+      attemptID: "attempt-1",
+    })
   })
 })

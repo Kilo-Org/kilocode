@@ -546,6 +546,7 @@ describe("KiloProvider indexing refresh", () => {
       onNotificationDismissed: subscribe,
       onLanguageChanged: subscribe,
       onProfileChanged: subscribe,
+      onEnrollmentChanged: subscribe,
       onFavoritesChanged: subscribe,
       onModelSelectorExpandedChanged: subscribe,
       onClearPendingPrompts: subscribe,

@@ -2,6 +2,7 @@ import type { KilocodeSessionModelUsageResponse } from "@kilocode/sdk/v2"
 import type { Part, TokenUsage } from "./parts"
 
 export type SessionModelUsage = KilocodeSessionModelUsageResponse
+export type SessionDollarTarget = { source: "local" | "cloud"; sessionID: string }
 
 export type SessionCloseReason = "completed" | "error" | "interrupted" | "superseded"
 
@@ -26,6 +27,7 @@ export interface Message {
   sessionErrorID?: string
   summary?: { title?: string; body?: string; diffs?: unknown[] } | boolean
   cost?: number
+  costRoute?: string
   tokens?: TokenUsage
   finish?: string
 }

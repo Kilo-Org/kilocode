@@ -24,7 +24,7 @@ export const permissionHandlers = HttpApiBuilder.group(InstanceHttpApi, "permiss
       params: { requestID: PermissionV1.ID }
       payload: PermissionV1.ReplyBody
     }) {
-      yield* svc
+      return yield* svc // kilocode_change - false indicates a refused reply, not a completed approval
         .reply({
           // kilocode_change
           requestID: ctx.params.requestID,
@@ -42,7 +42,6 @@ export const permissionHandlers = HttpApiBuilder.group(InstanceHttpApi, "permiss
             ),
           ),
         )
-      return true
     })
 
     // kilocode_change start
@@ -50,7 +49,7 @@ export const permissionHandlers = HttpApiBuilder.group(InstanceHttpApi, "permiss
       params: { requestID: PermissionV1.ID }
       payload: Schema.Schema.Type<typeof SaveAlwaysRulesBody>
     }) {
-      yield* svc
+      return yield* svc
         .saveAlwaysRules({
           requestID: ctx.params.requestID,
           approvedAlways: ctx.payload.approvedAlways ? [...ctx.payload.approvedAlways] : undefined,
@@ -67,7 +66,6 @@ export const permissionHandlers = HttpApiBuilder.group(InstanceHttpApi, "permiss
             ),
           ),
         )
-      return true
     })
 
     const allowEverything = Effect.fn("PermissionHttpApi.allowEverything")(function* (ctx: {
@@ -83,6 +81,7 @@ export const permissionHandlers = HttpApiBuilder.group(InstanceHttpApi, "permiss
     return handlers
       .handle("list", list)
       .handle("reply", reply)
+      .handle("policy", () => svc.managedState())
       .handle("saveAlwaysRules", saveAlwaysRules)
       .handle("allowEverything", allowEverything)
     // kilocode_change end

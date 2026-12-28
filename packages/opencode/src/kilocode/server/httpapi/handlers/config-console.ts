@@ -6,6 +6,7 @@ import * as InstanceState from "@/effect/instance-state"
 import { KilocodeConfigOverlay } from "@/kilocode/config/overlay"
 import { KilocodeConfigWriter } from "@/kilocode/config/writer"
 import { KilocodeConfigSources } from "@/kilocode/config/sources"
+import { publicAccountConfig } from "@/kilocode/account/public-config"
 import { KilocodeModelState } from "@/kilocode/config/model-state"
 import { ConfigRules } from "@/kilocode/server/routes/config-rules"
 import { KilocodeKeybinds } from "@/kilocode/tui/keybinds"
@@ -198,7 +199,7 @@ export const configConsoleHandlers = HttpApiBuilder.group(InstanceHttpApi, "conf
     })
 
     const effective = Effect.fn("ConfigConsoleHttpApi.effective")(function* () {
-      return yield* config.get()
+      return publicAccountConfig(yield* config.get())
     })
 
     const rules = Effect.fn("ConfigConsoleHttpApi.rules")(function* () {

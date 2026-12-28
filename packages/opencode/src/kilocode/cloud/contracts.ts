@@ -4,6 +4,10 @@ export const MessageIdSchema = z.string().regex(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14
 export const CloudAgentSessionIdSchema = z
   .string()
   .regex(/^(agent|workspace)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+/** A web session ID as the Kilo session store issues and the web app displays it. */
+export const WebSessionIdSchema = z.string().startsWith("ses_").length(30)
+/** A session ID the hosted turn read accepts: the displayed web ID or the Cloud Agent ID. */
+export const HostedSessionIdSchema = z.union([WebSessionIdSchema, CloudAgentSessionIdSchema])
 
 const BranchSchema = z
   .string()
@@ -78,8 +82,8 @@ export const AgentSendRequestSchema = z
   .object({ cloudAgentSessionId: CloudAgentSessionIdSchema, message: SendMessageSchema })
   .strict()
 
-export const GetMessageResultInputSchema = z
-  .object({ cloudAgentSessionId: CloudAgentSessionIdSchema, messageId: MessageIdSchema })
+export const GetHostedTurnResultInputSchema = z
+  .object({ sessionId: HostedSessionIdSchema, messageId: MessageIdSchema.optional() })
   .strict()
 
 export const AgentStartResponseSchema = z.object({
@@ -131,6 +135,15 @@ export const GetMessageResultOutputSchema = z
     completionSource: z.string().min(1).max(100).optional(),
     failure: SafeFailureSchema.optional(),
     gateResult: z.string().min(1).max(50).optional(),
+    branch: z.string().optional(),
+    preparation: z
+      .object({
+        status: z.enum(["running", "completed", "failed"]),
+        failedStepLabel: z.string().optional(),
+        reason: z.string().optional(),
+      })
+      .strict()
+      .optional(),
     assistant: z.object({ messageId: z.string(), text: z.string().optional() }).optional(),
   })
   .superRefine((result, ctx) => {
@@ -167,9 +180,17 @@ export const GetMessageResultOutputSchema = z
     }
   })
 
+export const GetHostedTurnResultOutputSchema = z
+  .object({
+    cloudAgentSessionId: CloudAgentSessionIdSchema,
+    turn: GetMessageResultOutputSchema.nullable(),
+  })
+  .strict()
+
 export type AgentStartRequest = z.infer<typeof AgentStartRequestSchema>
 export type AgentSendRequest = z.infer<typeof AgentSendRequestSchema>
-export type GetMessageResultInput = z.infer<typeof GetMessageResultInputSchema>
+export type GetHostedTurnResultInput = z.infer<typeof GetHostedTurnResultInputSchema>
+export type GetHostedTurnResultOutput = z.infer<typeof GetHostedTurnResultOutputSchema>
 export type AgentStartResponse = z.infer<typeof AgentStartResponseSchema>
 export type AgentSendResponse = z.infer<typeof AgentSendResponseSchema>
 export type MessageResult = z.infer<typeof GetMessageResultOutputSchema>

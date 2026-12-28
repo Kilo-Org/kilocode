@@ -31,6 +31,10 @@ break WebSocket upgrades.
 - Do not stop another session's IDE or alter the user's workspace ownership. A supplied
   `--project` must already be accessible to the selected non-root `--user`.
 
+### Managed-Policy E2E Lab (Separate, Explicit Consent Only)
+
+The repository's managed-policy Docker/VNC lab is separate from this generic sandbox: `bun run e2e:jetbrains -- --accept-consent -- <selectors>`. It accepts only the documented allowlist of first-run decisions when the explicit `--accept-consent` flag is passed (never a trial or sign-in); see the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`) and `packages/kilo-jetbrains/script/managed-policy/docker/README.md`. Never reuse that flag or allowlist here: this sandbox remains manual-consent and must not accept JetBrains agreements automatically.
+
 ## Pinned Setup
 
 | Component | Default |

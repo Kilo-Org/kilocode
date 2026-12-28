@@ -8,7 +8,9 @@ import ai.kilocode.jetbrains.api.client.DefaultApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharedFlow
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -62,6 +64,8 @@ class KiloBackendWorkspaceManager(
         log.info("Workspace manager stopped")
     }
 
+    fun reload() = workspaces.values.forEach { it.reload() }
+
     /**
      * Get or create a workspace for a directory.
      * The workspace loads data immediately upon creation.
@@ -83,19 +87,58 @@ class KiloBackendWorkspaceManager(
      * and leave a deleted worktree cached as Ready — still producing backend errors.
      */
     fun remove(dir: String) {
-        val target = canonical(dir)
-        workspaces.keys.filter { canonical(it) == target }.forEach { key ->
+        val target = canonicalDirectory(dir) ?: return
+        workspaces.keys.filter { canonicalDirectory(it) == target }.forEach { key ->
             log.info("Removing cached workspace for $key")
             workspaces.remove(key)?.stop()
         }
     }
+}
 
-    /** Resolve symlinks on the parent so `/var/...` and `/private/var/...` compare equal even after the leaf is deleted. */
-    private fun canonical(dir: String): String {
-        val path = Path.of(dir).normalize()
-        val parent = path.parent ?: return path.toString()
-        val name = path.fileName ?: return path.toString()
-        val root = runCatching { if (Files.exists(parent)) parent.toRealPath() else parent }.getOrDefault(parent)
-        return root.resolve(name).toString()
+private val caseInsensitivePaths =
+    System.getProperty("os.name").lowercase().let { it.contains("mac") || it.contains("win") }
+
+/**
+ * Resolve a directory path for identity comparisons.
+ *
+ * Resolves the full real path when it exists, including symlinked leaves, and otherwise resolves
+ * the deepest existing ancestor so a deleted worktree path still matches its workspace. Paths are
+ * folded to lowercase on case-insensitive platforms because IDE, git, and CLI paths can differ in
+ * casing there. Returns null for malformed paths.
+ */
+internal fun canonicalDirectory(dir: String): String? {
+    val path = try {
+        Path.of(dir).toAbsolutePath().normalize()
+    } catch (_: InvalidPathException) {
+        return null
     }
+    val resolved = try {
+        if (Files.exists(path)) path.toRealPath() else resolveAncestor(path)
+    } catch (_: IOException) {
+        path
+    } catch (_: SecurityException) {
+        path
+    }
+    val text = resolved.toString()
+    return if (caseInsensitivePaths) text.lowercase() else text
+}
+
+/** Resolve the deepest existing ancestor of [path] and re-append the missing tail. */
+private fun resolveAncestor(path: Path): Path {
+    var cursor: Path? = path
+    val tail = ArrayDeque<Path>()
+    while (cursor != null && !Files.exists(cursor)) {
+        cursor.fileName?.let(tail::addFirst)
+        cursor = cursor.parent
+    }
+    val base = cursor?.toRealPath() ?: return path
+    return tail.fold(base) { acc, part -> acc.resolve(part) }
+}
+
+/** Whether two paths name the same directory, resolving symlinked leaves and comparing by platform case rules. */
+internal fun sameDirectory(a: String?, b: String?): Boolean {
+    if (a == null || b == null) return false
+    val left = canonicalDirectory(a) ?: return false
+    val right = canonicalDirectory(b) ?: return false
+    return left == right
 }

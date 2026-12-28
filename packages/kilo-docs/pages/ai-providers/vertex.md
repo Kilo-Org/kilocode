@@ -24,7 +24,7 @@ Kilo Code supports accessing models through Google Cloud Platform's Vertex AI, a
 {% tab label="VSCode" %}
 
 1. Open **Settings** and select **Providers**.
-2. Find **Google Vertex AI** and select **Connect**.
+2. Select **Show more providers**, then find **Vertex** and select it.
 3. Paste the complete service account JSON into **Service-account JSON**.
 4. Enter a **Google Cloud project ID** only if you want to override the `project_id` in the JSON.
 5. Enter the **Vertex AI location**, such as `us-central1` or `global`.
@@ -78,12 +78,42 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "google-vertex/claude-sonnet-4@20250514",
+  "model": "google-vertex/claude-sonnet-5@default",
 }
 ```
 
 {% /tab %}
 {% /tabs %}
+
+## Vertex (Anthropic)
+
+Kilo also ships a separate `google-vertex-anthropic` provider for Claude models on Vertex AI (provider label **Vertex (Anthropic)**). It uses its own provider ID and model prefix:
+
+```jsonc
+{
+  "model": "google-vertex-anthropic/claude-sonnet-4-6@default",
+}
+```
+
+Configure it under `provider.google-vertex-anthropic` in `kilo.json`:
+
+```jsonc
+{
+  "provider": {
+    "google-vertex-anthropic": {
+      "options": { "project": "your-project-id", "location": "global" },
+    },
+  },
+}
+```
+
+This provider authenticates with Google Application Default Credentials (ADC); it does not read service-account JSON stored by the VS Code Google Vertex AI connection form, which applies to `google-vertex`. Follow the CLI ADC setup above before selecting this provider.
+
+Its configuration differences from `google-vertex`:
+
+- **Project:** `options.project` overrides `GOOGLE_CLOUD_PROJECT`, then `GCP_PROJECT`, then `GCLOUD_PROJECT`. Unlike `google-vertex`, it does not read `GOOGLE_VERTEX_PROJECT`.
+- **Location:** `options.location` overrides `GOOGLE_CLOUD_LOCATION`, then `VERTEX_LOCATION`. Unlike `google-vertex`, it does not read `GOOGLE_VERTEX_LOCATION`.
+- **Default location:** `global` instead of `us-central1`.
 
 ## Tips and Notes
 

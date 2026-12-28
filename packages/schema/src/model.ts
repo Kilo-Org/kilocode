@@ -42,6 +42,14 @@ export const Cost = Schema.Struct({
   }),
 }).annotate({ identifier: "Model.Cost" })
 
+// kilocode_change start
+export interface Fact extends Schema.Schema.Type<typeof Fact> {}
+export const Fact = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+}).annotate({ identifier: "Model.Fact" })
+// kilocode_change end
+
 export const Api = Schema.Union([
   Schema.Struct({
     id: ID,
@@ -83,6 +91,11 @@ export const Info = Schema.Struct({
     input: Schema.Int.pipe(optional),
     output: Schema.Int,
   }),
+  // kilocode_change start
+  description: Schema.String.pipe(optional),
+  subtitle: Schema.String.pipe(optional),
+  facts: Schema.Array(Fact).pipe(optional),
+  // kilocode_change end
 })
   .annotate({ identifier: "ModelV2.Info" })
   .pipe(

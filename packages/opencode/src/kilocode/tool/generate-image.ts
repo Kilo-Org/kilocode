@@ -10,12 +10,14 @@ import { InstanceState } from "@/effect/instance-state"
 import * as Log from "@opencode-ai/core/util/log"
 import { assertExternalDirectoryEffect } from "../../tool/external-directory"
 import { Config } from "@/config/config"
-import { KILO_OPENROUTER_BASE } from "@kilocode/kilo-gateway"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { gatewayBase } from "@/kilocode/provider/uts-gateway"
+import { serveAccount } from "@/kilocode/account/serve"
+import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
 import DESCRIPTION from "./generate-image.txt"
 
 const log = Log.create({ service: "tool.generate_image" })
 
-const KILO_OPENROUTER_URL = `${KILO_OPENROUTER_BASE}/chat/completions`
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 /** Fallback catalog used when the gateway is unreachable or the user is offline. */
@@ -54,38 +56,30 @@ export function parseImageResponse(body: string): { format: ImageFormat; base64:
   return { format, base64: m[2] }
 }
 
-export type AuthInput = {
-  type: "oauth" | "api"
-  access?: string
-  key?: string
-  accountId?: string
-}
+export type ResolvedProvider =
+  | { url: string; provider: "kilo"; version: string }
+  | { url: string; provider: "openrouter"; token: string }
 
-export type ResolvedProvider = {
-  url: string
-  token: string
-  provider: "kilo" | "openrouter"
-  organizationId?: string
-}
-
-export function resolveProvider(
-  auth: AuthInput | undefined,
-  openRouterKey: string | undefined,
-): ResolvedProvider | null {
-  const token = auth?.type === "oauth" ? auth.access : auth?.type === "api" ? auth.key : undefined
-  if (token) {
-    return {
-      url: KILO_OPENROUTER_URL,
-      token,
-      provider: "kilo",
-      ...(auth?.type === "oauth" && auth.accountId ? { organizationId: auth.accountId } : {}),
-    }
-  }
+/** The BYOK OpenRouter fallback; a managed Kilo account is resolved separately through the UTS gateway. */
+export function resolveProvider(openRouterKey: string | undefined): ResolvedProvider | null {
   if (openRouterKey) {
     return { url: OPENROUTER_URL, token: openRouterKey, provider: "openrouter" }
   }
   return null
 }
+
+/** Runs the write approval, then checks for a Stop that arrived while the user was deciding. */
+export const writeAfterApproval = <AskError, AskContext, WriteError, WriteContext>(input: {
+  ask: Effect.Effect<void, AskError, AskContext>
+  abort: AbortSignal
+  write: Effect.Effect<void, WriteError, WriteContext>
+}) =>
+  Effect.gen(function* () {
+    yield* input.ask
+    if (input.abort.aborted) return false
+    yield* input.write
+    return true
+  })
 
 export function ensureExtension(relPath: string, format: ImageFormat): string {
   const ext = format === "jpeg" ? "jpg" : format
@@ -103,10 +97,9 @@ type ResolvedRequest = { url: string; headers: Record<string, string>; body: str
 
 function buildRequest(resolved: ResolvedProvider, prompt: string, model: string, inputImage?: string): ResolvedRequest {
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${resolved.token}`,
     "Content-Type": "application/json",
   }
-  if (resolved.organizationId) headers["X-KILOCODE-ORGANIZATIONID"] = resolved.organizationId
+  if (resolved.provider === "openrouter") headers.Authorization = `Bearer ${resolved.token}`
 
   const content = inputImage
     ? [
@@ -154,6 +147,7 @@ export const GenerateImageTool = Tool.define(
     const authSvc = yield* Auth.Service
     const configSvc = yield* Config.Service
     const http = yield* HttpClient.HttpClient
+    const checkInference = ManagedInference.check(authSvc, configSvc)
 
     return {
       description: DESCRIPTION,
@@ -161,16 +155,11 @@ export const GenerateImageTool = Tool.define(
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
-          const auth = yield* authSvc.get("kilo")
-          const authInput: AuthInput | undefined = auth
-            ? {
-                type: auth.type === "api" ? "api" : "oauth",
-                ...(auth.type === "api" ? { key: auth.key } : {}),
-                ...(auth.type === "oauth" ? { access: auth.access } : {}),
-                ...(auth.type === "oauth" && auth.accountId ? { accountId: auth.accountId } : {}),
-              }
-            : undefined
-          const resolved = resolveProvider(authInput, process.env["OPENROUTER_API_KEY"])
+          const account = yield* Effect.promise(() => serveAccount.read())
+          const resolved: ResolvedProvider | null =
+            account.state.state === "signed_in" && account.state.version !== undefined
+              ? { url: `${gatewayBase()}/chat/completions`, provider: "kilo", version: account.state.version }
+              : resolveProvider(process.env["OPENROUTER_API_KEY"])
           if (!resolved) {
             return {
               title: "Image generation unavailable",
@@ -199,17 +188,69 @@ export const GenerateImageTool = Tool.define(
           const model = params.model ?? cfg.experimental?.image_generation_model ?? DEFAULT_MODEL
           const req = buildRequest(resolved, params.prompt, model, inputImage)
 
-          const response = yield* http.execute(
-            HttpClientRequest.post(req.url).pipe(
-              HttpClientRequest.setHeaders(req.headers),
-              HttpClientRequest.bodyText(req.body, "application/json"),
-            ),
-          )
+          yield* checkInference({
+            credential:
+              resolved.provider === "kilo"
+                ? ManagedInference.kilo(undefined, undefined, URL.parse(req.url))
+                : { local: true },
+          })
+          let status: number
+          let text: string
+          if (resolved.provider === "kilo") {
+            const outcome = yield* Effect.result(
+              Effect.tryPromise({
+                try: () =>
+                  serveAccount.gateway(resolved.version, req.url, {
+                    method: "POST",
+                    headers: req.headers,
+                    body: req.body,
+                    signal: AbortSignal.any([ctx.abort, AbortSignal.timeout(300_000)]),
+                  }),
+                catch: (error) => error,
+              }),
+            )
+            if (outcome._tag === "Failure") {
+              const failure = outcome.failure
+              const credential =
+                failure instanceof GatewayReauthorizationRequired ||
+                (failure instanceof AccountError &&
+                  (failure.reason === "inactive" ||
+                    failure.reason === "reconnect_required" ||
+                    failure.reason === "not_available_in_this_mode"))
+              const message =
+                failure instanceof AccountError && failure.reason === "inactive"
+                  ? "Your Kilo sign-in is inactive. Run `kilo account logout`, then `kilo account login`."
+                  : failure instanceof Error
+                    ? failure.message
+                    : "Image generation request failed."
+              if (credential) {
+                return {
+                  title: "Kilo sign-in required",
+                  output: message,
+                  metadata: { provider: "kilo", error: "reauth" } as Meta,
+                }
+              }
+              return {
+                title: "Kilo image generation is temporarily unavailable",
+                output: message,
+                metadata: { provider: "kilo", error: "transient" } as Meta,
+              }
+            }
+            status = outcome.success.status
+            text = yield* Effect.promise(() => outcome.success.text())
+          } else {
+            const result = yield* http.execute(
+              HttpClientRequest.post(req.url).pipe(
+                HttpClientRequest.setHeaders(req.headers),
+                HttpClientRequest.bodyText(req.body, "application/json"),
+              ),
+            )
+            status = result.status
+            text = yield* result.text
+          }
 
-          const status = response.status
           if (status < 200 || status >= 300) {
-            const errText = yield* response.text
-            log.warn("image generation failed", { status, errText: errText.slice(0, 200) })
+            log.warn("image generation failed", { status, errText: text.slice(0, 200) })
             return {
               title: "Image generation failed",
               output: `Image generation request failed (HTTP ${status}).`,
@@ -217,7 +258,6 @@ export const GenerateImageTool = Tool.define(
             }
           }
 
-          const text = yield* response.text
           const parsed = parseImageResponse(text)
           if (!parsed) {
             return {
@@ -228,17 +268,27 @@ export const GenerateImageTool = Tool.define(
           }
 
           const finalPath = ensureExtension(params.path, parsed.format)
+          const cancelled = () => ({
+            title: "Image generation cancelled",
+            output: "The image generation was cancelled before the file was written.",
+            metadata: { provider: resolved.provider, error: "aborted" } as Meta,
+          })
+          if (ctx.abort.aborted) return cancelled()
           const absPath = path.isAbsolute(finalPath) ? finalPath : path.join(instance.directory, finalPath)
           yield* assertExternalDirectoryEffect(ctx, absPath)
-          yield* ctx.ask({
-            permission: "write",
-            patterns: [path.relative(instance.worktree, absPath)],
-            always: ["*"],
-            metadata: { filepath: absPath },
+          if (ctx.abort.aborted) return cancelled()
+          const written = yield* writeAfterApproval({
+            ask: ctx.ask({
+              permission: "write",
+              patterns: [path.relative(instance.worktree, absPath)],
+              always: ["*"],
+              metadata: { filepath: absPath },
+            }),
+            abort: ctx.abort,
+            // Decode only after the final abort check has passed.
+            write: Effect.suspend(() => fs.writeWithDirs(absPath, Buffer.from(parsed.base64, "base64"))),
           })
-
-          const buf = Buffer.from(parsed.base64, "base64")
-          yield* fs.writeWithDirs(absPath, buf)
+          if (!written) return cancelled()
 
           return {
             title: path.relative(instance.worktree, absPath),

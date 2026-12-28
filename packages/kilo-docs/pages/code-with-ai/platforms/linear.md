@@ -83,6 +83,17 @@ Once connected, `@kilo` is available as a mention in any issue across your Linea
 
 ---
 
+## Changing the model
+
+The model used for `@kilo` mentions is controlled by the **AI Model** selector in the Linear integration at [app.kilo.ai](https://app.kilo.ai). Open **Integrations** > **Linear** and choose a model from the **AI Model** dropdown.
+
+- The selected model is saved per connected Linear installation, so each installation can use a different model.
+- When no model is selected, Kilo uses **Auto Frontier** (`kilo-auto/frontier`).
+- For organization connections, only members with the **Owner** or **Admin** role can change the model. Other members see the **AI Model** selector as read-only.
+- The selected model must pass your organization's [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+
+---
+
 ## Use Cases
 
 ### Sprint Cleanup

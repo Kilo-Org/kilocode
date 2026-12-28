@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import type { KiloClient } from "@kilocode/sdk/v2/client"
+import { createKiloClient, type KiloClient } from "@kilocode/sdk/v2/client"
 import { sendProfile } from "../../src/kilo-provider/handlers/auth"
 import { fixture } from "../fixtures/run"
 
@@ -10,7 +10,10 @@ const profile = {
   currentOrgId: null,
 }
 
-function client(status: number, auth?: { authenticated: boolean; type?: "api" | "oauth" }) {
+function client(
+  status: number,
+  auth?: { authenticated: boolean; type?: "api" | "oauth"; uts?: { state: string; reason?: string; version?: null } },
+) {
   const reply = (data: unknown, code: number) => ({ data, response: new Response(null, { status: code }) })
   return {
     kilo: {
@@ -38,8 +41,22 @@ describe("sendProfile", () => {
     ])
   })
 
+  it("reports an inactive managed UTS grant as expired", async () => {
+    expect(
+      await messages(
+        client(401, { authenticated: false, uts: { state: "failed", reason: "inactive", version: null } }),
+      ),
+    ).toEqual([
+      { type: "profileData", data: null },
+      { type: "profileStatus", status: "expired" },
+    ])
+  })
+
   it("reports nobody signed in as signed out", async () => {
     expect(await messages(client(401, { authenticated: false }))).toEqual([{ type: "profileData", data: null }])
+    expect(await messages(client(401, { authenticated: false, uts: { state: "signed_out", version: null } }))).toEqual([
+      { type: "profileData", data: null },
+    ])
   })
 
   it("does not call an API key login expired", async () => {
@@ -50,6 +67,23 @@ describe("sendProfile", () => {
 
   it("keeps the shown account when the read could not complete", async () => {
     expect(await messages(client(400))).toEqual([{ type: "profileStatus", status: "unavailable" }])
+  })
+
+  it("retries a temporary account conflict before reporting the profile unavailable", async () => {
+    const paths: string[] = []
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        paths.push(new URL(request.url).search)
+        if (paths.length === 1) return Response.json({ error: "account_busy" }, { status: 409 })
+        return Response.json(profile)
+      },
+    })
+    expect(await messages(createKiloClient({ baseUrl: server.url.href }))).toEqual([
+      { type: "profileData", data: profile },
+    ])
+    expect(paths).toEqual(["?scope=policy", "?scope=policy"])
   })
 
   it("keeps the shown account when the read throws", async () => {

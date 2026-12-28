@@ -53,6 +53,11 @@ describe("sitemap.xml", () => {
     for (const route of removed) expect(xml).not.toContain(`https://kilo.ai/docs${route}`)
   })
 
+  it("excludes unlisted v2 preview pages until public launch", () => {
+    const xml = buildSitemapXml()
+    expect(xml).not.toContain("https://kilo.ai/docs/v2")
+  })
+
   it("has no duplicate <loc> entries", () => {
     const xml = buildSitemapXml()
     const locs = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])

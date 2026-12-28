@@ -80,7 +80,6 @@ internal class HostedWorkspaceEditorPanel @RequiresEdt constructor(
         onLocal = { openDiff(HostedDiffComparison.UNCOMMITTED) },
         openPull = { openDiff(HostedDiffComparison.PULL_REQUEST) },
         pullHint = KiloBundle.message("hosted.diff.pr.tooltip"),
-        persistentChanges = true,
         openDiff = { openDiff(HostedDiffComparison.COMMITTED) },
     )
     private val workspace = hostedWorkspaceRoot(project)
@@ -371,8 +370,8 @@ internal class HostedWorkspaceEditorPanel @RequiresEdt constructor(
             val summary = hosted.workspaceChanges(ref).headerChanges()
             withContext(Dispatchers.Main) {
                 if (Disposer.isDisposed(this@HostedWorkspaceEditorPanel) || generation != changesGeneration) return@withContext
-                stats = summary.stats
-                dirty = summary.dirty
+                stats = summary?.stats
+                dirty = summary?.dirty
                 syncHeader()
             }
         } catch (e: CancellationException) {
@@ -561,9 +560,10 @@ internal class HostedWorkspaceEditorPanel @RequiresEdt constructor(
         val action = ::openBrowser.takeIf { canBrowse() }
         val tooltip = if (action == null) KiloBundle.message("hosted.workspace.status.tooltip")
         else KiloBundle.message("action.Kilo.HostedWorkspace.OpenInBrowser.description")
-        compute.update(status.badge())
+        val badge = status.badge()
+        compute.update(badge, animated = true)
         this.status.action = action
-        this.status.tooltip(tooltip, status.badge().text)
+        this.status.tooltip(tooltip, badge.text)
     }
 
     @RequiresEdt

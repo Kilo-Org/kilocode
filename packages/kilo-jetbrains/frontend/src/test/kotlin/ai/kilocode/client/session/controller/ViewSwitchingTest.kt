@@ -639,6 +639,26 @@ class ViewSwitchingTest : SessionControllerTestBase() {
         )
     }
 
+    fun `test superseded organization switch settles the overlay without an error`() {
+        projectRpc.state.value = workspaceReady()
+        rpc.recent.add(session("ses_1"))
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = ProfileDto(email = "current@test.com"))
+        val m = controller()
+        val events = collect(m)
+        flush()
+        events.clear()
+
+        appRpc.organizationResult = ProfileSyncDto(superseded = true)
+        edt { m.selectOrganization("org_1") }
+        flush()
+
+        val shows = events.filterIsInstance<SessionControllerEvent.AccountOverlayChanged.Show>()
+        assertTrue(shows.any { it.account.switching })
+        assertFalse(shows.last().account.switching)
+        assertEquals("current@test.com", shows.last().account.profile?.email)
+        assertTrue(actionNotifications.isEmpty())
+    }
+
     fun `test replay includes current overlay event`() {
         projectRpc.state.value = workspaceReady()
         rpc.recent.add(session("ses_1"))

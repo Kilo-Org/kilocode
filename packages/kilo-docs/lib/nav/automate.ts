@@ -12,6 +12,10 @@ export const AutomateNav: NavSection[] = [
         subLinks: [
           { href: "/automate/code-reviews/github", children: "GitHub" },
           { href: "/automate/code-reviews/gitlab", children: "GitLab" },
+          {
+            href: "/automate/code-reviews/bitbucket",
+            children: "Bitbucket",
+          },
         ],
       },
       {

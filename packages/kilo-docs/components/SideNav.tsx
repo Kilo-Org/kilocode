@@ -3,6 +3,7 @@ import { useRouter } from "next/router"
 import Link from "next/link"
 import { Platform, SectionNav } from "../lib/types"
 import { Nav } from "../lib/nav"
+import { V2Nav } from "../lib/nav/v2"
 
 // Define navigation items for each major section
 const sectionNavItems: SectionNav = {
@@ -17,6 +18,7 @@ const sectionNavItems: SectionNav = {
   "ai-providers": Nav.AiProvidersNav,
   gateway: Nav.GatewayNav,
   desktop: Nav.DesktopNav,
+  v2: V2Nav,
 }
 
 // Main nav items with their section keys
@@ -33,10 +35,14 @@ const mainNavItems = [
   { label: "Contributing", href: "/contributing", sectionKey: "contributing" },
 ]
 
+const unlistedLabels: Record<string, string> = {
+  v2: "Kilo v2",
+}
+
 function getCurrentSection(pathname: string): string | null {
   const sectionKeys = Object.keys(sectionNavItems)
   for (const section of sectionKeys) {
-    if (pathname.startsWith(`/${section}`)) {
+    if (pathname === `/${section}` || pathname.startsWith(`/${section}/`)) {
       return section
     }
   }
@@ -45,7 +51,7 @@ function getCurrentSection(pathname: string): string | null {
 
 function getSectionLabel(sectionKey: string): string {
   const item = mainNavItems.find((nav) => nav.sectionKey === sectionKey)
-  return item?.label || sectionKey
+  return item?.label || unlistedLabels[sectionKey] || sectionKey
 }
 
 // Chevron icons as components

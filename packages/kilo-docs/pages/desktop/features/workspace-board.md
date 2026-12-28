@@ -51,6 +51,10 @@ To take a session off the board, choose **Remove from board** from its menu. Thi
 - **Open the pull request** — select the card's pull request badge to open the pull request in your browser.
 - **Use the session menu** — hover the card and select {% svgIcon src="/docs/img/desktop/ellipsis.svg" /%} for the same actions as the session list: **Pin** or **Unpin**, **Rename**, **Archive** or **Restore**, **Move on board**, **Remove from board**, and **Delete**.
 
+## Group the session list by column
+
+To see the board's columns in the sidebar, open **Session list options** and choose **Grouping → Workspace Board**. The list then shows only sessions on the board, one section per column in board order; empty columns say *No sessions yet*. Archived sessions stay under **Archived**, and the status and workspace filters still apply.
+
 ## Filter by workspace
 
 The board follows the **Workspace filter** in the sidebar. Choose **All workspaces** to see every card, **No workspace** for sessions that aren't in a workspace, or a single workspace to see only its sessions. Cards from other workspaces are hidden, not removed.

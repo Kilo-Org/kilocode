@@ -34,6 +34,7 @@ import ai.kilocode.client.session.views.ReasoningView
 import ai.kilocode.client.session.views.TextView
 import ai.kilocode.client.session.views.TurnView
 import ai.kilocode.client.session.views.base.PartView
+import ai.kilocode.client.session.views.tool.ReadToolView
 import ai.kilocode.client.session.views.tool.ShellToolView
 import ai.kilocode.client.session.views.tool.TaskToolView
 import ai.kilocode.client.session.views.tool.ToolView
@@ -344,10 +345,11 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         val item = panelWithRetry { true }
         model.upsertMessage(msg("u1", "user").copy(error = failure("Cloud capacity unavailable")))
         model.setTerminal(ChatEventDto.MessageTerminal("ses", "u1", "failed", "sent", true))
-        model.setState(SessionState.TurnEnded(Outcome.FAILED))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "Model catalog request failed"))
 
         assertEquals("Cloud capacity unavailable", cards(item, "u1").single().text())
         val outcome = find<SessionOutcomeView>(item)!!
+        assertNull(text(outcome, "Model catalog request failed"))
         assertNull(text(outcome, KiloBundle.message("session.outcome.failed.description")))
         assertNotNull(button(outcome, KiloBundle.message("session.outcome.retry")))
     }
@@ -484,6 +486,57 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         assertTrue(ov.isVisible)
         assertNull(button(ov, KiloBundle.message("session.outcome.retry")))
         assertNotNull(button(ov, KiloBundle.message("session.outcome.dismiss")))
+    }
+
+    fun `test failed outcome with detail renders concrete message when no card explains it`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("u1", "user"))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "Model catalog request failed"))
+
+        val ov = find<SessionOutcomeView>(item)!!
+        assertTrue(ov.isVisible)
+        assertNotNull(text(ov, "Model catalog request failed"))
+        assertNull(text(ov, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(ov, KiloBundle.message("session.outcome.retry")))
+        assertEquals("Model catalog request failed", item.stateMessage())
+    }
+
+    fun `test failed outcome with detail keeps compact footer when assistant card explains it`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("a1", "assistant").copy(error = failure("Provider overloaded")))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "Model catalog request failed"))
+
+        val ov = find<SessionOutcomeView>(item)!!
+        assertEquals("Provider overloaded", cards(item, "a1").single().text())
+        assertNull(text(ov, "Model catalog request failed"))
+        assertNull(text(ov, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(ov, KiloBundle.message("session.outcome.retry")))
+    }
+
+    fun `test failed outcome with detail keeps compact footer when message terminal explains it`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("u1", "user"))
+        model.setTerminal(ChatEventDto.MessageTerminal("ses", "u1", "failed", "sent", true))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "Model catalog request failed"))
+
+        val ov = find<SessionOutcomeView>(item)!!
+        assertEquals(
+            KiloBundle.message("session.cloud.message.failed"),
+            cards(item, "u1").single().text(),
+        )
+        assertNull(text(ov, "Model catalog request failed"))
+        assertNull(text(ov, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(ov, KiloBundle.message("session.outcome.retry")))
+    }
+
+    fun `test failed outcome with blank detail keeps generic fallback`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("u1", "user"))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "   "))
+
+        val ov = find<SessionOutcomeView>(item)!!
+        assertNotNull(text(ov, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(ov, KiloBundle.message("session.outcome.retry")))
     }
 
     fun `test generic failed close drops its description when the card explains the turn`() {
@@ -1529,6 +1582,96 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
 
         val mv = panel.findMessage("a1")!!
         assertTrue(mv.partIds().isEmpty())
+    }
+
+    fun `test managed tool errors stay visible at their own parts in history even after a newer turn`() {
+        val tools = listOf(
+            "read", "grep", "glob", "bash", "catalog_private", "read_mcp_resource", "execute",
+            "write", "edit", "apply_patch", "lint_report", "todoread", "todowrite",
+        ).map { name ->
+            val message = if (name == "bash") "zsh is blocked by your organization's policy."
+            else """Tool "$name" is blocked by your organization's fallback policy."""
+            toolPart(name, "a1", name, name).denied(message)
+        }
+        model.loadHistory(listOf(
+            MessageWithPartsDto(msg("a1", "assistant"), tools),
+            MessageWithPartsDto(msg("u2", "user"), emptyList()),
+        ))
+
+        panel.setSize(320, 4000)
+        layout(panel)
+        assertEquals(tools.map { it.error }, cards("a1").map { it.text() })
+        for (tool in tools) {
+            val part = panel.findPart("a1", tool.id)!!
+            val area = text(part, tool.error!!)!!
+            assertTrue(tool.id, part.isVisible && area.isVisible && area.height > 0)
+            assertEquals(tool.id, area.preferredSize.height, part.height)
+        }
+        assertTrue(cards("u2").isEmpty())
+        assertEquals("", panel.messageErrors())
+    }
+
+    fun `test live managed refusal replaces only its tool and leaves ordinary errors generic`() {
+        val baseline = EditorFactory.getInstance().allEditors.size
+        model.upsertMessage(msg("a1", "assistant"))
+        val read = toolPart("p1", "a1", "read", "c1")
+        val denied = read.denied("""Tool "read" is blocked by your organization's policy.""")
+        model.updateContent("a1", read)
+        assertTrue(panel.findPart("a1", "p1") is ReadToolView)
+        model.updateContent("a1", denied)
+        val card = cards("a1").single()
+        val size = count(panel)
+        repeat(200) {
+            model.updateContent("a1", denied)
+            assertSame(card, cards("a1").single())
+            assertEquals(size, count(panel))
+        }
+        assertEquals(denied.error, card.text())
+
+        model.updateContent("a1", denied.copy(metadata = emptyMap()))
+        val ordinary = panel.findPart("a1", "p1") as ReadToolView
+        assertTrue(ordinary.labelText().endsWith(KiloBundle.message("session.part.tool.error")))
+        assertFalse(ordinary.isExpanded())
+        assertTrue(cards("a1").isEmpty())
+        model.clear()
+        assertEquals(baseline, EditorFactory.getInstance().allEditors.size)
+    }
+
+    fun `test unmarked failures and caught code mode output do not become policy cards`() {
+        val message = """Tool "catalog_private" is blocked by your organization's policy."""
+        val failed = toolPart("p1", "a1", "catalog_private", "c1", "error").copy(error = message)
+        val caught = toolPart("p2", "a1", "execute", "c2", "completed").copy(output = message)
+        val todo = toolPart("p3", "a1", "todowrite", "c3", "error").copy(error = "failed")
+        model.loadHistory(listOf(MessageWithPartsDto(msg("a1", "assistant"), listOf(failed, caught, todo))))
+
+        for (id in listOf("p1", "p2")) {
+            val view = panel.findPart("a1", id) as ToolView
+            assertFalse(view.isExpanded())
+            assertEquals(message, view.bodyText())
+        }
+        assertNull(panel.findPart("a1", "p3"))
+        assertTrue(cards("a1").isEmpty())
+    }
+
+    fun `test collapsed task keeps managed child errors visible and removes stale reasons`() {
+        model.upsertMessage(msg("a1", "assistant"))
+        model.updateContent("a1", toolPart("task", "a1", "task", "c1", metadata = mapOf("sessionId" to "ses_child")))
+        val read = childTool("read", "read")
+        model.upsertChildTool("ses_child", read)
+        val task = panel.findPart("a1", "task") as TaskToolView
+        task.collapse()
+        val message = """Tool "read" is blocked by your organization's policy."""
+        model.upsertChildTool("ses_child", read.denied(message))
+        model.upsertChildTool("ses_child", childTool("grep", "grep").copy(state = "error", error = "not found"))
+
+        panel.setSize(320, 400)
+        layout(panel)
+        assertSame(task, panel.findPart("a1", "task"))
+        assertFalse(task.isExpanded())
+        assertEquals(message, cards("a1").single().text())
+        assertTrue(text(task, message)!!.height > 0)
+        model.removeChildTool("ses_child", read.id)
+        assertTrue(cards("a1").isEmpty())
     }
 
     fun `test child tool update refreshes collapsed task view without replacing it`() {
@@ -2618,6 +2761,10 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
     ) = PartDto(
         id = id, sessionID = "ses", messageID = mid, type = "tool", tool = tool, callID = callId, state = state,
         input = input, metadata = metadata, todos = todos,
+    )
+
+    private fun PartDto.denied(message: String) = copy(
+        state = "error", error = message, metadata = mapOf("managedPermission" to "denied"),
     )
 
     private fun childTool(id: String, tool: String) = PartDto(

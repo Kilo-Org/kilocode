@@ -41,8 +41,8 @@ const active = new Set([
   "dependency-submission.yml",
   "docs-build.yml",
   "docs-check-links.yml",
-  "docs-sync.yml",
   "kilo-auto-close.yml",
+  "native-key-custody.yml",
   "nix-eval.yml",
   "nix-hashes.yml",
   "outdated-kilo-deps.yml",
@@ -51,11 +51,10 @@ const active = new Set([
   "publish-jetbrains.yml",
   "publish.yml",
   "security-findings-notify.yml",
-  "smoke-test.yml",
   "source-check-links.yml",
   "stale-alerts-report.yml",
   "stale-bot-pr-notify.yml",
-  "step1-export-github-secrets.yml",
+  "sync-env-vars.yml",
   "test-jetbrains.yml",
   "test-vscode.yml",
   "test.yml",
@@ -64,7 +63,6 @@ const active = new Set([
   "validate-cli-smoke.yml",
   "v2-port-tracker.yml",
   "v2-upstream-release-notify.yml",
-  "watch-opencode-releases.yml",
 ])
 
 // GitHub picks up both .yml and .yaml in .github/workflows/. We accept both so

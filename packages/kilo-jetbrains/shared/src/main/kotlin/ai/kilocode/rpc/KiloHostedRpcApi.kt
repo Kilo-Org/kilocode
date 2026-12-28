@@ -2,6 +2,7 @@ package ai.kilocode.rpc
 
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedDeleteResultDto
+import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
 import ai.kilocode.rpc.dto.HostedProfileDefaultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
@@ -11,12 +12,16 @@ import ai.kilocode.rpc.dto.HostedWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
 import ai.kilocode.rpc.dto.HostedWorkspaceListDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
 import com.intellij.platform.rpc.RemoteApiProviderService
 import fleet.rpc.RemoteApi
@@ -90,6 +95,18 @@ interface KiloHostedRpcApi : RemoteApi<Unit> {
 
     /** Authorized, sanitized profile choices for workspace creation. */
     suspend fun workspaceProfiles(organizationID: String?): HostedWorkspaceProfileListDto
+
+    /** Passive repository choices for an explicit signed-in account and organization. */
+    suspend fun workspaceRepositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto =
+        HostedWorkspaceRepositoryPageDto(
+            failure = HostedFailureDto("hosted_workspace_repository_unsupported", "Repository selection is unavailable"),
+        )
+
+    /** Passive saved environment choices for an explicit signed-in account and Cloud scope. */
+    suspend fun workspaceEnvironments(request: HostedWorkspaceEnvironmentRequestDto): HostedWorkspaceEnvironmentPageDto =
+        HostedWorkspaceEnvironmentPageDto(
+            failure = HostedFailureDto("hosted_workspace_environment_unsupported", "Environment selection is unavailable"),
+        )
 
     /** Set the authenticated user's personal default workspace profile. */
     suspend fun setPersonalDefaultProfile(profileID: String): HostedProfileDefaultDto

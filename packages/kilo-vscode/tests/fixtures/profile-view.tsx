@@ -313,6 +313,141 @@ try {
   await push({ type: "profileData", data: profile("org-1") })
   assert.equal(trigger().disabled, false, "the next session starts interactive")
   assert.equal(alert(), null, "the next session must not carry the previous failure")
+
+  const base = profile(null)
+  const managed: ProfileData = {
+    ...base,
+    policyOrganization: true,
+    profile: { email: base.profile.email, organizations: base.profile.organizations },
+  }
+  // An organization-only account signed in again has no selection yet: it owes a pick, not an unavailable account.
+  await push({ type: "profileData", data: managed })
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy")
+  assert.match(trigger().textContent ?? "", /Select an organization/)
+  assert.doesNotMatch(trigger().textContent ?? "", /Unavailable account/)
+  assert.equal(trigger().disabled, false, "the organization picker stays usable without a selection")
+  const hint = document.getElementById(trigger().getAttribute("aria-describedby") ?? "")
+  assert.equal(
+    hint?.textContent,
+    "The selected organization determines local policy and which Kilo Gateway models are available. Kilo Gateway uses that organization for requests and billing. Hosted history stays unchanged.",
+  )
+  assert.match(root.textContent ?? "", /Kilo Pass/)
+  await open()
+  const options = Array.from(document.querySelectorAll('[role="option"]'))
+  assert.deepEqual(
+    options.map((element) => element.textContent),
+    ["Org One", "Org Two"],
+  )
+  assert.equal(
+    options.some((element) => element.getAttribute("aria-selected") === "true"),
+    false,
+  )
+  await press(option("Org One"))
+  const cancelled = switchPost()
+  assert.equal(cancelled.organizationId, "org-1")
+  assert.equal(trigger().disabled, true)
+  assert.match(
+    trigger().textContent ?? "",
+    /Select an organization/,
+    "a pending pick must not set the displayed policy",
+  )
+  await push({
+    type: "organizationSwitchResult",
+    requestID: cancelled.requestID,
+    organizationId: cancelled.organizationId,
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(trigger().disabled, false, "cancelling browser approval unlocks the picker")
+  assert.equal(alert(), null, "cancelling browser approval does not show a switch failure")
+
+  await open()
+  await press(option("Org One"))
+  const mismatch = switchPost()
+  assert.notEqual(mismatch.requestID, cancelled.requestID, "the same option is selectable after cancellation")
+  const actual = { ...managed, currentOrgId: "org-2" }
+  await push({ type: "profileData", data: actual })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: mismatch.requestID,
+    organizationId: mismatch.organizationId,
+    ok: false,
+    data: actual,
+  })
+  assert.match(trigger().textContent ?? "", /Org Two/)
+  assert.match(alert()?.textContent ?? "", /Could not confirm the organization policy change/)
+  assert.match(root.textContent ?? "", /Kilo Pass/, "selecting an organization does not change the Kilo Pass card")
+
+  // A switch waiting on a device code shows it inline with Open Browser and Cancel, then settles from the result.
+  await push({ type: "profileData", data: managed })
+  await open()
+  await press(option("Org Two"))
+  const coded = switchPost()
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: coded.requestID,
+    organizationId: "org-2",
+    kind: "device",
+    url: "https://kilo.test/device",
+    code: "BCDF-GHJK",
+    expiresAt: Date.now() + 60_000,
+  })
+  assert.equal(root.querySelector(".org-device-challenge-code")?.textContent, "BCDF-GHJK")
+  assert.equal(trigger().disabled, true, "the picker stays locked while the code is pending")
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-open")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "openExternal", url: "https://kilo.test/device" })
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-cancel")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "cancelOrganizationSwitch", requestID: coded.requestID })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: coded.requestID,
+    organizationId: "org-2",
+    ok: false,
+    data: null,
+    reason: "expired",
+  })
+  assert.equal(root.querySelector(".org-device-challenge"), null, "the code leaves once the switch settles")
+  assert.equal(trigger().disabled, false)
+  assert.match(alert()?.textContent ?? "", /approval expired/)
+
+  // A local browser challenge shows status, Open Browser, and Cancel (with no device code or countdown).
+  await open()
+  await press(option("Org Two"))
+  const browserSwitch = switchPost()
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: browserSwitch.requestID,
+    organizationId: "org-2",
+    kind: "browser",
+    url: "https://kilo.test/authorize",
+  })
+  assert.notEqual(root.querySelector(".org-device-challenge"), null)
+  assert.equal(root.querySelector(".org-device-challenge-code"), null, "browser challenge renders no device code")
+  assert.equal(root.querySelector(".org-device-challenge-expiry"), null, "browser challenge renders no countdown")
+  assert.match(root.querySelector('[role="status"]')?.textContent ?? "", /browser/i)
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-open")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "openExternal", url: "https://kilo.test/authorize" })
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-cancel")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "cancelOrganizationSwitch", requestID: browserSwitch.requestID })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: browserSwitch.requestID,
+    organizationId: "org-2",
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(root.querySelector(".org-device-challenge"), null)
+  assert.equal(trigger().disabled, false)
+
+  // A selection the account no longer lists stays an unavailable account rather than a pick prompt.
+  await push({ type: "profileData", data: { ...managed, currentOrgId: "org-gone" } })
+  assert.match(trigger().textContent ?? "", /Unavailable account/)
 } finally {
   dispose()
   root.remove()

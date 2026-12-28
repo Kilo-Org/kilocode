@@ -6,6 +6,7 @@ import { ErrorDetails } from "@kilocode/kilo-ui/error-details"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { Button } from "@kilocode/kilo-ui/button"
 import type { AssistantMessage } from "@kilocode/sdk/v2"
+import { KILO_PROVIDER_ID } from "../../../../src/shared/provider-model"
 import { useLanguage } from "../../context/language"
 import { useProvider } from "../../context/provider"
 import { useVSCode } from "../../context/vscode"
@@ -39,6 +40,7 @@ export const ErrorDisplay: Component<ErrorDisplayProps> = (props) => {
   const canAuth = createMemo(() => {
     const err = auth()
     if (!err || !authProvider()) return false
+    if (err.providerID !== KILO_PROVIDER_ID && provider.byokRestricted?.()) return false
     return (provider.authMethods()[err.providerID] ?? []).length > 0
   })
   const oauth = createMemo(() => {

@@ -23,6 +23,7 @@ import type {
   ConsoleState,
   BackgroundProcessInfo, // kilocode_change
   IndexingStatus, // kilocode_change
+  PermissionManagedState, // kilocode_change
 } from "@kilocode/sdk/v2"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useProject } from "./project"
@@ -42,6 +43,7 @@ import { collector } from "../kilocode/notices" // kilocode_change
 import { errorMessage } from "../util/error" // kilocode_change
 import { usePermission } from "./permission"
 import { GoalSync } from "@/kilocode/cli/cmd/tui/goal-sync" // kilocode_change
+import { policyRefusalActive, type PolicyRefusal } from "../kilocode/policy" // kilocode_change
 
 const emptyConsoleState: ConsoleState = {
   consoleManagedProviders: [],
@@ -77,6 +79,8 @@ export const {
       provider_default: Record<string, string>
       provider_next: ProviderListResponse
       console_state: ConsoleState
+      permission_policy: PermissionManagedState | undefined // kilocode_change
+      policy_error: Record<string, PolicyRefusal> // kilocode_change
       capabilities: {
         experimentalBackgroundSubagents: boolean
       }
@@ -131,6 +135,8 @@ export const {
         failures: [], // kilocode_change
       },
       console_state: emptyConsoleState,
+      permission_policy: undefined, // kilocode_change
+      policy_error: {}, // kilocode_change
       capabilities: {
         experimentalBackgroundSubagents: true, // kilocode_change - background subagents are enabled by default
       },
@@ -184,6 +190,7 @@ export const {
           // eviction keeps them and permission.replied/question.replied remove them
           delete draft.suggestion[sessionID]
           delete draft.network[sessionID]
+          delete draft.policy_error[sessionID]
         }),
       )
       fullSyncedSessions.delete(sessionID)
@@ -191,10 +198,9 @@ export const {
     }
 
     // pending asks are one-shot events; refetch them so an evicted or missed ask cannot strand a session
-    // skill shell batches and sandbox escalations need an interactive human decision:
-    // the server refuses machine replies for them, mirroring temporaryPermission in cli/cmd/run/permission.shared
+    // The server refuses automated approvals for protected asks, so keep them visible in auto mode.
     const temporaryPermission = (request: PermissionRequest) =>
-      request.metadata?.["skillShell"] === true || request.metadata?.["sandboxEscalation"] === true
+      !!request.managed || request.metadata?.["skillShell"] === true || request.metadata?.["sandboxEscalation"] === true
     function mergePending<T extends PermissionRequest | QuestionRequest>(
       list: T[],
       current: Record<string, T[]>,
@@ -251,27 +257,33 @@ export const {
         sdk.client.question.list({ workspace }, { throwOnError: true }).then((x) => x.data ?? []),
       ])
       // auto mode answers asks on the server, so its replies go out even after the selection moved
+      const retained = new Set<string>()
       if (permission.mode === "auto") {
-        for (const request of permissions) {
-          // skill shell batches and sandbox escalations cannot be settled by a
-          // machine reply: the server refuses non-interactive approvals, so they stay pending for a
-          // human decision and must remain visible instead of being cleared
-          if (temporaryPermission(request)) continue
-          if (terminal.has(request.id)) continue // kilocode_change - already answered, ignore straggler events
-          void sdk.client.permission.reply({ requestID: request.id, reply: "once", workspace })
-        }
+        await Promise.all(
+          permissions.map(async (request) => {
+            if (terminal.has(request.id)) return
+            if (temporaryPermission(request)) {
+              retained.add(request.id)
+              return
+            }
+            const result = await sdk.client.permission
+              .reply({ requestID: request.id, reply: "once", workspace })
+              .catch(() => undefined)
+            if (result?.data !== true) retained.add(request.id)
+          }),
+        )
       }
       // store writes apply only while this run still owns the selection
       if (!currentRun(run, workspace)) return
       // kilocode_change end
       if (permission.mode === "auto") {
         // keep protected asks visible; clear only what was settled
-        const protectedList = permissions.filter((request) => temporaryPermission(request))
+        const protectedList = permissions.filter((request) => retained.has(request.id))
         const protectedCurrent: Record<string, PermissionRequest[]> = {}
 
         for (const list of Object.values(store.permission)) {
           for (const request of list) {
-            if (!temporaryPermission(request)) continue
+            if (!temporaryPermission(request) && !retained.has(request.id)) continue
             ;(protectedCurrent[request.sessionID] ??= []).push(request)
           }
         }
@@ -342,8 +354,13 @@ export const {
           deleted.clear()
           terminal.clear()
           setStore("background_process", {})
+          setStore("policy_error", {})
           // kilocode_change end
-          void bootstrap()
+          // kilocode_change start - a resync after an instance disposal must never exit the TUI
+          void bootstrap({ fatal: false }).catch((error) =>
+            console.error("tui resync after instance disposal failed", error),
+          )
+          // kilocode_change end
           break
         case "permission.replied": {
           markTerminal(event.properties.requestID) // kilocode_change - a replied ask is terminal: a stale list must not resurrect it
@@ -364,15 +381,19 @@ export const {
         case "permission.asked": {
           const request = event.properties
           if (terminal.has(request.id)) break // kilocode_change - already answered, ignore straggler events
-          // kilocode_change start - the server refuses non-interactive approvals for skill shell
-          // batches and sandbox escalations, so auto mode cannot settle them: store for a human decision
+          // kilocode_change start - keep asks that require a human decision visible
           if (permission.mode === "auto" && !temporaryPermission(request)) {
-            void sdk.client.permission.reply({
-              requestID: request.id,
-              reply: "once",
-              directory,
-              workspace,
-            })
+            void sdk.client.permission
+              .reply({
+                requestID: request.id,
+                reply: "once",
+                directory,
+                workspace,
+              })
+              .then(async (result) => {
+                if (result.data === false) await syncPending()
+              })
+              .catch((err) => console.error("automatic permission reply failed", err))
             break
           }
           // kilocode_change end
@@ -680,12 +701,10 @@ export const {
         case "lsp.updated": {
           const workspace = project.workspace.current()
           // kilocode_change start - the status applies only while its workspace is still selected
-          void sdk.client
-            .lsp.status({ workspace })
-            .then((x) => {
-              if (workspace !== project.workspace.current()) return
-              setStore("lsp", x.data ?? [])
-            })
+          void sdk.client.lsp.status({ workspace }).then((x) => {
+            if (workspace !== project.workspace.current()) return
+            setStore("lsp", x.data ?? [])
+          })
           // kilocode_change end
           break
         }
@@ -872,6 +891,12 @@ export const {
       const agentsPromise = sdk.client.app.agents({ workspace }, { throwOnError: true })
       const configPromise = sdk.client.config.get({ workspace }, { throwOnError: true })
       const globalConfigPromise = sdk.client.global.config.get({ throwOnError: true }) // kilocode_change
+      // kilocode_change start - sync the resolved organization permission policy
+      const policyPromise = sdk.client.permission
+        .policy({ workspace }, { throwOnError: true })
+        .then((x) => x.data)
+        .catch(() => undefined)
+      // kilocode_change end
       await Promise.all([
         providersPromise,
         providerListPromise,
@@ -879,6 +904,7 @@ export const {
         agentsPromise,
         configPromise,
         globalConfigPromise, // kilocode_change
+        policyPromise, // kilocode_change
         projectPromise,
         ...(args.continue ? [sessionListPromise] : []),
       ])
@@ -890,6 +916,7 @@ export const {
           const agentsResponse = agentsPromise.then((x) => x.data ?? [])
           const configResponse = configPromise.then((x) => x.data!)
           const globalConfigResponse = globalConfigPromise.then((x) => x.data!) // kilocode_change
+          const policyResponse = policyPromise // kilocode_change
           const sessionListResponse = args.continue ? sessionListPromise : undefined
 
           return Promise.all([
@@ -900,6 +927,7 @@ export const {
             agentsResponse,
             configResponse,
             globalConfigResponse, // kilocode_change
+            policyResponse, // kilocode_change
             ...(sessionListResponse ? [sessionListResponse] : []),
           ]).then((responses) => {
             const providers = responses[0]
@@ -909,7 +937,8 @@ export const {
             const agents = responses[4]
             const config = responses[5]
             const globalConfig = responses[6] // kilocode_change
-            const sessions = responses[7]
+            const policy = responses[7] // kilocode_change
+            const sessions = responses[8] // kilocode_change
 
             // kilocode_change start - workspace-scoped slices apply only while this run owns the selection;
             // globalConfig is not workspace-scoped, so it applies while this run is the newest
@@ -923,6 +952,17 @@ export const {
               setStore("capabilities", "experimentalBackgroundSubagents", capabilities?.backgroundSubagents === true)
               // kilocode_change end
               setStore("console_state", reconcile(consoleState))
+              setStore("permission_policy", policy ? reconcile(policy) : undefined) // kilocode_change
+              // kilocode_change start - drop policy errors the refreshed policy resolves
+              setStore(
+                "policy_error",
+                produce((draft) => {
+                  for (const [id, error] of Object.entries(draft)) {
+                    if (!policyRefusalActive(error, policy)) delete draft[id]
+                  }
+                }),
+              )
+              // kilocode_change end
               setStore("agent", reconcile(agents))
               setStore("config", reconcile(config))
               if (sessions !== undefined) setStore("session", reconcile(sessions))
@@ -970,12 +1010,10 @@ export const {
               if (!currentRun(run, workspace)) return
               setStore("mcp", reconcile(x.data ?? {}))
             }),
-            sdk.client.experimental.resource
-              .list({ workspace })
-              .then((x) => {
-                if (!currentRun(run, workspace)) return
-                setStore("mcp_resource", reconcile(x.data ?? {}))
-              }),
+            sdk.client.experimental.resource.list({ workspace }).then((x) => {
+              if (!currentRun(run, workspace)) return
+              setStore("mcp_resource", reconcile(x.data ?? {}))
+            }),
             sdk.client.formatter.status({ workspace }).then((x) => {
               if (!currentRun(run, workspace)) return
               setStore("formatter", reconcile(x.data ?? []))
@@ -1188,6 +1226,24 @@ export const {
           return task
         },
       },
+      // kilocode_change start - organization policy error card state
+      policy: {
+        error(sessionID: string) {
+          return store.policy_error[sessionID]
+        },
+        setError(sessionID: string, error: PolicyRefusal) {
+          setStore("policy_error", sessionID, error)
+        },
+        clearError(sessionID: string) {
+          setStore(
+            "policy_error",
+            produce((draft) => {
+              delete draft[sessionID]
+            }),
+          )
+        },
+      },
+      // kilocode_change end
       bootstrap,
     }
     return result

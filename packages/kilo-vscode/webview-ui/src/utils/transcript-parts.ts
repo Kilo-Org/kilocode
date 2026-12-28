@@ -7,7 +7,7 @@ export const UPSTREAM_SUPPRESSED_TOOLS = new Set(["todowrite", "todoread"])
 export function isRenderable(part: Part, message: AssistantMessage): boolean {
   if (part.type === "tool") {
     if (UPSTREAM_SUPPRESSED_TOOLS.has(part.tool)) {
-      return part.state.status === "completed" && !!ToolRegistry.render(part.tool)
+      return part.state.status === "error" || (part.state.status === "completed" && !!ToolRegistry.render(part.tool))
     }
     return true
   }

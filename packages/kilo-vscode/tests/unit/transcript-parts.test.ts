@@ -31,6 +31,26 @@ const SCRIPT = `
       tool: "todowrite",
       state: { status: "completed", input: {}, output: "done", title: "Updated todos" },
     },
+    {
+      id: "todo-error",
+      type: "tool",
+      tool: "todowrite",
+      state: {
+        status: "error",
+        input: {},
+        error: "Tool \\"todowrite\\" is blocked by your organization's policy.",
+      },
+    },
+    {
+      id: "todo-read-error",
+      type: "tool",
+      tool: "todoread",
+      state: {
+        status: "error",
+        input: {},
+        error: "Tool \\"todoread\\" is blocked by your organization's policy.",
+      },
+    },
     { id: "read-running", type: "tool", tool: "read", state: { status: "running", input: {} } },
     { id: "memory-running", type: "tool", tool: "kilo_memory_recall", state: { status: "running", input: {} } },
     {
@@ -55,6 +75,8 @@ const SCRIPT = `
     "visible-text",
     "visible-reasoning",
     "todo-completed",
+    "todo-error",
+    "todo-read-error",
     "read-running",
     "memory-running",
     "memory-completed",

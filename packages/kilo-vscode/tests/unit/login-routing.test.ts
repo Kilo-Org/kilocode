@@ -7,7 +7,7 @@ const ROOT = path.resolve(import.meta.dir, "../..")
 
 describe("Agent Manager sign-in routing", () => {
   it(
-    "routes ErrorDisplay Sign in through openProfilePanel in Agent Manager while preserving inline login elsewhere",
+    "routes Sign in through the applicable view and renders typed sign-in refusals in Profile",
     () => fixture("login-routing"),
     30_000,
   )

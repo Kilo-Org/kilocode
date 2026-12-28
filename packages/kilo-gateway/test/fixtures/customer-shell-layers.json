@@ -1,0 +1,28 @@
+{
+  "layers": [
+    {
+      "schema_version": 2,
+      "shell": {
+        "allowed_shells": ["bash", "zsh", "powershell"],
+        "fallback": "ask",
+        "rules": [
+          { "pattern": "git log *", "action": "allow" },
+          { "pattern": "git  log ", "action": "allow" },
+          { "pattern": "git branch --list *", "action": "allow" },
+          { "pattern": "git branch --show-current *", "action": "allow" },
+          { "pattern": "git ls-files *", "action": "allow" },
+          { "pattern": "git status *", "action": "allow" },
+          { "pattern": "git show *", "action": "allow" }
+        ]
+      }
+    },
+    {
+      "schema_version": 2,
+      "shell": {
+        "allowed_shells": ["bash", "zsh", "powershell"],
+        "fallback": "allow",
+        "rules": [{ "pattern": "Get-Content *", "action": "allow" }]
+      }
+    }
+  ]
+}

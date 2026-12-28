@@ -1,5 +1,6 @@
 package ai.kilocode.client.agentManager.worktree
 
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.actions.SpeechInputAction
 import ai.kilocode.client.agentManager.AgentManagerLayout
 import ai.kilocode.client.app.KiloAppService
@@ -657,7 +658,7 @@ class NewWorktreeDialogTest : BasePlatformTestCase() {
                 assertTrue(generateSequence<Component>(picker) { it.parent }
                     .takeWhile { it !== requireNotNull(dialog).centerComponent().parent }
                     .all { it.isVisible })
-                assertTrue(tabs().tabs.none { picker in descendants(it.component) })
+                assertEquals(index == 0, picker in descendants(newTab()))
             }
         }
 
@@ -666,6 +667,32 @@ class NewWorktreeDialogTest : BasePlatformTestCase() {
             submit()
         }
         assertEquals("shipping", taken().section)
+    }
+
+    fun `test the New tab aligns fields and leaves extra space below the prompt`() {
+        open(sections = sections)
+
+        edt {
+            val base = combo()
+            val form = base.parent
+            val input = prompt().parent
+            val content = input.parent
+            content.size = content.preferredSize
+            content.doLayout()
+            input.doLayout()
+            form.parent.doLayout()
+            form.doLayout()
+            assertSame(form, section().parent.parent)
+            section().parent.doLayout()
+            val branch = form.components.filterIsInstance<JBTextField>().single()
+            assertEquals(branch.x, base.x)
+            assertEquals(base.x, section().parent.x + section().x)
+            val top = javax.swing.SwingUtilities.convertPoint(branch, 0, 0, content).y
+            val gap = base.y - (branch.y + branch.height)
+            assertEquals(UiStyle.Gap.lg(), gap)
+            val bottom = javax.swing.SwingUtilities.convertPoint(prompt(), 0, prompt().height, content).y
+            assertEquals(UiStyle.Gap.pad(), top - bottom)
+        }
     }
 
     fun `test pr import forwards the changed section`() {
@@ -803,7 +830,7 @@ class NewWorktreeDialogTest : BasePlatformTestCase() {
 
     private fun prompt(): PromptPanel = descendants(newTab()).filterIsInstance<PromptPanel>().single()
 
-    private fun combo(): ComboBox<*> = descendants(newTab()).filterIsInstance<ComboBox<*>>().single()
+    private fun combo(): ComboBox<*> = descendants(newTab()).filterIsInstance<ComboBox<*>>().single { it.isEditable }
 
     private fun field(): JTextField = combo().editor.editorComponent as JTextField
 
@@ -814,7 +841,7 @@ class NewWorktreeDialogTest : BasePlatformTestCase() {
     private fun tabs(): JBTabs = descendants(requireNotNull(dialog).centerComponent()).filterIsInstance<JBTabs>().single()
 
     private fun section(): ComboBox<*> = descendants(requireNotNull(dialog).centerComponent())
-        .filterIsInstance<JBLabel>().single { it.text == KiloBundle.message("agentManager.section.label") }.labelFor as ComboBox<*>
+        .filterIsInstance<JBLabel>().first { it.text == KiloBundle.message("agentManager.section.label") }.labelFor as ComboBox<*>
 
     @Suppress("UNCHECKED_CAST")
     private fun sectionCell(index: Int): SimpleColoredComponent {

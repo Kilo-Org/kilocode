@@ -707,6 +707,7 @@ const layer = Layer.effect(
             })
             KiloSessionProcessor.trackStep({
               sessionID: ctx.sessionID,
+              messageID: ctx.assistantMessage.id,
               model: ctx.model,
               tokens: usage.tokens,
               cost: usage.cost,
@@ -1012,6 +1013,7 @@ const layer = Layer.effect(
             Effect.gen(function* () {
               ctx.currentText = undefined
               ctx.reasoningMap = {}
+              yield* session.observeUsageScope(ctx.sessionID) // kilocode_change
               yield* status.set(ctx.sessionID, { type: "busy" })
               ctx.step = { reasoning: false, text: false, tool: false }
               // kilocode_change start - fail the attempt when the provider stalls on a dead network

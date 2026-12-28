@@ -1,12 +1,14 @@
 import { Schema } from "effect"
-import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { Authorization } from "@/server/routes/instance/httpapi/middleware/authorization"
 import { InstanceContextMiddleware } from "@/server/routes/instance/httpapi/middleware/instance-context"
 import {
   WorkspaceRoutingMiddleware,
   WorkspaceRoutingQuery,
+  WorkspaceRoutingQueryFields,
 } from "@/server/routes/instance/httpapi/middleware/workspace-routing"
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
+import { RetryAfterSeconds } from "@/kilocode/account/wire"
 
 const root = "/remote"
 
@@ -14,6 +16,30 @@ export const RemoteStatus = Schema.Struct({
   enabled: Schema.Boolean,
   connected: Schema.Boolean,
 })
+
+/**
+ * `tenant=personal` hosts this process's live personal sessions on the selected-tenant roster
+ * instead of the account-wide relay. No organization can be selected.
+ */
+export const RemoteEnableQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  tenant: Schema.optional(Schema.Literal("personal")),
+})
+
+const remoteEnableError = (
+  [
+    ["signed_out", 401],
+    ["reconnect_required", 403],
+    ["rate_limited", 429],
+    ["unavailable", 503],
+  ] as const
+).map(([error, httpApiStatus]) =>
+  Schema.Struct({
+    error: Schema.Literal(error),
+    message: Schema.String,
+    retryAfterSeconds: Schema.optionalKey(RetryAfterSeconds),
+  }).annotate({ httpApiStatus }),
+)
 
 export const RemotePaths = {
   enable: `${root}/enable`,
@@ -26,9 +52,9 @@ export const RemoteApi = HttpApi.make("remote")
     HttpApiGroup.make("remote")
       .add(
         HttpApiEndpoint.post("enable", RemotePaths.enable, {
-          query: WorkspaceRoutingQuery,
+          query: RemoteEnableQuery,
           success: described(RemoteStatus, "Remote connection enabled"),
-          error: HttpApiError.Unauthorized,
+          error: remoteEnableError,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "remote.enable",

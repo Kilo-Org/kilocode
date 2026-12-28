@@ -6,7 +6,7 @@ description: "Current observability capabilities and roadmap for agentic coding 
 # Agent Observability
 
 {% callout type="info" title="Status" %}
-Partial - API metrics, session ingestion, storage, and burn-rate alert infrastructure exist. Higher-order agent behavior and outcome analysis remain roadmap work.
+Partial - API metrics, session ingestion, storage, burn-rate alert infrastructure, session termination classification, and session metric aggregates exist. Higher-order agent behavior and outcome analysis remain roadmap work.
 {% /callout %}
 
 ## Overview
@@ -21,6 +21,8 @@ Current cloud service context is documented in [Cloud Platform observability](/d
 |---|---|---|
 | API metrics ingestion | Current | Operational request metrics ingestion exists |
 | Session metrics ingestion | Current | Session-level ingestion exists |
+| Session metric aggregates | Current | Tracks session duration, time to first response, turns, steps, tool calls, tool errors, stuck tool calls, tokens, cost, and compaction counts |
+| Session termination classification | Current | Classifies termination as `completed`, `error`, `interrupted`, `abandoned`, or `unknown` |
 | Burn-rate alert evaluation | Current | Alert evaluation runs against stored metrics |
 | Alert config storage | Current | Alert configuration storage exists |
 | Analytics Engine storage | Current | API and session metrics datasets exist |
@@ -34,12 +36,11 @@ Current cloud service context is documented in [Cloud Platform observability](/d
 | Oscillation detection | Planned or partial | Detect repeated or alternating agent actions |
 | Unique-file progress metrics | Planned or partial | Track files touched during session |
 | Unique-tool progress metrics | Planned or partial | Track tool diversity and repeated operations |
-| Session termination classification | Planned | Distinguish completion, abandonment, timeout, and errors |
 | Higher-order outcome analysis | Planned | Assess usefulness and task success beyond hard errors |
 
 ## Operational metrics roadmap
 
-Use existing ingestion and alert infrastructure as base for dashboards and service-level objectives. Metric coverage should be validated before treating any field as available in production analysis.
+Use existing ingestion and alert infrastructure as base for dashboards and service-level objectives. API metric coverage should be validated before treating any field as available in production analysis. Session metric aggregates and termination classification are already shipped.
 
 ### API metrics
 
@@ -56,15 +57,17 @@ Candidate dimensions for model requests:
 
 ### Session metrics
 
-Candidate session aggregates:
+Shipped session metric aggregates include:
 
 - Session duration
-- Time to first model response
-- Turns and tool calls
-- Errors by type
+- Time to first response
+- Turns and steps
+- Tool calls and tool errors
+- Stuck tool calls
 - Tokens consumed
-- Context compaction frequency
-- Termination reason
+- Cost
+- Compaction counts
+- Termination reason (`completed`, `error`, `interrupted`, `abandoned`, or `unknown`)
 
 ### Alert policy
 
@@ -91,4 +94,4 @@ Initial behavior analysis should focus on repeated operations and progress signa
 
 ## Outcome roadmap
 
-Hard errors and behavior metrics do not prove user success. Later work can combine explicit per-message feedback with session termination analysis and other outcome signals. Offline model and agent comparison belongs in [Benchmarking](/docs/contributing/features/benchmarking).
+Hard errors and behavior metrics do not prove user success. Later work can combine explicit per-message feedback with current session termination classification and other outcome signals. Offline model and agent comparison belongs in [Benchmarking](/docs/contributing/features/benchmarking).

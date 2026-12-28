@@ -240,7 +240,7 @@ const AgentManagerContent: Component = () => {
   const worktrees = () => registry.active().worktrees()
   const managedSessions = () => registry.active().managedSessions()
   const [selection, setSelection] = createSignal<SidebarSelection>(LOCAL)
-  const metrics = tracker(vscode)
+  const metrics = tracker(vscode, () => session.currentSessionID() ?? undefined)
   const busyWorktrees = () => registry.active().busy()
   /** True while the ⌘/Ctrl jump modifier is held — reveals the ⌘1-9 badges on all sidebar items. */
   const [held, setHeld] = createSignal(false)

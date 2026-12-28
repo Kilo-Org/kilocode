@@ -45,6 +45,7 @@ import { RemoteApi } from "@/kilocode/server/httpapi/groups/remote"
 import { SandboxApi } from "@/kilocode/server/httpapi/groups/sandbox"
 import { SessionHostApi } from "@/kilocode/server/httpapi/groups/session-host"
 import { SessionImportApi } from "@/kilocode/server/httpapi/groups/session-import"
+import { SessionVisibilityApi } from "@/kilocode/server/httpapi/groups/session-visibility"
 import { SuggestionApi } from "@/kilocode/server/httpapi/groups/suggestion"
 import { TelemetryApi } from "@/kilocode/server/httpapi/groups/telemetry"
 import { MemoryApi } from "@/kilocode/server/httpapi/groups/memory" // kilocode_change
@@ -118,6 +119,7 @@ export const InstanceHttpApi = HttpApi.make("opencode-instance")
   .addHttpApi(SandboxApi)
   .addHttpApi(SessionHostApi)
   .addHttpApi(SessionImportApi)
+  .addHttpApi(SessionVisibilityApi)
   .addHttpApi(SuggestionApi)
   .addHttpApi(TelemetryApi)
   .addHttpApi(MemoryApi)

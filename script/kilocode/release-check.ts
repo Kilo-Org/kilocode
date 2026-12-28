@@ -1,7 +1,7 @@
 // kilocode_change - new file
 /**
  * Checks a release commit before the release-push job of .github/workflows/publish.yml pushes it
- * to main with the Kilo Maintainer app, which may bypass the main ruleset.
+ * to main with the kilo-release-committer app, which may bypass the main ruleset.
  *
  * The release-commit job writes the commit with third-party code (`bun install`,
  * `changeset version`), so this check trusts nothing it wrote: it compares the full trees of the

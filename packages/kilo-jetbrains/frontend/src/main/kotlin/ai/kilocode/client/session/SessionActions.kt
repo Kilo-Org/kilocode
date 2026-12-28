@@ -27,8 +27,9 @@ internal interface SessionActions {
     /** Whether git is usable in the session directory. */
     val git: Boolean
 
-    /** App-wide auto-approve state (IDE-level, not per session). */
+    /** App-wide preference subject to the applicable organization policy. */
     val auto: Boolean
+    val automatic: Boolean
 
     /** Whether this session can be forked; false in the sidebar and in read-only hosts. */
     val forkable: Boolean

@@ -116,9 +116,10 @@ export async function fetchDefaultModel(
   token?: string,
   organizationId?: string,
   fallback = token ? DEFAULT_MODEL : DEFAULT_FREE_MODEL,
+  endpoint?: { origin: string; redirect: RequestRedirect },
 ): Promise<string> {
-  const path = organizationId ? `/api/organizations/${organizationId}/defaults` : `/api/defaults`
-  const url = `${KILO_API_BASE}${path}`
+  const path = organizationId ? `/api/organizations/${encodeURIComponent(organizationId)}/defaults` : `/api/defaults`
+  const url = `${endpoint?.origin ?? KILO_API_BASE}${path}`
 
   try {
     const headers: Record<string, string> = {
@@ -128,7 +129,7 @@ export async function fetchDefaultModel(
       headers.Authorization = `Bearer ${token}`
     }
 
-    const response = await fetch(url, { headers })
+    const response = await fetch(url, { headers, redirect: endpoint?.redirect })
 
     if (!response.ok) {
       return fallback

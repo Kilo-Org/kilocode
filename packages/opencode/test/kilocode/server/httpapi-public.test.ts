@@ -86,6 +86,16 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       },
       {
         method: "get" as const,
+        path: SessionHostPaths.workspaceEnvironments,
+        id: "sessionHost.listWorkspaceEnvironments",
+      },
+      {
+        method: "get" as const,
+        path: SessionHostPaths.workspaceRepositoryCatalog,
+        id: "sessionHost.listWorkspaceRepositoryCatalog",
+      },
+      {
+        method: "get" as const,
         path: SessionHostPaths.workspaceProfiles,
         id: "sessionHost.listWorkspaceProfiles",
       },
@@ -212,9 +222,80 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
     })
     const sibling = schemas.SessionHostWorkspaceSessionStartBody
-    expect(sibling?.properties).toBeDefined()
+    expect(sibling?.properties?.personal).toMatchObject({ type: "boolean", enum: [true] })
+    expect(sibling?.required).not.toContain("personal")
     expect(sibling?.properties).not.toHaveProperty("integrationID")
     expect(sibling?.properties).not.toHaveProperty("additionalRepositoryIDs")
+  })
+
+  test("publishes sanitized environment catalog and explicit create selection fields", () => {
+    const spec = OpenApi.fromApi(PublicApi)
+    const schemas = (spec.components?.schemas ?? {}) as Record<string, Schema>
+    expect(SessionHostPaths.workspaceEnvironments).toBe("/kilocode/session-host/workspace/environments")
+    const route = spec.paths[SessionHostPaths.workspaceEnvironments]?.get
+    const params = route?.parameters ?? []
+    expect(params.map((param) => param.in)).toEqual(["query", "query", "query", "query"])
+    expect(Object.fromEntries(params.map((param) => [param.name, param.required]))).toEqual({
+      organizationID: false,
+      personal: false,
+      primaryRepo: true,
+      page: false,
+    })
+    expect(params.find((param) => param.name === "organizationID")?.schema).toMatchObject({
+      type: "string",
+      format: "uuid",
+    })
+    expect(route?.requestBody).toBeUndefined()
+    expect(route?.responses?.["403"]).toBeDefined()
+    expect(route?.responses?.["503"]).toBeDefined()
+    expect(route?.responses?.["200"]?.content?.["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/SessionHostWorkspaceEnvironmentPage",
+    })
+
+    const page = schemas.SessionHostWorkspaceEnvironmentPage
+    expect(Object.keys(page?.properties ?? {}).toSorted()).toEqual([
+      "environments",
+      "hostedEnvironmentsVersion",
+      "nextPage",
+    ])
+    expect(page?.required?.toSorted()).toEqual(["environments", "hostedEnvironmentsVersion"])
+    expect(page?.properties?.environments?.items).toEqual({
+      $ref: "#/components/schemas/SessionHostWorkspaceEnvironmentSummary",
+    })
+    const item = schemas.SessionHostWorkspaceEnvironmentSummary
+    expect(Object.keys(item?.properties ?? {}).toSorted()).toEqual([
+      "configurationRevision",
+      "description",
+      "id",
+      "name",
+      "repositories",
+    ])
+    expect(item?.required?.toSorted()).toEqual(["configurationRevision", "description", "id", "name", "repositories"])
+    expect(item?.properties?.description).toEqual({
+      anyOf: [expect.objectContaining({ type: "string" }), { type: "null" }],
+    })
+    expect(item?.properties?.repositories?.items).toEqual({
+      $ref: "#/components/schemas/SessionHostWorkspaceEnvironmentRepository",
+    })
+    const repository = schemas.SessionHostWorkspaceEnvironmentRepository
+    expect(Object.keys(repository?.properties ?? {}).toSorted()).toEqual(["platform", "repoFullName"])
+    expect(repository?.properties?.platform).toMatchObject({
+      type: "string",
+      enum: ["github", "gitlab", "bitbucket"],
+    })
+
+    const create = schemas.SessionHostCreateWorkspaceInput
+    expect(create?.properties?.environment).toEqual({
+      $ref: "#/components/schemas/SessionHostWorkspaceEnvironmentSelection",
+    })
+    const selection = schemas.SessionHostWorkspaceEnvironmentSelection
+    expect(selection?.required?.toSorted()).toEqual(["configurationRevision", "id"])
+    expect(selection?.properties?.configurationRevision).toMatchObject({
+      type: "integer",
+      exclusiveMinimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+    })
+    expect(selection?.properties?.id).toMatchObject({ type: "string", format: "uuid" })
   })
 
   test("keeps authorized workspace profile descriptions and defaults nullable", () => {
@@ -610,7 +691,16 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       return body?.content?.["application/json"]?.schema
     }
 
-    const profile = response(KiloGatewayPaths.profile)?.properties
+    const context = {
+      clientContext: { $ref: "#/components/schemas/KiloClientContext" },
+      workDenied: { $ref: "#/components/schemas/KiloWorkDenied" },
+    }
+    const schema = response(KiloGatewayPaths.profile)
+    const profile = schema?.properties
+    expect(profile?.clientContext).toEqual(context.clientContext)
+    expect(profile?.workDenied).toEqual(context.workDenied)
+    expect(schema?.required).not.toContain("clientContext")
+    expect(schema?.required).not.toContain("workDenied")
     expect(profile?.balance).toEqual({ anyOf: [expect.objectContaining({ type: "object" }), { type: "null" }] })
     expect(profile?.kiloPass).toEqual({ anyOf: [expect.objectContaining({ type: "object" }), { type: "null" }] })
     expect(profile?.profile?.properties?.selectedOrganizationId).toEqual({ type: "string" })
@@ -619,12 +709,21 @@ describe("Kilo PublicApi OpenAPI contract", () => {
     expect(pass?.nextBillingAt).toEqual({ anyOf: [{ type: "string" }, { type: "null" }] })
     expect(profile?.currentOrgId).toEqual({ anyOf: [{ type: "string" }, { type: "null" }] })
 
-    const auth = response(KiloGatewayPaths.authStatus)?.properties
-    expect(auth).toEqual({
+    const auth = response(KiloGatewayPaths.authStatus)
+    const { uts, ...fields } = auth?.properties ?? {}
+    expect(fields).toEqual({
       authenticated: { type: "boolean" },
       type: { type: "string", enum: ["api", "oauth"] },
       organizationId: { type: "string" },
+      legacyAccount: { type: "boolean" },
+      ...context,
     })
+    expect(auth?.required).toEqual(["authenticated"])
+    expect(uts?.anyOf?.map((variant) => variant.properties?.state?.enum?.[0])).toEqual([
+      "pending", "signed_in", "signed_out", "failed",
+    ])
+    expect(uts?.anyOf?.[1]?.properties?.displayName).toEqual({ type: "string" })
+    expect(uts?.anyOf?.[3]?.properties?.reason?.enum).toContain("revocation_pending")
 
     const sessions = response(KiloGatewayPaths.cloudSessions)?.properties
     expect(sessions?.cliSessions?.items?.properties?.title).toEqual({

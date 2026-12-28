@@ -31,6 +31,7 @@ import { PermissionCommand } from "./PermissionCommand"
 import { PermissionDiff } from "./PermissionDiff"
 import { permissionDiffs } from "./permission-diff-utils"
 import { normalizeUrls } from "../../../../../opencode/src/kilocode/util/url"
+import { permissionApproval } from "../../../../src/shared/permission-approval"
 import type { PermissionRequest } from "../../types/messages"
 import { isEnterKeyCommitNotIme } from "../../utils/ime-enter"
 
@@ -60,7 +61,8 @@ export const PermissionDock: Component<{
   const skillShellCommands = () =>
     skillShell() && props.request.toolName === "bash" ? (props.request.args?.commands ?? []) : []
   // Bash sends fine-grained rules via metadata.rules; other tools use the always array.
-  const rules = () => props.request.args?.rules ?? props.request.always ?? []
+  const approval = createMemo(() => permissionApproval(props.request))
+  const rules = () => (approval().capabilities.always ? (props.request.args?.rules ?? props.request.always ?? []) : [])
   // Rules like "git *" or "git log *" — strip the trailing wildcard for display.
   // A bare "*" (global wildcard) becomes empty so only the tool name shows.
   // The rule text is model-supplied, so escape it before it reaches the card.
@@ -127,6 +129,9 @@ export const PermissionDock: Component<{
 
   createEffect(() => {
     void props.request.id
+    void approval().provenance
+    void approval().capabilities.always
+    setDecisions({})
     setRejecting(false)
     setFeedback("")
   })
@@ -209,7 +214,7 @@ export const PermissionDock: Component<{
 
   const submit = (response: "once" | "reject") => {
     if (props.responding) return
-    const { approved, denied, removed } = collectRules()
+    const { approved, denied, removed } = hasRules() ? collectRules() : { approved: [], denied: [], removed: [] }
     props.onDecide(
       props.request.id,
       response,
@@ -498,6 +503,16 @@ export const PermissionDock: Component<{
             </Show>
           </div>
         </div>
+
+        <Show when={approval().provenance !== "local"}>
+          <div data-slot="permission-hint" data-wrap>
+            {language.t(
+              approval().provenance === "organization_policy"
+                ? "ui.permission.managedApproval"
+                : "ui.permission.manualApproval",
+            )}
+          </div>
+        </Show>
 
         <Show when={rejecting()}>
           <div data-slot="permission-feedback">

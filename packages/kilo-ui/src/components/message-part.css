@@ -305,8 +305,14 @@ html[data-theme="kilo-vscode"] [data-component="bash-output"] {
 /* Tool error inline card (upstream removed these styles in v1.2.25) */
 [data-component="tool-error"] {
   display: flex;
-  align-items: start;
+  align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+
+  > [data-component="icon"] {
+    flex: none;
+  }
 
   [data-slot="icon-svg"] {
     color: var(--icon-critical-base);
@@ -315,11 +321,12 @@ html[data-theme="kilo-vscode"] [data-component="bash-output"] {
 
   [data-slot="message-part-tool-error-content"] {
     display: flex;
-    flex: 1;
+    flex: 1 1 auto;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 8px;
     min-width: 0;
+    max-width: 100%;
     font-family: var(--font-family-sans);
     font-size: var(--font-size-base);
     font-style: normal;
@@ -328,31 +335,44 @@ html[data-theme="kilo-vscode"] [data-component="bash-output"] {
   }
 
   [data-slot="message-part-tool-error-heading"] {
-    display: inline-flex;
-    flex: none;
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 8px;
-    white-space: nowrap;
+    gap: 2px 8px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   [data-slot="message-part-tool-error-title"] {
+    min-width: 0;
     font-weight: var(--font-weight-medium);
     color: var(--text-on-critical-base);
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   [data-slot="message-part-tool-error-code"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     color: var(--text-on-critical-weak);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   [data-slot="message-part-tool-error-message"] {
     color: var(--text-on-critical-weak);
-    flex: 1 0 auto;
+    flex: 1 1 auto;
     min-width: 0;
     max-width: 100%;
     max-height: 240px;
     overflow-y: auto;
+    white-space: normal;
     overflow-wrap: anywhere;
+    word-break: break-word;
   }
 }
 

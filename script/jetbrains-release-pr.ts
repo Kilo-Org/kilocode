@@ -2,12 +2,17 @@
 // kilocode_change - new file
 
 import { $ } from "bun"
+import { readFile } from "node:fs/promises"
+import path from "node:path"
 import { parseArgs } from "util"
 import { parse, previous } from "./kilocode/jetbrains-version"
 
-const props = new URL("../packages/kilo-jetbrains/gradle.properties", import.meta.url).pathname
-const log = new URL("../packages/kilo-jetbrains/CHANGELOG.md", import.meta.url).pathname
+const root = new URL("..", import.meta.url).pathname
+const props = path.join(root, "packages/kilo-jetbrains/gradle.properties")
+const log = path.join(root, "packages/kilo-jetbrains/CHANGELOG.md")
 const repo = process.env.GH_REPO ?? process.env.GITHUB_REPOSITORY ?? "Kilo-Org/kilocode"
+const apiUrl = (process.env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/$/, "")
+const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? ""
 
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
@@ -71,15 +76,22 @@ if (dry) {
   process.exit(0)
 }
 
-await $`git checkout -B ${branch} ${sha}`
+// GitHub creates the commit, so it carries GitHub's signature: main refuses unsigned commits, and
+// the head commits of the PR are what the ruleset checks. The branch is reset to main first, so the
+// PR holds exactly the one release commit.
 await writeprops(ver)
 await writelog(ver, entry)
-await $`git add packages/kilo-jetbrains/gradle.properties packages/kilo-jetbrains/CHANGELOG.md`
 
-const changed = await $`git diff --cached --quiet`.nothrow()
-if (changed.exitCode !== 0) await $`git commit -m ${`release(jetbrains): v${ver}`}`
-
-await $`git push --force-with-lease origin ${branch}`
+const message = `release(jetbrains): v${ver}`
+const files = [props, log]
+const changed = await Promise.all(
+  files.map(async (file) => {
+    const before = await $`git show ${`${sha}:${path.relative(root, file)}`}`.text()
+    return (await readFile(file, "utf8")) !== before
+  }),
+)
+await reset(branch, sha)
+if (changed.includes(true)) await commit(branch, sha, files.filter((_, index) => changed[index]), message)
 await label("jetbrains-release", "5319e7", "Required gate for JetBrains release publishing")
 
 const text = body(ver, kind, from, tag, sha, notes)
@@ -141,6 +153,97 @@ async function release(from: string, tag: string, sha: string) {
     .filter(Boolean)
     .filter((item) => !/^(chore|ci|test|release)(\(|:)/i.test(item))
   return lines.map((item) => `- ${item}`).join("\n") || "- No notable changes."
+}
+
+type Reply = {
+  status: number
+  text: string
+  body?: {
+    message?: string
+    object?: { sha?: string }
+    data?: { createCommitOnBranch?: { commit?: { oid?: string } } }
+  }
+}
+
+async function call(route: string, init: { method?: string; body?: unknown } = {}): Promise<Reply> {
+  const res = await fetch(`${apiUrl}${route}`, {
+    method: init.method ?? "GET",
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      "content-type": "application/json",
+      "user-agent": "kilo-jetbrains-release",
+    },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  })
+  const text = await res.text()
+  let body: Reply["body"]
+  try {
+    body = JSON.parse(text) as Reply["body"]
+  } catch {
+    body = undefined
+  }
+  return { status: res.status, text, body }
+}
+
+/** Resets the branch to `sha`, refusing when it is not where this checkout last saw it. */
+async function reset(branch: string, sha: string) {
+  const local = (await $`git rev-parse --verify --quiet ${`refs/remotes/origin/${branch}`}`.nothrow())
+    .stdout.toString()
+    .trim()
+  const found = await call(`/repos/${repo}/git/ref/heads/${branch}`)
+  if (found.status === 404) {
+    const created = await call(`/repos/${repo}/git/refs`, {
+      method: "POST",
+      body: { ref: `refs/heads/${branch}`, sha },
+    })
+    if (created.status === 201) return
+    throw new Error(`Could not create ${branch}: ${created.body?.message ?? created.text}`)
+  }
+  if (found.status !== 200) throw new Error(`Could not read ${branch}: ${found.body?.message ?? found.text}`)
+  const current = found.body?.object?.sha ?? ""
+  if (local === "" || local !== current) {
+    throw new Error(
+      `${branch} on origin is at ${current || "nothing"}, not ${local || "a commit this checkout fetched"}; refusing to reset it`,
+    )
+  }
+  const moved = await call(`/repos/${repo}/git/refs/heads/${branch}`, {
+    method: "PATCH",
+    body: { sha, force: true },
+  })
+  if (moved.status !== 200) throw new Error(`Could not reset ${branch}: ${moved.body?.message ?? moved.text}`)
+}
+
+/** Creates one GitHub-signed commit on the branch, on top of `head`, with these files. */
+async function commit(branch: string, head: string, files: string[], message: string) {
+  const additions = await Promise.all(
+    files.map(async (file) => ({
+      path: path.relative(root, file),
+      contents: (await readFile(file)).toString("base64"),
+    })),
+  )
+  const reply = await call("/graphql", {
+    method: "POST",
+    body: {
+      query: `mutation ($input: CreateCommitOnBranchInput!) {
+        createCommitOnBranch(input: $input) { commit { oid } }
+      }`,
+      variables: {
+        input: {
+          branch: { repositoryNameWithOwner: repo, branchName: `refs/heads/${branch}` },
+          expectedHeadOid: head,
+          message: { headline: message },
+          fileChanges: { additions },
+        },
+      },
+    },
+  })
+  const oid = reply.body?.data?.createCommitOnBranch?.commit?.oid
+  if (reply.status !== 200 || !/^[0-9a-f]{40}$/.test(String(oid))) {
+    throw new Error(`Could not create the release commit on ${branch}: ${reply.body?.message ?? reply.text}`)
+  }
+  console.log(`release commit: ${oid}`)
 }
 
 async function label(name: string, color: string, desc: string) {

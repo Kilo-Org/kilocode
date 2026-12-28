@@ -2,6 +2,7 @@ package ai.kilocode.client.ui.list
 
 import ai.kilocode.client.ui.active.ActiveBadgeCell
 import ai.kilocode.client.ui.active.ActiveBadge
+import ai.kilocode.client.session.SpinnerIcon
 import ai.kilocode.client.ui.FilledBadgeIcon
 import ai.kilocode.client.ui.UiStyle
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -21,6 +22,18 @@ class ActiveListBadgeCellTest : BasePlatformTestCase() {
         val pill = assertInstanceOf(cell.icon, FilledBadgeIcon::class.java)
         assertEquals("#7", pill.text)
         assertEquals("pull-request", cell.cellId)
+    }
+
+    fun `test animated badges keep the live animation icon outside list clocks`() {
+        val cell = ActiveBadgeCell()
+
+        cell.update(
+            ActiveBadge("Starting", UiStyle.Badge.Secondary, id = "cloud-compute", icon = SpinnerIcon.icon),
+            animated = true,
+        )
+
+        assertSame(SpinnerIcon.icon, cell.icon)
+        assertEquals("Starting", cell.text)
     }
 
     fun `test an icon badge renders the glyph instead of a pill`() {

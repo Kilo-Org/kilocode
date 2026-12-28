@@ -124,7 +124,6 @@ Tìm hiểu thêm về [agents và agents tùy chỉnh](https://kilo.ai/docs/cod
 ### Nó làm gì
 
 - **Sinh code** từ ngôn ngữ tự nhiên, trên nhiều file.
-- **Tự động hoàn thành inline** với gợi ý ghost-text và Tab để chấp nhận.
 - **Tự kiểm tra** để agent review và sửa công việc của chính nó.
 - **Điều khiển terminal và trình duyệt** để chạy lệnh và tự động hóa web.
 - **MCP marketplace** để tìm và kết nối MCP server mở rộng khả năng của agent.

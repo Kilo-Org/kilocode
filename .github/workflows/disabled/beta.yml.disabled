@@ -27,7 +27,7 @@ jobs:
       has_comments: ${{ steps.handoff.outputs.has_comments }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -68,7 +68,7 @@ jobs:
 
       - name: Upload beta handoff
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: beta-handoff
           path: ${{ runner.temp }}/beta-out
@@ -84,7 +84,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout main
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: main
           fetch-depth: 0
@@ -93,7 +93,7 @@ jobs:
       - name: Download beta handoff
         id: handoff
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: beta-handoff
           path: ${{ runner.temp }}/beta-out

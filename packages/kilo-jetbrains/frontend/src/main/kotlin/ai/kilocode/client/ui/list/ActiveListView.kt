@@ -1069,6 +1069,16 @@ internal class ActiveListView(
         return preferredSize.height < view.height
     }
 
+    /** Full rendered row width measured from every cell renderer. */
+    @RequiresEdt
+    internal fun preferredRowsWidth(): Int {
+        checkEdt()
+        val body = (0 until model.size).maxOfOrNull { idx ->
+            renderer.preferredWidth(list, model.getElementAt(idx), idx)
+        } ?: 0
+        return body + list.insets.left + list.insets.right
+    }
+
     /**
      * Full rendered row height at [width], measured from every cell renderer.
      *

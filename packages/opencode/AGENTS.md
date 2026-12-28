@@ -5,6 +5,7 @@
 - **Run**: `bun run --conditions=browser ./src/index.ts`
 - **Test**: `bun test` (all tests) or `bun test test/tool/tool.test.ts` (single test)
 - **Typecheck**: `bun run typecheck` (runs `tsgo --noEmit`)
+- **Client E2E**: `bun run e2e:cli -- --list` lists the shared 106-case Bash managed-policy catalog (`--zsh` selects the 11-case zsh group); `env -u DISPLAY bun run e2e:cli -- <selectors>` runs it headlessly in Docker/Xvfb. Standalone (not wired into `.github/workflows`); load the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`).
 
 ## Import Aliases
 

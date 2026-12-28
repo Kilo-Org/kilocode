@@ -227,7 +227,11 @@ export interface Host {
   readClipboard?(): Promise<string>
 
   /** Capture a telemetry event. */
-  capture(event: string, properties?: Record<string, unknown>): void
+  capture(
+    event: string,
+    properties?: Record<string, unknown>,
+    target?: Pick<Session, "id" | "directory" | "workspaceID">,
+  ): void
 
   /** Open a URL in the user's default browser. */
   openExternal(url: string): void

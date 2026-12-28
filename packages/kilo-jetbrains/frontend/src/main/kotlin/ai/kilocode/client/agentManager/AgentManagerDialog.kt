@@ -31,17 +31,19 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.ColoredListCellRenderer
-import com.intellij.ui.components.JBLabel
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.components.BorderLayoutPanel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.awt.Component
+import java.awt.GridBagConstraints
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JComponent
 import javax.swing.JList
@@ -88,6 +90,7 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
     private var model: String? = null
     private var items: List<ModelPicker.Item> = emptyList()
     private var workspace: ModelsWorkspaceDto? = null
+    private var fetch: Job? = null
     private var variant: String? = null
     private var restored: PendingPrompt? = null
     @Volatile private var disposed = false
@@ -111,20 +114,16 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
         @RequiresEdt get() = (picker.selectedItem as? AgentManagerLayout.Section)?.key
 
     @RequiresEdt
-    protected fun sectioned(
-        body: JComponent,
-        sections: List<AgentManagerLayout.Section>,
-        section: String?,
-    ): JComponent {
+    protected fun sectionPicker(sections: List<AgentManagerLayout.Section>, section: String?): ComboBox<Any> {
         picker.model = DefaultComboBoxModel((listOf(None) + sections).toTypedArray())
         picker.selectedItem = sections.firstOrNull { it.key == section } ?: None
-        val row = BorderLayoutPanel(UiStyle.Gap.md(), 0).apply {
-            border = JBUI.Borders.empty(UiStyle.Gap.sm())
-            addToLeft(JBLabel(KiloBundle.message("agentManager.section.label")).apply { labelFor = picker })
-            addToCenter(picker)
-        }
-        return BorderLayoutPanel().addToCenter(body).addToBottom(row)
+        return picker
     }
+
+    @RequiresEdt
+    protected fun form(): FormBuilder = object : FormBuilder() {
+        override fun getFill(component: JComponent) = GridBagConstraints.HORIZONTAL
+    }.setVerticalGap(UiStyle.Gap.LG)
 
     @RequiresEdt
     protected fun content(above: JComponent?, below: JComponent, draft: PendingPrompt? = null): JComponent {
@@ -153,27 +152,38 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
         scope.launch {
             combine(app.state, app.models) { _, _ -> Unit }.collect { ui(::syncSelection) }
         }
-        scope.launch {
-            val ws = workspaces.models(directory)
-            ui {
-                workspace = ws
-                items = modelItems(ws.providers).filter { local || it.provider == "kilo" }
-                agent = resolveSessionAgent(ws.agents, restored?.agent ?: KiloPluginSettings.getAgent())
-                prompt.mode.setItems(modeItems(ws.agents?.agents), agent)
-                syncSelection()
-                prompt.setReady(ready)
-            }
-        }
+        reloadModels()
         return BorderLayoutPanel().apply {
             border = JBUI.Borders.empty(UiStyle.Gap.sm())
             above?.let(::addToTop)
-            addToCenter(prompt)
-            addToBottom(below)
+            addToCenter(
+                BorderLayoutPanel(0, UiStyle.Gap.SM).andTransparent().addToTop(prompt.banner).addToCenter(prompt),
+            )
+            addToBottom(BorderLayoutPanel().apply {
+                border = JBUI.Borders.emptyTop(UiStyle.Gap.PAD)
+                addToCenter(below)
+            })
         }
     }
 
     @RequiresEdt
     protected abstract fun submitCreate(text: String)
+
+    @RequiresEdt
+    protected fun reloadModels() {
+        fetch?.cancel()
+        fetch = scope.launch {
+            val ws = workspaces.models(directory)
+            ui {
+                workspace = ws
+                items = modelItems(ws.providers).filter { local || it.provider == "kilo" }
+                agent = resolveSessionAgent(ws.agents, agent ?: restored?.agent ?: KiloPluginSettings.getAgent())
+                prompt.mode.setItems(modeItems(ws.agents?.agents), agent)
+                syncSelection()
+                prompt.setReady(ready)
+            }
+        }
+    }
 
     @RequiresEdt
     protected fun pending(text: String = prompt.text()): PendingPrompt? {

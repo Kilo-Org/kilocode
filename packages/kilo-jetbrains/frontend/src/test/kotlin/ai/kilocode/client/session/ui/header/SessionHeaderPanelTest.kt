@@ -16,7 +16,8 @@ import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.PartTimeDto
 import ai.kilocode.rpc.dto.ProviderDto
-import ai.kilocode.rpc.dto.TodoDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import ai.kilocode.rpc.dto.TokensDto
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
@@ -77,8 +78,6 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         assertEquals("2.5K", panel.outputTokenText())
         assertEquals("cache write 25", panel.cacheWriteText())
         assertEquals("cache read 75", panel.cacheReadText())
-        assertEquals("1/2 todos complete", panel.todoText())
-        assertTrue(panel.todoVisible())
         assertEquals(SessionUiStyle.Colors.sessionBackground(), panel.background)
         assertEquals(
             List(panel.foregrounds().size) { style.editorForeground },
@@ -88,6 +87,59 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         assertSame(AllIcons.General.ChevronRight, panel.expandButton().icon)
         assertEquals(Cursor.HAND_CURSOR, panel.expandButton().cursor.type)
         assertNotSame(panel.compactButton().parent, panel.expandButton().parent)
+    }
+
+    fun `test hides dollar cost when visibility is restricted`() {
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+
+        assertEquals("", panel.costText())
+        assertNull(panel.costTip())
+        assertEquals("13.7K", panel.inputTokenText())
+    }
+
+    fun `test visibility failure hides dollar cost`() {
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+        val calls = rpc.visibilityCalls.size
+        rpc.visibilityThrows = IllegalStateException("offline")
+        appRpc.state.value = appRpc.state.value.copy(policy = appRpc.state.value.policy.copy(revision = 7))
+        flush()
+
+        assertTrue(rpc.visibilityCalls.size > calls)
+        assertEquals("", panel.costText())
+        assertNull(panel.costTip())
+        assertEquals("13.7K", panel.inputTokenText())
+    }
+
+    fun `test policy change hides and restores dollar cost`() {
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        appRpc.state.value = appRpc.state.value.copy(policy = appRpc.state.value.policy.copy(revision = 7))
+        flush()
+        assertEquals("", panel.costText())
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+        appRpc.state.value = appRpc.state.value.copy(policy = appRpc.state.value.policy.copy(revision = 8))
+        flush()
+        assertEquals("$0.07", panel.costText())
+    }
+
+    fun `test expired visibility hides dollar cost until refreshed`() {
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, expiresAt = 1_000)
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        timers.advanceBy(1_000)
+        flush()
+        assertEquals("", panel.costText())
     }
 
     fun `test header has editor tab bottom separator`() {
@@ -188,41 +240,7 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         assertSame(panel.rightPanel(), panel.compactButton().parent)
     }
 
-    fun `test agents strip stays hidden for a session with no background agents`() {
-        val c = promptedHeader()
-        val panel = SessionHeaderPanel(c, parent)
-
-        // Never had a background agent, so the model fires no BackgroundAgentsUpdated event at all —
-        // the strip must still be hidden rather than showing an empty row.
-        assertTrue(panel.isVisible)
-        assertTrue(panel.todoVisible())
-        assertFalse(panel.agentStripPanel().isVisible)
-    }
-
-    fun `test agents strip hides again once the last agent is cleared`() {
-        val c = promptedHeader()
-        val panel = SessionHeaderPanel(c, parent)
-
-        edt {
-            c.model.setBackgroundAgents(
-                listOf(
-                    ai.kilocode.client.session.background.BackgroundAgent(
-                        job = "job1",
-                        session = "ses_child1",
-                        title = "Explore",
-                        status = ai.kilocode.client.session.background.BackgroundAgentStatus.RUNNING,
-                    ),
-                ),
-            )
-        }
-        assertTrue(panel.agentStripPanel().isVisible)
-
-        edt { c.model.setBackgroundAgents(emptyList()) }
-
-        assertFalse(panel.agentStripPanel().isVisible)
-    }
-
-    fun `test stats body opens directly below the title row and above the strips`() {
+    fun `test stats body opens directly below the title row`() {
         val c = promptedHeader()
         val panel = SessionHeaderPanel(c, parent)
         val layout = panel.layout as java.awt.BorderLayout
@@ -230,58 +248,9 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         click(panel.expandButton())
         assertTrue(panel.isExpanded())
 
-        val south = layout.getLayoutComponent(java.awt.BorderLayout.SOUTH)
-
-        // Title row, then the expandable stats body, then the always-visible strips.
         assertSame(panel.expandButton().parent, layout.getLayoutComponent(java.awt.BorderLayout.NORTH))
         assertSame(panel.bodyComponents().first().parent, layout.getLayoutComponent(java.awt.BorderLayout.CENTER))
-        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(panel.todoRowPanel(), south))
-        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(panel.agentStripPanel(), south))
-    }
-
-    fun `test strips stay attached below the title row while the stats body is collapsed`() {
-        val c = promptedHeader()
-        val panel = SessionHeaderPanel(c, parent)
-        val layout = panel.layout as java.awt.BorderLayout
-        val south = layout.getLayoutComponent(java.awt.BorderLayout.SOUTH)
-
-        assertFalse(panel.isExpanded())
-        assertNull(layout.getLayoutComponent(java.awt.BorderLayout.CENTER))
-        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(panel.todoRowPanel(), south))
-        assertTrue(panel.todoVisible())
-    }
-
-    fun `test todo list starts collapsed and toggles independently`() {
-        val c = promptedHeader()
-        val panel = SessionHeaderPanel(c, parent)
-
-        click(panel.expandButton())
-        assertTrue(panel.isExpanded())
-        assertTrue(panel.todoVisible())
-        assertFalse(panel.todoListVisible())
-
-        click(panel.todoRowPanel())
-
-        assertTrue(panel.isExpanded())
-        assertTrue(panel.todoListVisible())
-        assertEquals(2, panel.todoListPanel().rowCount())
-        assertTrue(panel.todoListPanel().rowText(0).contains("Write tests"))
-        assertTrue(panel.todoListPanel().rowChecked(0))
-        assertFalse(panel.todoListPanel().rowChecked(1))
-
-        click(panel.todoLabel())
-        assertTrue(panel.isExpanded())
-        assertFalse(panel.todoListVisible())
-    }
-
-    fun `test all done todos use success foreground`() {
-        val c = promptedHeader()
-        val panel = SessionHeaderPanel(c, parent)
-
-        emit(ChatEventDto.TodoUpdated("ses_test", listOf(TodoDto("Done", "completed", "high"))))
-
-        assertEquals("All 1 todos complete", panel.todoText())
-        assertEquals(SessionUiStyle.Timeline.SUCCESS, panel.foregrounds()[3])
+        assertNull(layout.getLayoutComponent(java.awt.BorderLayout.SOUTH))
     }
 
     fun `test timeline colors honor semantic named color keys`() {
@@ -931,10 +900,6 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         emit(ChatEventDto.PartUpdated("ses_test", tool("tool_1", "bash", "running", "Run tests", input = mapOf("cmd" to "test", "files" to "src"))), flush = false)
         emit(ChatEventDto.PartUpdated("ses_test", tool("tool_2", "edit", "error", "Edit file", input = mapOf("cmd" to "test", "files" to "src"))), flush = false)
         emit(ChatEventDto.PartUpdated("ses_test", stepFinish()), flush = false)
-        emit(ChatEventDto.TodoUpdated("ses_test", listOf(
-            TodoDto("Write tests", "completed", "high"),
-            TodoDto("Ship it", "pending", "medium"),
-        )), flush = false)
         flush()
         return c
     }

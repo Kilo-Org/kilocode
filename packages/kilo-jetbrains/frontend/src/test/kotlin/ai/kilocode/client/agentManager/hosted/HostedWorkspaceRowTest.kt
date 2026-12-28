@@ -74,17 +74,21 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertNull(row(HostedWorkspaceRowData(dto.copy(branch = " \t"))).description)
     }
 
-    fun `test compute status stays discoverable in the tooltip without tree badges`() {
+    fun `test non-startup compute status stays discoverable in the tooltip without tree badges`() {
         val item = HostedWorkspaceDto(
             HostedWorkspaceRefDto("cloud", "wrk_1"),
             name = "Cloud workspace",
             branch = "feature/cloud",
         )
         val cases = mapOf(
+            "active" to "Active",
+            "running" to "Active",
             "failed" to "Failed",
             "error" to "Unavailable",
+            "stopping" to "Stopping",
             "stopped" to "Stopped",
             "sleeping" to "Sleeping",
+            "unknown" to "Unknown",
         )
         for ((state, text) in cases) {
             val status = HostedWorkspaceStatusDto(item.ref, "active", state, "detail", 100.0)
@@ -107,7 +111,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         val item = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "wrk_1"), name = "Cloud workspace")
         val row = row(HostedWorkspaceRowData(
             item,
-            progress = "Deleting…",
+            activity = "Deleting…",
         ))
 
         assertEquals("Deleting…", row.progress)
@@ -149,6 +153,22 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         }.get()
         assertNull(first)
         assertEquals("Workspace 256", latest?.name)
+    }
+
+    fun `test startup compute states use standard progress with workspace status`() {
+        val item = row().data.dto
+        for ((state, text) in mapOf(
+            "starting" to "Starting",
+            "setting_up" to "Setting Up",
+            "stopping" to "Stopping",
+        )) {
+            val status = HostedWorkspaceStatusDto(item.ref, "active", state, "detail", 100.0)
+            val row = row(HostedWorkspaceRowData(item, status))
+            assertEquals(text, row.progress)
+            assertSame(WorktreeIcons.spinner, row.icon)
+            assertEmpty(row.badges)
+            assertEquals(text, HostedWorkspaceStatus.of(status).label())
+        }
     }
 
     fun `test workspace busy and attention icons reuse local worktree indicators`() {

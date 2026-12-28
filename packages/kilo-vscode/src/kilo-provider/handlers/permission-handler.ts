@@ -7,6 +7,7 @@
 
 import type { KiloClient, PermissionRequest } from "@kilocode/sdk/v2/client"
 import { permissionSettled, respondToPermission } from "@kilocode/sdk/permission"
+import { mapPermission } from "../../kilo-provider-utils"
 import { retry } from "../../services/cli-backend/retry"
 import { isNotFoundError } from "./not-found"
 import { SESSION_ROUTE_UNRESOLVED } from "../../shared/session-route-error"
@@ -15,6 +16,7 @@ export type RecoverablePermission = PermissionRequest
 export type PermissionResponse = "once" | "always" | "reject"
 export type PermissionResponseResult =
   | { kind: "resolved"; sessionID: string; response: PermissionResponse }
+  | { kind: "refused" }
   | { kind: "stale" }
   | { kind: "error" }
 
@@ -70,10 +72,11 @@ export async function replyOnce(
   shouldContinue?: () => boolean,
 ): Promise<boolean> {
   try {
-    await retry(() => {
+    const result = await retry(() => {
       if (shouldContinue && !shouldContinue()) throw new Error(CANCELLED)
       return client.permission.reply({ requestID, directory, reply: "once" }, { throwOnError: true })
     })
+    if (result?.data === false) return false
   } catch (error) {
     if (error instanceof Error && error.message === CANCELLED) return false
     if (isNotFoundError(error)) return false
@@ -164,7 +167,7 @@ export async function handlePermissionResponse(
   const action = async (): Promise<PermissionResponseResult> => {
     if (!dir) return { kind: "error" }
 
-    const { error, saved } = await respondToPermission(client, {
+    const { error, saved, refused } = await respondToPermission(client, {
       requestID: permissionId,
       directory: dir,
       reply: response,
@@ -173,6 +176,7 @@ export async function handlePermissionResponse(
       removedAlways,
       message: feedback,
     })
+    if (refused) return { kind: "refused" }
     if (error) {
       if (isNotFoundError(error)) {
         ctx.clearPermissionDirectory(permissionId)
@@ -198,8 +202,12 @@ export async function handlePermissionResponse(
     console.error("[Kilo New] KiloProvider: Failed to process permission response:", error)
     return { kind: "error" } as const
   })
-  if (result.kind === "error") {
+  if (result.kind === "error" || result.kind === "refused") {
     ctx.clearPermissionResponse?.(permissionId)
+    if (result.kind === "refused" && dir) {
+      await fetchAndSendPendingPermissions(ctx, { directory: dir, id: permissionId })
+      return
+    }
     ctx.postMessage({ type: "permissionError", permissionID: permissionId })
     return
   }
@@ -221,11 +229,19 @@ export async function handlePermissionResponse(
  * loading messages for a session so that missed permission.asked events are
  * recovered instead of leaving the server blocked indefinitely.
  */
-export async function fetchAndSendPendingPermissions(ctx: PermissionContext): Promise<void> {
+export async function fetchAndSendPendingPermissions(
+  ctx: PermissionContext,
+  refused?: { directory: string; id: string },
+): Promise<void> {
+  const report = (stale?: true) => {
+    if (refused) ctx.postMessage({ type: "permissionError", permissionID: refused.id, ...(stale && { stale }) })
+  }
   const client = ctx.client
-  if (!client) return
+  if (!client) return report()
   try {
-    const dirs = recoveryDirs(ctx.getWorkspaceDirectory(), ctx.sessionDirectories, ctx.extraDirectories?.() ?? [])
+    const dirs = refused
+      ? [refused.directory]
+      : recoveryDirs(ctx.getWorkspaceDirectory(), ctx.sessionDirectories, ctx.extraDirectories?.() ?? [])
 
     for (;;) {
       const revision = ctx.getPermissionRevision()
@@ -242,8 +258,8 @@ export async function fetchAndSendPendingPermissions(ctx: PermissionContext): Pr
           console.error(`[Kilo New] KiloProvider: Failed to fetch pending permissions for ${dir}:`, error)
           continue
         }
-        valid.add(dir)
         if (!data) continue
+        valid.add(dir)
         for (const perm of recoverablePermissions(
           data,
           ctx.trackedSessionIds,
@@ -252,27 +268,18 @@ export async function fetchAndSendPendingPermissions(ctx: PermissionContext): Pr
         ))
           pending.push({ perm, dir })
       }
+      if (ctx.client !== client) return report()
       if (ctx.getPermissionRevision() !== revision) continue
+      report(refused && valid.has(refused.directory) && !seen.has(refused.id) ? true : undefined)
       for (const { perm, dir } of pending) {
         ctx.recordPermissionDirectory(perm.id, dir, perm.sessionID)
-        ctx.postMessage({
-          type: "permissionRequest",
-          permission: {
-            id: perm.id,
-            sessionID: perm.sessionID,
-            toolName: perm.permission,
-            patterns: perm.patterns,
-            always: perm.always,
-            args: perm.metadata,
-            message: `Permission required: ${perm.permission}`,
-            tool: perm.tool,
-          },
-        })
+        ctx.postMessage(mapPermission(perm))
       }
       ctx.prunePermissionDirectories(seen, valid)
       return
     }
   } catch (error) {
     console.error("[Kilo New] KiloProvider: Failed to fetch pending permissions:", error)
+    report()
   }
 }

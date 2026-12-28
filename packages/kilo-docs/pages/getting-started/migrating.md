@@ -7,23 +7,12 @@ description: "Guide for migrating to Kilo Code from other AI coding tools"
 
 Quickly migrate your custom rules from Cursor or Windsurf to Kilo Code. The process typically takes just a few minutes per project.
 
-{% callout type="info" title="Two Workflow Approaches"%}
-
-Kilo Code supports **two complementary workflows**—choose the one that fits your style, or use both:
-
-1. **Autocomplete (Ghost)**: Tab-to-accept inline suggestions as you type, similar to Cursor and Windsurf. Enable via Settings → Ghost.
-2. **Chat-driven**: Describe what you want in the chat panel and the AI generates complete implementations.
-
-Many developers combine both approaches: autocomplete for quick completions while typing, and chat for larger refactors or multi-file changes. See [Choosing Your Workflow](#choosing-your-workflow) for details.
-
-{% /callout %}
-
 ## Why Kilo Code's Rules System?
 
 Kilo Code simplifies AI configuration while adding powerful new capabilities:
 
 - **Simple format**: Plain Markdown files—no YAML frontmatter or GUI configuration required
-- **Mode-specific rules**: Different rules for different workflows (Code, Debug, Ask, custom modes)
+- **Mode-specific rules**: Different rules for different workflows (Code, Architect, Ask, Debug, Orchestrator)
 - **Better version control**: All configuration lives in your repository as readable Markdown
 - **More control**: Custom modes let you define specialized workflows with their own rules and permissions
 
@@ -145,7 +134,7 @@ mkdir -p .kilo/rules-code
     - ask
 ```
 
-Then place rules in `.kilo/rules-typescript/`
+Then place the rule in `.kilo/rules/`. Custom-mode directories such as `.kilo/rules-typescript/` are not currently auto-discovered as mode-specific rules by the CLI, so rules for custom modes should live in the shared `.kilo/rules/` directory or be described in the mode's `roleDefinition`.
 
 ### Flattening Nested Cursor Rules
 
@@ -242,7 +231,7 @@ If you had a rule in Windsurf with Glob mode set to `*.test.ts`, create a custom
     - ask
 ```
 
-Then place the rule in `.kilo/rules-test/`
+Then place the rule in `.kilo/rules/` (custom-mode rule directories are not currently auto-discovered by the CLI).
 
 ## AGENTS.md Support
 
@@ -267,11 +256,14 @@ This is Kilo Code's unique feature that replaces both Cursor's `globs` and Winds
 
 ```bash
 .kilo/rules/              # Apply to ALL modes
-.kilo/rules-code/         # Only in Code mode
-.kilo/rules-debug/        # Only in Debug mode
-.kilo/rules-ask/          # Only in Ask mode
-.kilo/rules-{custom}/     # Only in your custom mode
+.kilo/rules-code/         # Mode-specific rules for Code mode
+.kilo/rules-debug/        # Mode-specific rules for Debug mode
+.kilo/rules-ask/          # Mode-specific rules for Ask mode
 ```
+
+{% callout type="note" %}
+The kilo CLI discovers mode-specific rules for the built-in `code`, `architect`, `ask`, `debug`, and `orchestrator` modes from `.kilo/rules-{mode}/`, `.kilocode/rules-{mode}/`, and `.kilocoderules-{mode}`. It adds them to the shared instructions list, so they are loaded globally regardless of the active mode. Use these directories to organize rules by workflow, not to limit when they are loaded. Directories for custom modes (for example, `.kilo/rules-typescript/`) are not currently scanned; place those rules in `.kilo/rules/` instead.
+{% /callout %}
 
 ### Real-World Example
 
@@ -290,17 +282,17 @@ globs: ["**/*.test.ts", "**/*.spec.ts"]
 **To Kilo Code:**
 
 ```bash
-# 1. Create test mode directory
-mkdir -p .kilo/rules-test
+# 1. Save rule as plain Markdown in the shared rules directory
+# (custom-mode directories like .kilo/rules-test/ are not auto-discovered)
+mkdir -p .kilo/rules
 
-# 2. Save rule as plain Markdown
-cat > .kilo/rules-test/testing-standards.md << 'EOF'
+cat > .kilo/rules/testing-standards.md << 'EOF'
 # Testing Rules
 - Write tests for all features
 - Maintain >80% coverage
 EOF
 
-# 3. Define the mode (optional - creates a custom mode)
+# 2. Define the mode (optional - creates a custom mode)
 # Add to .kilocodemodes:
 # modes:
 #   - slug: test
@@ -319,7 +311,6 @@ After migration:
 - [ ] **Update team docs:** Document new `.kilo/rules/` location
 - [ ] **Commit to version control:** `git add .kilo/`
 - [ ] **Remove old directories:** Delete `.cursor/` or `.windsurf/` folders once verified
-- [ ] **Set up autocomplete:** If you used Cursor/Windsurf autocomplete, enable Ghost (Settings → Ghost) for the same Tab-to-accept experience
 
 ## Troubleshooting
 
@@ -374,34 +365,6 @@ Cursor's nested directories don't map to Kilo Code. Flatten with descriptive nam
 - **Check setting:** Verify "Use Agent Rules" is enabled in Kilo Code settings (enabled by default)
 - **Reload:** Restart VS Code if needed
 
-### Choosing Your Workflow
-
-Kilo Code supports **both autocomplete and chat-driven workflows**. Choose the approach that fits your coding style, or combine them:
-
-**Autocomplete (Ghost) — Tab-to-accept inline suggestions:**
-
-1. Open Settings → Ghost
-2. Enable Ghost autocomplete
-3. Configure your preferred model for completions
-4. Start typing and press Tab to accept suggestions
-
-This works the same way as Cursor and Windsurf's autocomplete. Ghost provides context-aware suggestions as you type.
-
-**Chat-driven — describe what you want:**
-
-- Open the chat panel and describe your intent: "Add error handling to this function" or "Create a React component for user profiles"
-- The AI generates complete implementations, refactors, or fixes
-- Review and approve changes before they're applied
-
-**Combining both workflows:**
-
-Many developers use both approaches together:
-
-- **Autocomplete** for quick completions while writing new code
-- **Chat** for larger refactors, bug fixes, or multi-file changes
-
-There's no "right" workflow—use whatever helps you code faster
-
 ## Advanced: Creating Custom Modes
 
 For complex workflows, define custom modes with their own rules and permissions:
@@ -425,12 +388,7 @@ For complex workflows, define custom modes with their own rules and permissions:
     - ask
 ```
 
-Then create corresponding rule directories:
-
-```bash
-mkdir -p .kilo/rules-review
-mkdir -p .kilo/rules-docs
-```
+Place the rules for these custom modes in the shared `.kilo/rules/` directory (custom-mode rule directories such as `.kilo/rules-review/` and `.kilo/rules-docs/` are not currently auto-discovered by the CLI).
 
 **Note:** `.kilocodemodes` can be in YAML (preferred) or JSON format. For global modes, edit the `custom_modes.yaml` file via Settings > Edit Global Modes.
 

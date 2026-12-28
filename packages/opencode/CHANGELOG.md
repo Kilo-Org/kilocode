@@ -1,5 +1,173 @@
 # @kilocode/cli
 
+## 7.11.3
+
+### Minor Changes
+
+- [#17576](https://github.com/Kilo-Org/kilocode/pull/17576) [`09de19a`](https://github.com/Kilo-Org/kilocode/commit/09de19ad7049855bc406cfb640229e84ed8009ad) - Expose compatible saved Cloud environments through the hosted workspace API and allow selecting a saved environment when creating a hosted workspace.
+
+- [#17536](https://github.com/Kilo-Org/kilocode/pull/17536) [`30808d6`](https://github.com/Kilo-Org/kilocode/commit/30808d654b60c40e6b94bd3ed9e9ffddc1d7f9b4) - Clarify organization and local permission prompts in VS Code so organization-required one-time approvals, organizations that disable automatic approval, and ordinary local approvals each show the right explanation and keep the choices that are still available.
+
+### Patch Changes
+
+- [#17574](https://github.com/Kilo-Org/kilocode/pull/17574) [`4968cf0`](https://github.com/Kilo-Org/kilocode/commit/4968cf0fc09ba523ee6fc978fe24f5f22171425a) - Restore speech-to-text transcription for managed accounts by routing audio transcription requests through the Kilo Gateway with the signed-in account.
+
+- [#17564](https://github.com/Kilo-Org/kilocode/pull/17564) [`12d1482`](https://github.com/Kilo-Org/kilocode/commit/12d14828241033706c90e8cbaff4f7596d124459) Thanks [@WebReflection](https://github.com/WebReflection)! - Update dependencies to address open high-severity Dependabot security alerts (`cross-spawn`, `dompurify`, `domutils`, `es-toolkit`, `http-cache-semantics`, `mammoth`, `minimatch`, `parse5`, `tar`, and `ws`).
+
+- Updated dependencies [[`09de19a`](https://github.com/Kilo-Org/kilocode/commit/09de19ad7049855bc406cfb640229e84ed8009ad), [`12d1482`](https://github.com/Kilo-Org/kilocode/commit/12d14828241033706c90e8cbaff4f7596d124459)]:
+  - @kilocode/sdk@7.12.0
+  - @kilocode/kilo-indexing@7.11.3
+  - @opencode-ai/ui@7.11.3
+  - @kilocode/plugin@7.11.3
+  - @opencode-ai/tui@7.11.3
+  - @opencode-ai/server@7.11.3
+  - @kilocode/kilo-gateway@7.11.3
+  - @kilocode/plugin-atomic-chat@7.11.3
+  - @kilocode/kilo-telemetry@7.11.3
+
+## 7.11.2
+
+### Minor Changes
+
+- [#17509](https://github.com/Kilo-Org/kilocode/pull/17509) [`0d65301`](https://github.com/Kilo-Org/kilocode/commit/0d65301726a047c55fe832856959edf21ab372a2) - Show organization permission-policy restrictions in the Kilo CLI TUI, including one-time approvals, provider and auto-approve limits, organization profile states, organization switch results, model filtering, and update-required recovery.
+
+- [#17266](https://github.com/Kilo-Org/kilocode/pull/17266) [`363e4e1`](https://github.com/Kilo-Org/kilocode/commit/363e4e1e7eebad6a7b2834f735e5c0b8709956f6) Thanks [@fpliger](https://github.com/fpliger)! - Stop Kilo v1 once Kilo v2 has taken over the machine, with a "You've moved to v2, please update" message and a link to the steps for going back to v1.
+
+### Patch Changes
+
+- [#17526](https://github.com/Kilo-Org/kilocode/pull/17526) [`b4f480a`](https://github.com/Kilo-Org/kilocode/commit/b4f480a4167f4f746461fee25222e3738063812c) - Claim cloud-synced pre-7.9.0 local sessions for the signed-in Kilo account so Cloud Web sync and mobile remote control keep working after upgrading.
+
+- [#17501](https://github.com/Kilo-Org/kilocode/pull/17501) [`9029eb9`](https://github.com/Kilo-Org/kilocode/commit/9029eb9cd1f4d0a3ab514cd63ae20073661823ac) - Stop logging expected 403 errors when fetching notifications in VS Code, use the active VS Code model for commit message generation, and include the model ID in commit message generation errors.
+
+- [#17507](https://github.com/Kilo-Org/kilocode/pull/17507) [`319d0c2`](https://github.com/Kilo-Org/kilocode/commit/319d0c210aefae378eb584527fd63017f7b2df51) - Re-advertise already attached viewer sessions when remote control is re-enabled after being disabled.
+
+- [#17504](https://github.com/Kilo-Org/kilocode/pull/17504) [`cbe381f`](https://github.com/Kilo-Org/kilocode/commit/cbe381fe13ff569e88e9435d4e7a6a8f36e1180d) - Prevent concurrent account operations in the same Kilo process from failing with busy-lock errors, show a loading state instead of flashing "Not logged in" while the VS Code Profile view loads, and offer a Log Out action when the Kilo profile cannot be loaded.
+
+- [#17494](https://github.com/Kilo-Org/kilocode/pull/17494) [`4d65e5d`](https://github.com/Kilo-Org/kilocode/commit/4d65e5d93df956dea4263165ec12598f83ac5876) - Restore cached required-organization grants on upgraded v7.9.0 accounts without re-login, promote required window organization switches to the shared account record, and stop background account refreshes from wiping legacy `auth.json` credentials used by co-running pre-7.9 editor windows.
+
+- [#17527](https://github.com/Kilo-Org/kilocode/pull/17527) [`caad55b`](https://github.com/Kilo-Org/kilocode/commit/caad55b6c2f499a26af8ab0ae41029dd598cbdca) - Use the managed Kilo account when cloning a cloud session to a remote CLI and record session ownership on imported cloud sessions so mobile "Continue in new session" and subsequent cloud sync work after signing in.
+
+- [#17500](https://github.com/Kilo-Org/kilocode/pull/17500) [`07e264a`](https://github.com/Kilo-Org/kilocode/commit/07e264abf28f26831b18206ebb1077894d6d8e19) - Allow signing in again without manually signing out when a saved Kilo login is no longer valid, show a clear expired-login message, offer Log Out when a sign-in conflicts with an existing account, and add a `Kilo Code: Sign Out` Command Palette command in VS Code.
+
+## 7.10.0
+
+### Patch Changes
+
+- [#17299](https://github.com/Kilo-Org/kilocode/pull/17299) [`13711ad`](https://github.com/Kilo-Org/kilocode/commit/13711ad79196cf873f97b78b4b06bc4c8cc99c3b) - Apply organization MCP permissions to tool calls made by code-mode scripts.
+
+- [#17301](https://github.com/Kilo-Org/kilocode/pull/17301) [`704547e`](https://github.com/Kilo-Org/kilocode/commit/704547e63007b3d36ad4365f3fa0cf9ebd3d2d49) - Explain organization-managed tool refusals without exposing policy details.
+
+- [#17258](https://github.com/Kilo-Org/kilocode/pull/17258) [`f5d8c8c`](https://github.com/Kilo-Org/kilocode/commit/f5d8c8c969d5708bf85c4a69e5c6164d9b34e5a7) - Enforce organization permissions for MCP tool and resource calls, plugin tools, and project tools.
+
+- [#17271](https://github.com/Kilo-Org/kilocode/pull/17271) [`55faeb2`](https://github.com/Kilo-Org/kilocode/commit/55faeb249a395630e9730bbdf99f78361f40eaf8) - Enforce organization deny rules when zsh commands use ANSI-C quoted `env` options such as `$'-i'`.
+
+## 7.9.3
+
+### Minor Changes
+
+- [#17267](https://github.com/Kilo-Org/kilocode/pull/17267) [`b843dec`](https://github.com/Kilo-Org/kilocode/commit/b843deca157d98d7b135239fb841f203c50a3593) Thanks [@rgbkrk](https://github.com/rgbkrk)! - Add Tinker Serving as a built-in provider — sign in with a Tinker API key to use your fine-tuned checkpoints and Thinking Machines base serving models.
+
+- [#17257](https://github.com/Kilo-Org/kilocode/pull/17257) [`2a80590`](https://github.com/Kilo-Org/kilocode/commit/2a80590440aeeb64a6e0ea66a10623fb331c736e) - Apply organization shell rules to zsh, including the macOS default shell. Require approval or block execution when Kilo cannot safely interpret a command.
+
+### Patch Changes
+
+- [#17265](https://github.com/Kilo-Org/kilocode/pull/17265) [`8e9ffa6`](https://github.com/Kilo-Org/kilocode/commit/8e9ffa693f4d162d22b4e6aefd681dbc6ef4767e) - Preserve imported cloud session history in model context when continuing a cloud session with a follow-up message.
+
+- [#17261](https://github.com/Kilo-Org/kilocode/pull/17261) [`07daa66`](https://github.com/Kilo-Org/kilocode/commit/07daa66379fd213f9547a22b3a4aed351e381301) - Allow Windows built-in Administrator and elevated administrator accounts to open the local account store when SQLite or credential files are owned by `BUILTIN\Administrators` under an owner-only DACL
+
+- [#17255](https://github.com/Kilo-Org/kilocode/pull/17255) [`3e1334f`](https://github.com/Kilo-Org/kilocode/commit/3e1334f255860c0841865d07c0116ce5990bdf9e) - Apply organization shell rules to PowerShell built-in aliases and their cmdlets without treating explicit executable names as aliases.
+
+- [#17232](https://github.com/Kilo-Org/kilocode/pull/17232) [`f6d6707`](https://github.com/Kilo-Org/kilocode/commit/f6d6707c42fa542506565234cb176dba26261306) - Enforce your organization's Bash and PowerShell rules. Refuse disabled shells and ask for approval or block execution when Kilo cannot safely analyze a command.
+
+- [#17254](https://github.com/Kilo-Org/kilocode/pull/17254) [`d48e448`](https://github.com/Kilo-Org/kilocode/commit/d48e4488ade99a7babfa7b3b5aba13e1d7bdbe02) - Improve Kilo account sign-in and organization switching across CLI, TUI, and VS Code: support device-code challenges and browser reopen/cancel controls during organization switches, allow locked/organization-only SSO accounts to sign in from VS Code and TUI and then authorize their organization cleanly, fall back automatically to device login when a browser cannot open, display active managed Kilo accounts in `kilo auth list`, and document `kilo account` in `kilo --help`.
+
+- [#17268](https://github.com/Kilo-Org/kilocode/pull/17268) [`3ce78fd`](https://github.com/Kilo-Org/kilocode/commit/3ce78fd8fc0a3ef53fff2dc86af2a77fc6ccf488) - Accept optional `token_type` in UTS `/introspect` responses per RFC 7662 section 2.2.
+
+## 7.9.1
+
+### Patch Changes
+
+- [#17226](https://github.com/Kilo-Org/kilocode/pull/17226) [`39187e0`](https://github.com/Kilo-Org/kilocode/commit/39187e05a4e5899ad542f68b5f73e0ccdacd705e) - Support organization-scoped Cloud sessions and workspaces with organization-bound credentials.
+
+- [#17199](https://github.com/Kilo-Org/kilocode/pull/17199) [`daa354f`](https://github.com/Kilo-Org/kilocode/commit/daa354f50f22d57a2a0df18401319ea1e58bfad2) - Keep accounts in a required organization blocked when its permission policy cannot be verified or enforced instead of falling back to personal access, and allow local personal sessions with `KILO_ORGANIZATION_ID=personal` when no account is signed in.
+
+- [#17109](https://github.com/Kilo-Org/kilocode/pull/17109) [`21a1e76`](https://github.com/Kilo-Org/kilocode/commit/21a1e76b90458d8a14e02e778eb1ce51fedf09a6) - Refuse managed organization policies that this build cannot enforce, including legacy managed v1 policies. Unmanaged organizations are unaffected.
+
+- [#17169](https://github.com/Kilo-Org/kilocode/pull/17169) [`db3eb8a`](https://github.com/Kilo-Org/kilocode/commit/db3eb8aac9a330ed1de0b33816e618cc71067709) - Show, preview and continue cloud sessions when signed in with a managed Kilo account, with clear retry and reconnect guidance when they cannot load.
+
+- [#17224](https://github.com/Kilo-Org/kilocode/pull/17224) [`99a18e8`](https://github.com/Kilo-Org/kilocode/commit/99a18e8ce778889baa845207c9c2e4ec922a440a) - New VS Code windows now open the organization you last selected while each workspace keeps its own selection, and switching organizations right after sign-in no longer fails while sign-in is finishing.
+
+## 7.9.0
+
+### Patch Changes
+
+- [#16907](https://github.com/Kilo-Org/kilocode/pull/16907) [`1f7d26f`](https://github.com/Kilo-Org/kilocode/commit/1f7d26fa15a776228f1e51668d606bae74b56790) - Fix organization selection after managed sign-in in the TUI and JetBrains, allow returning to the personal account with `kilo account select-organization personal`, report the selected organization in auth status, refresh account status against the issuer so revoked sign-ins are detected, and restore non-Kilo provider usage in managed mode.
+
+- [#17053](https://github.com/Kilo-Org/kilocode/pull/17053) [`e967b0f`](https://github.com/Kilo-Org/kilocode/commit/e967b0f46e394a3be2601e5396eb751927cdfc20) - Report the selected organization in `kilo account status` instead of always showing the personal account.
+
+- [#16940](https://github.com/Kilo-Org/kilocode/pull/16940) [`ab82cc1`](https://github.com/Kilo-Org/kilocode/commit/ab82cc1e44dedcca6280cf30f57e539e9ffa266b) - Allow `kilo account select-organization <id>` to run without a browser: pass `--device`, or run it on a machine without a terminal or display, and approve the organization in the browser on another device.
+
+- [#16933](https://github.com/Kilo-Org/kilocode/pull/16933) [`30f2f63`](https://github.com/Kilo-Org/kilocode/commit/30f2f63b67554966a53c6958a736f4d3d6a572b4) - Report the selected Kilo organization and its organization ID in `kilo profile` and `kilo profile --json` instead of always showing the personal account.
+
+- [#17060](https://github.com/Kilo-Org/kilocode/pull/17060) [`cbdc98e`](https://github.com/Kilo-Org/kilocode/commit/cbdc98ec02003b9dc804a42df1aca23556cd31e0) - Restore the cloud-selected organization on sign-in when it can be authorized silently. Accounts without personal access fall back to their first organization.
+
+- [#16892](https://github.com/Kilo-Org/kilocode/pull/16892) [`e7196ef`](https://github.com/Kilo-Org/kilocode/commit/e7196efd2bf5603f177ad3883f48a9f796db0a10) - Restore the `kilo cloud` commands for personal managed accounts. `start` and `send` use the signed-in
+  managed account, `status` and `result` accept the displayed web session ID, and `--stream` follows the
+  session event feed.
+
+- [#16977](https://github.com/Kilo-Org/kilocode/pull/16977) [`b6b344e`](https://github.com/Kilo-Org/kilocode/commit/b6b344e9bd8c1f22f335d7960495a5188b6f6426) - Show why Kilo refused a sign-in, such as reaching the limit of active sign-ins, instead of reporting only that the sign-in was denied.
+
+- [#17003](https://github.com/Kilo-Org/kilocode/pull/17003) [`648e193`](https://github.com/Kilo-Org/kilocode/commit/648e1936d3066ad8b165177cd296280d4a0551de) - Accept `kilo account personal`, show organization selection instead of an unavailable state for signed-in org-only accounts in VS Code, clear remembered workspace organizations on sign-out, and improve TUI `/profile`, `/teams`, and `/connect` messages when signed out or already signed in.
+
+- [#17006](https://github.com/Kilo-Org/kilocode/pull/17006) [`5654743`](https://github.com/Kilo-Org/kilocode/commit/5654743291391ea598ddffc0d66152ada5e5716e) - Show your organization's balance in `kilo profile` when an organization is selected, instead of always showing `$0.00` or your personal balance.
+
+## 7.8.44
+
+### Patch Changes
+
+- [#16823](https://github.com/Kilo-Org/kilocode/pull/16823) [`be255a0`](https://github.com/Kilo-Org/kilocode/commit/be255a0ba1f69a157171d5e3ffde4d928b999b81) - Show the HTTP status and a bounded, redacted server reason when a Cloud Agent transport request is rejected, instead of only a generic message. Long bodies are bounded, cookie header values and token-like values are redacted, and a stalled body falls back to the status.
+
+  This changes the transport error text only. In this build `kilo cloud` still stops at the managed-account gate before any request, so the command itself remains unavailable.
+
+- [#16877](https://github.com/Kilo-Org/kilocode/pull/16877) [`8bcf55b`](https://github.com/Kilo-Org/kilocode/commit/8bcf55bda2c9483954f7a7c3aa5ebcf7f3d312d9) - Respect organization policy in VS Code: keep managed approvals one-time and actionable after reconnect, respect restrictions on local provider credentials, and hide session dollar amounts when visibility is restricted or cannot be verified. Block all client PostHog uploads when the active organization disables telemetry, without changing usage accounting.
+
+  Refresh the active organization policy with `/reload` without restarting the editor.
+
+  Select an organization's policy from VS Code and use that organization's authorized Gateway models and billing. Hosted history is unchanged.
+
+  Hide models that use client-supplied credentials and local provider connection options when the organization disables client BYOK.
+
+  Prompt VS Code users with a legacy Kilo login to sign in again using the new account flow instead of blocking sign-in.
+
+  Explain when Kilo refuses to authorize an organization switch instead of reporting it as browser consent denial.
+
+## 7.8.43
+
+### Minor Changes
+
+- [#16704](https://github.com/Kilo-Org/kilocode/pull/16704) [`d764ec1`](https://github.com/Kilo-Org/kilocode/commit/d764ec1891dd1cb2bd29a12198352244a82f7fbf) - Browse GitHub repositories in Personal and Organization Cloud scopes through Session Host. Create and list Personal Cloud workspaces and start sessions in them even when a default organization is configured.
+
+- [#16776](https://github.com/Kilo-Org/kilocode/pull/16776) [`3b5519e`](https://github.com/Kilo-Org/kilocode/commit/3b5519efaed4e90881435cd3fb251ee0e1732a39) - Sign in to the Kilo personal account on Windows and on macOS with a CLI signed by Kilo. Managed sign-in keeps the account record in Credential Manager on Windows, the login Keychain on macOS, and Secret Service on Linux.
+
+- [#16394](https://github.com/Kilo-Org/kilocode/pull/16394) [`7c44bcc`](https://github.com/Kilo-Org/kilocode/commit/7c44bcc13dec1b7e04470da33e66284eaa30c6f9) - Enforce organization policies in the CLI, including one-time interactive approvals, restrictions on local inference credentials, and session dollar visibility without hiding token counts. Use the eligible organization model catalog when in an organization context.
+
+- [#16698](https://github.com/Kilo-Org/kilocode/pull/16698) [`9fc5c19`](https://github.com/Kilo-Org/kilocode/commit/9fc5c19de62c34b0ae17d1c932e674c5211e09cb) - Remove autocomplete, because Mistral is retiring Codestral, its only model, on December 31. Inline suggestions, chat ghost text, the Autocomplete settings tab and the `kilo-code.new.autocomplete.*` settings are gone. The SDK no longer has `client.kilo.fim`, and `@kilocode/kilo-gateway` no longer exports `./autocomplete` or `./fim`.
+
+### Patch Changes
+
+- [#16787](https://github.com/Kilo-Org/kilocode/pull/16787) [`1694768`](https://github.com/Kilo-Org/kilocode/commit/1694768935ae23177157821f3d1ae77979c95186) - Revalidate organization permission policies with strong ETags, and reject Kilo account work through the experimental V2 session API when its execution scope cannot be verified.
+
+- Updated dependencies [[`9fc5c19`](https://github.com/Kilo-Org/kilocode/commit/9fc5c19de62c34b0ae17d1c932e674c5211e09cb)]:
+  - @kilocode/sdk@7.9.0
+  - @kilocode/kilo-gateway@7.9.0
+  - @kilocode/plugin@7.8.41
+  - @opencode-ai/tui@7.8.41
+  - @opencode-ai/ui@7.8.41
+  - @kilocode/kilo-indexing@7.8.41
+  - @kilocode/kilo-telemetry@7.8.41
+  - @kilocode/plugin-atomic-chat@7.8.41
+  - @opencode-ai/server@7.8.41
+
 ## 7.8.36
 
 ### Minor Changes

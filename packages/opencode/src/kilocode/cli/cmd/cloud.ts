@@ -37,11 +37,11 @@ export const CloudStartCommand = effectCmd({
       })
       .option("org-id", {
         type: "string",
-        describe: "Kilo organization ID",
+        describe: "Kilo organization ID; hosted Cloud Agent tasks are personal only",
       })
       .option("stream", {
         type: "boolean",
-        describe: "connect to the WebSocket stream and print events as JSONL",
+        describe: "follow the session event feed and print events as JSONL",
       }),
   handler: Effect.fn("Cli.cloud.start")(function* (args) {
     yield* withCloudPrompt(args, (prompt) =>
@@ -67,12 +67,11 @@ export const CloudSendCommand = effectCmd({
   describe: "send a follow-up prompt to a Cloud Agent task",
   instance: false,
   builder: (yargs) =>
-    cloudPromptOptions(yargs)
-      .option("session-id", {
-        type: "string",
-        demandOption: true,
-        describe: "Cloud Agent session ID",
-      }),
+    cloudPromptOptions(yargs).option("session-id", {
+      type: "string",
+      demandOption: true,
+      describe: "Cloud Agent session ID",
+    }),
   handler: Effect.fn("Cli.cloud.send")(function* (args) {
     yield* withCloudPrompt(args, (prompt) =>
       Effect.gen(function* () {
@@ -92,16 +91,18 @@ export const CloudStatusCommand = effectCmd({
       .option("session-id", {
         type: "string",
         demandOption: true,
-        describe: "Cloud Agent session ID",
+        describe: "Cloud Agent session ID, or the displayed web session ID",
       })
       .option("message-id", {
         type: "string",
-        demandOption: true,
-        describe: "Cloud Agent message ID",
+        describe: "read this exact message instead of the latest submitted turn",
       }),
   handler: Effect.fn("Cli.cloud.status")(function* (args) {
     const CloudCommands = yield* cloud
-    yield* CloudCommands.status({ sessionID: args.sessionId, messageID: args.messageId })
+    yield* CloudCommands.status({
+      sessionID: args.sessionId,
+      ...(args.messageId === undefined ? {} : { messageID: args.messageId }),
+    })
   }),
 })
 
@@ -114,16 +115,18 @@ export const CloudResultCommand = effectCmd({
       .option("session-id", {
         type: "string",
         demandOption: true,
-        describe: "Cloud Agent session ID",
+        describe: "Cloud Agent session ID, or the displayed web session ID",
       })
       .option("message-id", {
         type: "string",
-        demandOption: true,
-        describe: "Cloud Agent message ID",
+        describe: "read this exact message instead of the latest submitted turn",
       }),
   handler: Effect.fn("Cli.cloud.result")(function* (args) {
     const CloudCommands = yield* cloud
-    yield* CloudCommands.result({ sessionID: args.sessionId, messageID: args.messageId })
+    yield* CloudCommands.result({
+      sessionID: args.sessionId,
+      ...(args.messageId === undefined ? {} : { messageID: args.messageId }),
+    })
   }),
 })
 

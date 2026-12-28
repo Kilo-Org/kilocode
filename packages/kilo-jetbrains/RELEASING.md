@@ -113,7 +113,9 @@ The PR can change release metadata such as `packages/kilo-jetbrains/gradle.prope
 
 ## Merge and Publish
 
-When the release PR is merged, the `publish-jetbrains` workflow dispatches a publish run of itself on `main` for that PR, titled `publish-jetbrains PR #<number>`. Publishing runs only from `main`, and so does `publish-jetbrains-bundled`. The publish run validates with the scripts on `main` that the PR targets `main`, that its merge commit and the tag commit are both on `main`, and the existing tag and release PR markers:
+Before merging, an active `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member must approve the final PR head commit (all PR commits must be cryptographically verified). RC releases need one active member approval, and the same maintainer may approve and merge, including when they authored a changelog commit. Stable releases need one independent approval: the approver must be distinct from the PR author and human commit authors/committers, and the approver may also merge the PR; a fully bot-authored release PR may be approved and merged by the same active member.
+
+When the release PR is merged, the `publish-jetbrains` workflow dispatches a publish run of itself on `main` for that PR, titled `publish-jetbrains PR #<number>`. Publishing runs only from `main`, and so does `publish-jetbrains-bundled`. The publish run validates with the scripts on `main` that the PR targets `main`, carries that `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` approval (one independent approval for stable, self-approval allowed for RC) on its final head commit, that its merge commit and the tag commit are both on `main`, that `JetBrains-Commit` is the sole external parent commit of the PR's commits, and that the tag is not superseded:
 
 ```text
 jetbrains/v<version>
@@ -178,6 +180,6 @@ git push origin jetbrains/v7.3.13
 
 | Secret or variable | Purpose |
 |---|---|
-| `KILO_MAINTAINER_APP_ID` | Repository variable (not a secret; the app id is public): GitHub App ID used to create/update release PRs and immediate release tags. |
-| `KILO_MAINTAINER_APP_SECRET` | Not read by any workflow. `prepare-jetbrains-release.yml` reads the GitHub App private key from the Kilo STS bundle `ci-kilocode-app-key`, in the `automation` environment (`main` only), and the `jetbrains-pin` job of `publish.yml` from `ci-kilocode-release`, in `release-keys`; see `.github/actions/kilo-credentials/README.md`. |
+| `KILO_MAINTAINER_APP_ID` | Not read by `main` JetBrains workflows (used only by `kilo-v2.yml` on branch `v2`). |
+| `KILO_MAINTAINER_APP_SECRET` | Not read by any workflow. `prepare-jetbrains-release.yml` (policy `ci-kilocode-app-key`, `automation` environment, `main` only) and the `jetbrains-pin` job of `publish.yml` (policy `ci-kilocode-release`, `release-keys` environment) mint short-lived Kilo Maintainer GitHub App installation tokens directly from Kilo STS through `.github/actions/sts-github-app-token` (via `setup-git-committer`); see `.github/actions/kilo-credentials/README.md`. |
 | `JETBRAINS_MARKETPLACE_TOKEN`, `JETBRAINS_CERTIFICATE_CHAIN`, `JETBRAINS_PRIVATE_KEY`, `JETBRAINS_PRIVATE_KEY_PASSWORD` | Not read by any workflow. The `publish` job of `publish-jetbrains.yml` reads the Marketplace token, the PEM certificate chain, the PEM private key and its password from the Kilo STS bundle `ci-kilocode-release-jetbrains`, in the `release-jetbrains` environment (`main` only, `workflow_dispatch` only); the `bundle` job of `publish-jetbrains-bundled.yml` reads the signing key, chain and password from the same bundle. The key and the chain are written to mode 0600 files that the Gradle signing task reads through `JETBRAINS_PRIVATE_KEY_FILE` and `JETBRAINS_CERTIFICATE_CHAIN_FILE`; see `.github/actions/kilo-credentials/README.md`. |

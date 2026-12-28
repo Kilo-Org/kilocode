@@ -55,6 +55,10 @@ CLI releases also attempt a pin bump PR automatically after publishing and label
 - For full chat payload previews in JetBrains dev runs, pass `-Pkilo.dev.log.chat.content=<mode>` where `<mode>` is `off` (default, no content), `preview` (cleaned/truncated content), or `full` (cleaned full content).
 - `-Pkilo.dev.log.chat.preview.max=<n>` controls preview length, clamped from 1 to 2000.
 
+### Managed-Policy E2E Lab
+
+The headless managed-policy lab runs in Docker with VNC/noVNC and needs no host display: `bun run e2e:jetbrains -- --list` and `bun run e2e:jetbrains -- --accept-consent -- <selectors>`. On a fresh state volume the matrix is fail-closed with exit `3` unless `--accept-consent` is explicitly passed; that flag authorizes only the documented declarative seed allowlist (accept User Agreement, Data Sharing Don't Send, skip welcome/import onboarding, free/Community mode). It does not click or select dialogs interactively, and any first-run window still visible after seeding blocks with exit `3`; it never starts a trial or signs in. Load the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`) for selectors, artifacts, exit codes, VNC fallback/`desktop`, and troubleshooting. `--accept-consent` belongs to this managed-policy lab only, never to generic `runIde*` or sandbox runs.
+
 ## Build and Verification
 
 - **Marketplace version build**: Use `script/build-version.sh <version>` from `packages/kilo-jetbrains/` to clean, build, sign, and verify the JetBrains Marketplace plugin ZIP. Pass `--skip-verification` only when explicitly needed.

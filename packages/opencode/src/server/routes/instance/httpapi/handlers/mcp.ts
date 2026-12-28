@@ -14,6 +14,7 @@ import {
 } from "../groups/mcp"
 // kilocode_change end
 import { McpApps } from "@/kilocode/mcp/apps" // kilocode_change
+import { Permission } from "@/permission" // kilocode_change
 
 export const mcpHandlers = HttpApiBuilder.group(InstanceHttpApi, "mcp", (handlers) =>
   Effect.gen(function* () {
@@ -129,7 +130,7 @@ export const mcpHandlers = HttpApiBuilder.group(InstanceHttpApi, "mcp", (handler
 
     // kilocode_change start - MCP Apps experimental resource/tool endpoints; logic lives in @/kilocode/mcp/apps
     const readResource = McpApps.readResource(mcp, flags)
-    const callTool = McpApps.callTool(mcp, flags)
+    const callTool = McpApps.callTool(mcp, flags, yield* Permission.Service)
     // kilocode_change end
 
     return handlers

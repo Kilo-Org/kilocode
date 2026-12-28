@@ -109,7 +109,14 @@ internal class ActiveTreeReorder(private val view: ActiveTreeView, private val o
         }
         val parent = row.parent as? DefaultMutableTreeNode ?: return null
         val frame = view.regions.bounds(row) ?: return null
-        val after = point.y >= frame.y + frame.height / 2
+        val end = if (entry.allowsChildren && row.allowsChildren) {
+            // When dragging a branch, split the entire visible target section, not just its header.
+            val last = generateSequence(row) {
+                if (it.childCount > 0 && expanded(it)) it.lastChild as ActiveEntry else null
+            }.last()
+            view.regions.bounds(last) ?: frame
+        } else frame
+        val after = point.y >= frame.y + (end.y + end.height - frame.y) / 2
         return Target(parent, parent.getIndex(row) + if (after) 1 else 0)
     }
 

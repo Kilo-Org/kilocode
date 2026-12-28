@@ -1115,7 +1115,7 @@ class LegacyMigrationConversionTest {
             alwaysAllowReadOnly = null, alwaysAllowReadOnlyOutsideWorkspace = null,
             alwaysAllowWrite = null, alwaysAllowExecute = null,
             alwaysAllowMcp = null, alwaysAllowModeSwitch = null, alwaysAllowSubtasks = null,
-            language = null, autocomplete = null,
+            language = null,
         )
         val sel = MigrationAutoApprovalSelections(commandRules = true, readPermission = false, writePermission = false, executePermission = false, mcpPermission = false, taskPermission = false)
         val conv = LegacyMigrationConverters.convertAutoApproval(settings, sel, emptyList())
@@ -1137,7 +1137,7 @@ class LegacyMigrationConversionTest {
             alwaysAllowReadOnly = false, alwaysAllowReadOnlyOutsideWorkspace = null,
             alwaysAllowWrite = false, alwaysAllowExecute = null,
             alwaysAllowMcp = null, alwaysAllowModeSwitch = null, alwaysAllowSubtasks = null,
-            language = null, autocomplete = null,
+            language = null,
         )
         val sel = MigrationAutoApprovalSelections(commandRules = true, readPermission = true, writePermission = true, executePermission = false, mcpPermission = false, taskPermission = false)
         val conv = LegacyMigrationConverters.convertAutoApproval(settings, sel, emptyList())
@@ -1173,7 +1173,7 @@ class LegacyMigrationConversionTest {
             alwaysAllowReadOnly = null, alwaysAllowReadOnlyOutsideWorkspace = null,
             alwaysAllowWrite = null, alwaysAllowExecute = null,
             alwaysAllowMcp = null, alwaysAllowModeSwitch = null, alwaysAllowSubtasks = null,
-            language = null, autocomplete = null,
+            language = null,
         )
         val sel = MigrationAutoApprovalSelections(commandRules = true, readPermission = false, writePermission = false, executePermission = false, mcpPermission = false, taskPermission = false)
         val conv = LegacyMigrationConverters.convertAutoApproval(settings, sel, emptyList())
@@ -1187,7 +1187,7 @@ class LegacyMigrationConversionTest {
 
     @Test
     fun `convertAutoApproval - read permission`() {
-        val settings = LegacySettings(null, null, null, alwaysAllowReadOnly = true, alwaysAllowReadOnlyOutsideWorkspace = true, null, null, null, null, null, null, null)
+        val settings = LegacySettings(null, null, null, alwaysAllowReadOnly = true, alwaysAllowReadOnlyOutsideWorkspace = true, null, null, null, null, null, null)
         val sel = MigrationAutoApprovalSelections(false, readPermission = true, false, false, false, false)
         val conv = LegacyMigrationConverters.convertAutoApproval(settings, sel, emptyList())
         val perm = conv.config!!["permission"]?.jsonObject!!
@@ -1197,7 +1197,7 @@ class LegacyMigrationConversionTest {
 
     @Test
     fun `convertAutoApproval - write permission`() {
-        val settings = LegacySettings(null, null, null, null, null, alwaysAllowWrite = true, null, null, null, null, null, null)
+        val settings = LegacySettings(null, null, null, null, null, alwaysAllowWrite = true, null, null, null, null, null)
         val sel = MigrationAutoApprovalSelections(false, false, writePermission = true, false, false, false)
         val conv = LegacyMigrationConverters.convertAutoApproval(settings, sel, emptyList())
         assertEquals("allow", conv.config!!["permission"]?.jsonObject?.get("edit")?.jsonPrimitive?.content)
@@ -1215,7 +1215,6 @@ class LegacyMigrationConversionTest {
         alwaysAllowModeSwitch = null,
         alwaysAllowSubtasks = null,
         language = null,
-        autocomplete = null,
     )
 
     private val MCP_ONLY_SELECTION = MigrationAutoApprovalSelections(

@@ -665,20 +665,28 @@ describe("tool.shell permissions", () => {
           runIn(
             projectRoot,
             Effect.gen(function* () {
-              const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+              // kilocode_change start - location-only commands keep their directory ask and send only a managed shell probe
+              const requests: Parameters<Tool.Context["ask"]>[0][] = []
+              const dir = process.env.WINDIR!
+              const command = `Set-Location ${squote(dir.replaceAll("\\", "/").replaceAll("'", "''"))}`
               yield* run(
                 {
-                  command: "Set-Location C:/Windows",
+                  command,
                 },
                 capture(requests),
               )
-              const extDirReq = requests.find((r) => r.permission === "external_directory")
-              const bashReq = requests.find((r) => r.permission === "bash")
-              expect(extDirReq).toBeDefined()
-              expect(extDirReq!.patterns).toContain(
-                Filesystem.normalizePathPattern(path.join(process.env.WINDIR!, "*")),
-              )
-              expect(bashReq).toBeUndefined()
+              const ordinary = requests.filter((r) => !r.managedOnly)
+              expect(ordinary).toMatchObject([
+                { permission: "external_directory", patterns: [Filesystem.normalizePathPattern(path.join(dir, "*"))] },
+              ])
+              expect(requests.filter((r) => r.permission === "bash")).toMatchObject([
+                {
+                  managedOnly: true,
+                  patterns: [command],
+                  managedShell: { kind: "powershell", commands: [expect.stringMatching(/^Set-Location /)] },
+                },
+              ])
+              // kilocode_change end
             }),
           ),
         ),
@@ -963,8 +971,7 @@ describe("tool.shell permissions", () => {
             },
             capture(requests),
           )
-          const bashReq = requests.find((r) => r.permission === "bash")
-          expect(bashReq).toBeUndefined()
+          expect(requests.find((r) => r.permission === "bash")).toMatchObject({ managedOnly: true }) // kilocode_change
         }),
       )
     }),

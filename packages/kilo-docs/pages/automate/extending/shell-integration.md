@@ -23,7 +23,9 @@ The `interactive_terminal` tool, the in-session terminal controls, the related A
 
 ## The `bash` Tool
 
-The `bash` tool is the primary way the agent executes shell commands. It spawns a persistent shell session and runs commands within it.
+The `bash` tool is the primary way the agent executes shell commands. Each command runs in a fresh child process with stdin ignored, so commands are non-interactive by design. The process starts in the working directory selected for that command: either the `workdir` parameter or the current project directory.
+
+Shell state does not persist between commands. Changing directories with `cd` or exporting environment variables in one command does not carry over to the next command. Use the `workdir` parameter instead of `cd <dir> && <command>` patterns, and set environment variables within each command that needs them.
 
 ### Key Features
 

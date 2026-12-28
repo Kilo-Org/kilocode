@@ -9,7 +9,7 @@ platform: new
 Kilo Code's CLI supports **custom subagents** — specialized AI assistants that can be invoked by primary agents or manually via `@` mentions. Subagents run in their own isolated sessions with tailored prompts, models, tool access, and permissions, enabling you to build purpose-built workflows for tasks like code review, documentation, security audits, and more.
 
 {% callout type="info" %}
-Custom subagents are currently configured through the config file (`kilo.jsonc`) or via markdown agent files. UI-based configuration is not yet available.
+You can configure custom subagents through the config file (`kilo.jsonc`), markdown agent files, or the VS Code extension UI under **Settings → Agent Behaviour → Agents**, where you can create, edit, and import agents.
 {% /callout %}
 
 ## What Are Subagents?
@@ -169,7 +169,8 @@ The following options are available when configuring a subagent:
 |---|---|---|
 | `description` | `string` | What the agent does and when to use it. Shown to primary agents to help them decide which subagent to invoke. |
 | `mode` | `"subagent" \| "primary" \| "all"` | How the agent can be used. Defaults to `all` for custom agents. |
-| `model` | `string` | Override the model for this agent (format: `provider/model-id`). If not set, subagents inherit the model of the invoking primary agent. |
+| `model` | `string` | Override the model for this agent (format: `provider/model-id`). If not set, other model defaults apply, then subagents inherit the model of the invoking primary agent. See [Model resolution](#model-resolution). |
+| `variant` | `string` | Reasoning effort variant for this agent's model (for example `high` or `low`), when the provider supports it. Applied when the agent's `model` is selected. |
 | `prompt` | `string` | Custom system prompt. In JSON, can use `{file:./path}` syntax. In markdown, the body is the prompt. |
 | `temperature` | `number` | Controls response randomness (0.0-1.0). Lower = more deterministic. |
 | `top_p` | `number` | Alternative to temperature for controlling response diversity (0.0-1.0). |
@@ -180,6 +181,18 @@ The following options are available when configuring a subagent:
 | `disable` | `boolean` | Set to `true` to disable the agent entirely. |
 
 Any additional options not listed above are passed through to the model provider, allowing you to use provider-specific parameters like `reasoningEffort` for OpenAI models.
+
+### Model resolution
+
+When a subagent starts without an explicit per-task model override, its model and reasoning variant are selected from the first available source in this order:
+
+1. **Workflow selection**: the model and variant chosen by a workflow for the task, if any.
+2. **Saved CLI pick**: the model and variant last selected for that agent in the kilo CLI. This applies only in the CLI, and picks whose model is no longer available are skipped.
+3. **Agent configuration**: the agent's `model` and `variant` options.
+4. **Global subagent defaults**: the top-level `subagent_model` option and `subagent_variant`, which applies only when `subagent_model` is configured. Setting `subagent_variant` alone has no effect on agent-configured, saved, or inherited models.
+5. **Parent session**: the model and variant of the invoking primary agent.
+
+If `subagent_variant_overrides` defines a variant for the resolved `provider/model-id`, that variant takes precedence over the selected variant when the model supports it. Otherwise the selected variant is kept, or the provider default applies when no variant is set.
 
 ### Permissions
 

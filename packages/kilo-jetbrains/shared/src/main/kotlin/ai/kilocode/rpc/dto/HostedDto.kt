@@ -229,6 +229,66 @@ data class HostedRepositoryDto(
 )
 
 @Serializable
+data class HostedWorkspaceRepositoryDto(
+    val id: Long,
+    val fullName: String,
+    val isPrivate: Boolean,
+)
+
+@Serializable
+data class HostedWorkspaceRepositoryPageDto(
+    val repositories: List<HostedWorkspaceRepositoryDto> = emptyList(),
+    val integrationID: String? = null,
+    val nextPage: Int? = null,
+    val failure: HostedFailureDto? = null,
+)
+
+@Serializable
+data class HostedWorkspaceRepositoryRequestDto(
+    val account: String,
+    val organizationID: String,
+    val primaryRepo: String,
+    val integrationID: String? = null,
+    val page: Int? = null,
+)
+
+@Serializable
+data class HostedWorkspaceEnvironmentRepositoryDto(
+    val platform: String,
+    val repoFullName: String,
+)
+
+@Serializable
+data class HostedWorkspaceEnvironmentDto(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val configurationRevision: Long,
+    val repositories: List<HostedWorkspaceEnvironmentRepositoryDto> = emptyList(),
+)
+
+@Serializable
+data class HostedWorkspaceEnvironmentPageDto(
+    val environments: List<HostedWorkspaceEnvironmentDto> = emptyList(),
+    val nextPage: Int? = null,
+    val failure: HostedFailureDto? = null,
+)
+
+@Serializable
+data class HostedWorkspaceEnvironmentRequestDto(
+    val account: String,
+    val organizationID: String? = null,
+    val primaryRepo: String,
+    val page: Int? = null,
+)
+
+@Serializable
+data class HostedWorkspaceEnvironmentSelectionDto(
+    val id: String,
+    val configurationRevision: Long,
+)
+
+@Serializable
 data class HostedAgentDto(
     val mode: String,
     val model: String,
@@ -244,6 +304,11 @@ data class HostedCreateWorkspaceDto(
     val operationKey: String,
     val messageID: String,
     val organizationID: String? = null,
+    val additionalRepositoryIDs: List<Long> = emptyList(),
+    val integrationID: String? = null,
+    val environment: HostedWorkspaceEnvironmentSelectionDto? = null,
+    val account: String? = null,
+    val personal: Boolean = false,
 )
 
 @Serializable

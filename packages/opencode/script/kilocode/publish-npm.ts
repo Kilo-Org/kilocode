@@ -9,6 +9,7 @@ import { Script } from "@opencode-ai/script"
 import pkg from "../../package.json"
 import { NpmPublish } from "./npm-publish"
 import * as Stage from "../../../../script/kilocode/publish-stage"
+import { digest as sha256 } from "../../../../script/kilocode/sbom/artifact"
 
 const dir = process.env.KILO_PUBLISH_DIR
 const tarballs = process.env.KILO_PUBLISH_TARBALLS
@@ -18,15 +19,13 @@ if (!dir || !tarballs || !digest) {
 }
 const stage = await Stage.read({ stage: dir, tarballs, digest, version: Script.version, need: "tarballs" })
 
-const published = async (name: string, version: string) =>
-  (await $`npm view ${name}@${version} version`.nothrow()).exitCode === 0
-
 const run = (item: Stage.Tarball) =>
   NpmPublish.retry({
     name: item.name,
     version: item.version,
     run: () => $`npm publish ${item.file} --access public --tag ${Script.channel} --provenance`,
-    exists: () => published(item.name, item.version),
+    sha256: item.sha256,
+    registryDigest: () => NpmPublish.registry(item.name, item.version, sha256),
   })
 
 // The platform packages, then the launcher that depends on them.

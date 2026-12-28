@@ -164,6 +164,8 @@ internal interface ActiveItem {
      */
     val identity: Any get() = key
     val title: String
+    /** Paint the title in the weak secondary color. */
+    val muted: Boolean get() = false
     val note: String? get() = null
     val description: String? get() = null
     /** Hover tooltip text; defaults to [description] when not overridden. */
@@ -191,6 +193,8 @@ internal interface ActiveItem {
     val progress: String? get() = null
     /** Extra text matched by the filter field in addition to [title]; null matches title only. */
     val search: String? get() = null
+    /** Keep the inactive selection fill on a tree header, independent of hover or selection. */
+    val fixedBackdrop: Boolean get() = false
 
     /** Next frame delay for visible AnimationIcon glyphs; return null to leave the shared clock. */
     @RequiresEdt

@@ -25,6 +25,7 @@ import javax.sound.sampled.AudioInputStream
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.DataLine
 import javax.sound.sampled.TargetDataLine
+import kotlin.math.abs
 
 @Service(Service.Level.APP)
 internal class SpeechRecorder internal constructor(
@@ -78,6 +79,9 @@ internal class SpeechRecorder internal constructor(
         val error = AtomicReference<Throwable?>()
         val stopped = AtomicBoolean(false)
         val deadline = AtomicReference<Job?>()
+
+        @Volatile
+        var peak = 0f
     }
 
     private val lock = Any()
@@ -158,6 +162,10 @@ internal class SpeechRecorder internal constructor(
         }
     }
 
+    override fun peak(id: String): Float = synchronized(lock) {
+        active?.takeIf { it.id == id && !it.stopped.get() }?.peak ?: 0f
+    }
+
     override fun cancel(id: String) {
         val item = synchronized(lock) {
             val value = active?.takeIf { it.id == id } ?: return
@@ -231,7 +239,9 @@ internal class SpeechRecorder internal constructor(
                 val count = item.line.read(buffer, 0, buffer.size)
                 if (count > 0) {
                     val remaining = (max - item.data.size()).coerceAtLeast(0)
-                    item.data.write(buffer, 0, count.coerceAtMost(remaining))
+                    val size = count.coerceAtMost(remaining)
+                    item.data.write(buffer, 0, size)
+                    item.peak = peak(buffer, size)
                     if (item.data.size() >= max && item.stopped.compareAndSet(false, true)) {
                         cap(item)
                     }
@@ -262,6 +272,15 @@ internal class SpeechRecorder internal constructor(
             item.done.complete(Unit)
             if (closed) settle(item)
         }
+    }
+
+    private fun peak(buffer: ByteArray, size: Int): Float {
+        var peak = 0
+        for (offset in 0 until size - 1 step PCM_BYTES) {
+            val sample = (buffer[offset + 1].toInt() shl Byte.SIZE_BITS) or buffer[offset].toUByte().toInt()
+            peak = maxOf(peak, abs(sample))
+        }
+        return peak.toFloat() / (1 shl (PCM_BITS - 1))
     }
 
     private fun close(item: Capture) {
@@ -323,6 +342,9 @@ interface SpeechCapture {
     ): String
 
     suspend fun stop(id: String): ByteArray
+
+    /** Latest local microphone peak in [0, 1], or zero when this recording has no level. */
+    fun peak(id: String): Float = 0f
 
     fun cancel(id: String)
 }

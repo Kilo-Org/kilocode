@@ -9,6 +9,8 @@ import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionEditorStyleTarget
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.ui.UiStyle
+import ai.kilocode.client.ui.layout.Stack
+import com.intellij.ide.BrowserUtil
 import com.intellij.ide.DataManager
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionGroup
@@ -23,25 +25,25 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.components.BorderLayoutPanel
 import java.awt.BorderLayout
 import java.awt.Cursor
 import java.awt.Dimension
-import java.awt.Graphics
-import java.awt.Graphics2D
-import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.ScrollPaneConstants
 
-class ConnectionPanel(
+internal class ConnectionPanel @RequiresEdt constructor(
     parent: Disposable,
     private val controller: SessionController,
+    private val banner: SessionBanner,
 ) : BorderLayoutPanel(), SessionControllerListener, Disposable, SessionEditorStyleTarget {
 
     companion object {
         internal const val CLI_GROUP_ID = "Kilo.CliGroup"
+        internal const val RESTORE_URL = "https://kilo.ai/docs/getting-started/restore-v1"
         private const val CHROME = 2
     }
 
@@ -86,6 +88,20 @@ class ConnectionPanel(
         setRequestFocusEnabled(false)
     }
 
+    // Shown only when the machine moved to Kilo v2: the steps for going back to Kilo v1.
+    private val restore = ActionLink(KiloBundle.message("session.connection.movedToV2.restore")) {
+        BrowserUtil.browse(RESTORE_URL)
+    }.apply {
+        isVisible = false
+        horizontalAlignment = JBLabel.RIGHT
+        isFocusable = false
+        setRequestFocusEnabled(false)
+    }
+
+    private val actions = Stack.horizontal(UiStyle.Gap.md())
+        .next(restore)
+        .next(retry)
+
     private val details = JBTextArea().apply {
         isEditable = false
         // Details should read as inline expandable text, not a nested text box.
@@ -115,22 +131,22 @@ class ConnectionPanel(
         left.add(toggle, BorderLayout.WEST)
         left.add(label, BorderLayout.CENTER)
         header.add(left, BorderLayout.CENTER)
-        header.add(retry, BorderLayout.EAST)
+        header.add(actions, BorderLayout.EAST)
         add(header, BorderLayout.NORTH)
         controller.addListener(this, this)
-        hidePanel()
     }
 
+    @RequiresEdt
     override fun onEvent(event: SessionControllerEvent) {
         when (event) {
-            is SessionControllerEvent.ConnectionChanged.Hide -> hidePanel()
+            is SessionControllerEvent.ConnectionChanged.Hide -> banner.pull(this)
 
             is SessionControllerEvent.ConnectionChanged.ShowConnecting -> showConnecting()
 
             is SessionControllerEvent.ConnectionChanged.ShowDownloading -> showDownloading(event.percent, event.version, event.platform)
 
             is SessionControllerEvent.ConnectionChanged.ShowError -> {
-                showError(event.summary, event.detail)
+                showError(event.summary, event.detail, event.restore)
                 showPanel()
             }
 
@@ -150,6 +166,7 @@ class ConnectionPanel(
         expanded = false
         toggle.isVisible = false
         retry.isVisible = false
+        restore.isVisible = false
         renderDetails()
         showPanel()
     }
@@ -166,14 +183,16 @@ class ConnectionPanel(
         expanded = false
         toggle.isVisible = false
         retry.isVisible = false
+        restore.isVisible = false
         renderDetails()
         showPanel()
     }
 
-    private fun showError(text: String, detail: String?) {
+    private fun showError(text: String, detail: String?, moved: Boolean) {
         label.foreground = UiStyle.Colors.errorLabelForeground()
         label.text = text
         retry.isVisible = true
+        restore.isVisible = moved
         this.detail = detail?.takeIf { it.isNotBlank() }
         expanded = false
         toggle.isVisible = this.detail != null
@@ -184,6 +203,7 @@ class ConnectionPanel(
         label.foreground = UiStyle.Colors.warningLabelForeground()
         label.text = text
         retry.isVisible = true
+        restore.isVisible = false
         this.detail = detail?.takeIf { it.isNotBlank() }
         expanded = false
         toggle.isVisible = this.detail != null
@@ -211,21 +231,9 @@ class ConnectionPanel(
         refresh()
     }
 
+    @RequiresEdt
     private fun showPanel() {
-        if (!isVisible) {
-            isVisible = true
-            refresh()
-            return
-        }
-        refresh()
-    }
-
-    private fun hidePanel() {
-        if (isVisible) {
-            isVisible = false
-            refresh()
-            return
-        }
+        banner.push(this)
         refresh()
     }
 
@@ -266,24 +274,11 @@ class ConnectionPanel(
         // no-op
     }
 
+    @RequiresEdt
     override fun applyStyle(style: SessionEditorStyle) {
-        background = style.editorScheme.defaultBackground
         scroll.border = detailsBorder()
         revalidate()
         repaint()
-    }
-
-    override fun paintComponent(g: Graphics) {
-        val g2 = g.create() as Graphics2D
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g2.color = background
-            val arc = JBUI.scale(SessionUiStyle.View.BLOCK_ARC)
-            g2.fillRoundRect(0, 0, width, height, arc, arc)
-        } finally {
-            g2.dispose()
-        }
-        super.paintComponent(g)
     }
 
     private fun detailsBorder() = JBUI.Borders.compound(
@@ -344,6 +339,10 @@ class ConnectionPanel(
     }
 
     internal fun retryFocusable() = retry.isFocusable
+
+    internal fun restoreVisible() = restore.isVisible
+
+    internal fun restoreText() = restore.text
 
     internal fun hasSeparator() = border != null
 }

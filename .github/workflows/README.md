@@ -15,7 +15,7 @@ Workflows that automate dependency remediation and give the team Slack visibilit
 ## Setup
 
 - The Slack webhook `KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK` comes from Kilo STS, not from a repository secret: `security-findings-notify.yml` reads it from the bundle of `ci-kilocode-scan-notify`, and `stale-bot-pr-notify.yml`, `outdated-kilo-deps.yml` and `stale-alerts-report.yml` from the bundle of `ci-kilocode-notify`. Each posting job runs in the `automation` environment with `id-token: write`; see `.github/actions/kilo-credentials/README.md`.
-- `security-findings-notify.yml` reads secret scanning alerts with a Kilo Maintainer app token that has only `secret_scanning_alerts: read` on this repository, minted from the app key in the same bundle.
+- `security-findings-notify.yml` reads secret scanning alerts with a Kilo Maintainer app token that has only `secret_scanning_alerts: read` on this repository, minted by `.github/actions/sts-github-app-token` on its own, not from the bundle.
 - Optional repo variables to override defaults: `SECURITY_SLA_CRITICAL_DAYS` (15), `SECURITY_SLA_HIGH_DAYS` (30), `SECURITY_SLA_MEDIUM_DAYS` (90), `SECURITY_SLA_LOW_DAYS` (180), `SECURITY_MIN_SEVERITY` (`high`; set to `medium` or `low` to report more), `STALE_BOT_PR_DAYS` (3).
 
 ## How it works
@@ -86,7 +86,7 @@ kilocode is a fork of opencode sharing one `bun.lock` with upstream-owned `@open
 |---|---|---|
 | `v2-upstream-release-notify.yml` | `schedule`: every 6 hours, plus `workflow_dispatch` | Actions tab → "v2 upstream release notify" → Run workflow, or `gh workflow run v2-upstream-release-notify.yml` |
 
-- **What it does:** asks the sync tooling on the `v2` branch (`bun script/upstream/list-versions.ts --json`) which upstream OpenCode v2 releases `v2` does not have. It lives on `main` because GitHub runs scheduled workflows only from the default branch. `watch-opencode-releases.yml` does not cover this: it follows upstream's "latest" release, which is the v1 line.
+- **What it does:** asks the sync tooling on the `v2` branch (`bun script/upstream/list-versions.ts --json`) which upstream OpenCode v2 releases `v2` does not have. It lives on `main` because GitHub runs scheduled workflows only from the default branch. It does not follow upstream's "latest" release, which is the v1 line.
 - **When it posts:** once when a release appears that `v2` lacks, then once every 7 days (counted from the release date) while `v2` is still behind. A new release posts at once. Nothing is posted while `v2` has the newest release.
 - **What a post contains:** the newest release with a link to its notes, the newest release `v2` has, how many releases `v2` is behind, and the command for the next sync.
 - **Setup:** none in the repository. The `notify` job reads the Slack webhook `KILOCODE_V2_SYNC_SLACK_WEBHOOK` from the Kilo STS bundle of `ci-kilocode-notify`, separate from the security alerts webhook so the posts can go to their own channel. The `check` job, which runs the tooling of `v2`, holds no credential.

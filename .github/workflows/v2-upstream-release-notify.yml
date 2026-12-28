@@ -8,8 +8,8 @@ name: v2 upstream release notify
 # It lives on `main` because GitHub runs scheduled workflows only from the
 # default branch. The answer comes from the sync tooling on `v2`
 # (`script/upstream/list-versions.ts --json`), so this file holds no release
-# logic of its own. `watch-opencode-releases.yml` cannot do this: it follows
-# upstream's "latest" release, which is the v1 line.
+# logic of its own. A latest-release watcher cannot do this: upstream's
+# "latest" release is the v1 line.
 #
 # The Slack webhook (`KILOCODE_V2_SYNC_SLACK_WEBHOOK`) comes from the STS bundle
 # of ci-kilocode-notify, read only by the `notify` job. The `check` job runs the

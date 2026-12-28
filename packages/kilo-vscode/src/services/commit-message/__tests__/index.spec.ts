@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest"
 
-// Mock vscode following the pattern from AutocompleteServiceManager.spec.ts
 vi.mock("vscode", () => {
   const disposable = { dispose: vi.fn() }
 
@@ -12,7 +11,11 @@ vi.mock("vscode", () => {
       showErrorMessage: vi.fn(),
       withProgress: vi.fn(),
     },
+    env: {
+      language: "en",
+    },
     workspace: {
+      getConfiguration: () => ({ get: () => undefined }),
       workspaceFolders: [
         {
           uri: { fsPath: "/test/workspace" },
@@ -177,7 +180,7 @@ describe("commit-message service", () => {
       await commandCallback()
 
       expect(mockClient.commitMessage.generate).toHaveBeenCalledWith(
-        { path: "/repo", selectedFiles: undefined, previousMessage: undefined },
+        { path: "/repo", selectedFiles: undefined, previousMessage: undefined, language: "en" },
         expect.objectContaining({ throwOnError: true }),
       )
     })
@@ -282,6 +285,39 @@ describe("commit-message service", () => {
       await commandCallback(scmArg)
 
       expect(mainInputBox.value).toBe("feat: add new feature")
+    })
+
+    it("forwards active providerID and modelID when getModel returns a selection", async () => {
+      const box = { value: "" }
+      vi.mocked(vscode.extensions.getExtension).mockReturnValue({
+        isActive: true,
+        activate: vi.fn().mockResolvedValue(undefined),
+        exports: {
+          getAPI: () => ({
+            repositories: [{ inputBox: box, rootUri: { fsPath: "/repo" } }],
+          }),
+        },
+      } as any)
+      vi.mocked(vscode.window.withProgress).mockImplementation(async (_options, task) => {
+        await task({} as any, { onCancellationRequested: vi.fn() } as any)
+      })
+
+      vi.mocked(vscode.commands.registerCommand).mockClear()
+      registerCommitMessageService(mockContext, mockConnectionService, () => ({
+        providerID: "kilo",
+        modelID: "kilo-auto/balanced",
+      }))
+      const cb = (vscode.commands.registerCommand as Mock).mock.calls[0]![1] as () => Promise<void>
+      await cb()
+
+      expect(mockClient.commitMessage.generate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: "/repo",
+          providerID: "kilo",
+          modelID: "kilo-auto/balanced",
+        }),
+        expect.any(Object),
+      )
     })
   })
 })

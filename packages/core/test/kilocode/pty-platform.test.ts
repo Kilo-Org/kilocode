@@ -66,6 +66,42 @@ describe("cross-platform PTY", () => {
     }),
   )
 
+  it.live("keeps the backend account selectors out of a live embedded terminal", () =>
+    Effect.gen(function* () {
+      const pty = yield* Pty.Service
+      const issuer = process.env.KILO_CLI_TOKEN_ISSUER
+      const wire = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
+      process.env.KILO_CLI_TOKEN_ISSUER = "uts"
+      process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE = "1"
+      try {
+        const info = yield* Effect.acquireRelease(
+          pty.create({
+            command: process.execPath,
+            args: [
+              "-e",
+              "for await (const _ of console) { console.log('SELECTORS:' + JSON.stringify([process.env.KILO_CLI_TOKEN_ISSUER, process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE])); break }",
+            ],
+            cwd: directory,
+          }),
+          (item) => pty.remove(item.id).pipe(Effect.ignore),
+        )
+        const terminal = yield* attach(info.id)
+        terminal.attachment.write("read\r")
+        const output = yield* Effect.gen(function* () {
+          let text = ""
+          while (!/SELECTORS:\[[^\n]*\]/.test(text)) text += yield* Queue.take(terminal.output)
+          return text
+        }).pipe(Effect.timeout("5 seconds"))
+        expect(output).toContain('SELECTORS:["",""]')
+      } finally {
+        if (issuer === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
+        else process.env.KILO_CLI_TOKEN_ISSUER = issuer
+        if (wire === undefined) delete process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
+        else process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE = wire
+      }
+    }),
+  )
+
   it.live("terminates a spawned process tree", () =>
     Effect.gen(function* () {
       const pty = yield* Pty.Service

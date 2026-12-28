@@ -15,8 +15,8 @@ The local model server doesn't require a Kilo account. Downloading models from t
 
 Turn the server on and add a model from the [Local Model Server](/docs/desktop/settings/ai#local-model-server) settings:
 
-- **Download one from the catalog.** Select **Add model → From catalog** to browse the Anaconda model catalog. Kilo Desktop recommends models that suit your hardware, estimates how well each one runs, and downloads the file for you.
-- **Import a GGUF file.** Select **Add model → Import GGUF** to add a `.gguf` file that's already on your disk.
+- **Download one from the catalog.** Select **Add model → Anaconda** to browse the Anaconda model catalog. Kilo Desktop recommends models that suit your hardware, estimates how well each one runs, and downloads the file for you.
+- **Import a GGUF file.** Select **Add model → Local GGUF** to add a `.gguf` file that's already on your disk.
 
 Eligible models downloaded with Anaconda Desktop may also be imported automatically. The settings cover the full set of server and per-model options.
 
@@ -24,7 +24,9 @@ Eligible models downloaded with Anaconda Desktop may also be imported automatica
 
 To use a local model in a chat, open the model picker, then select {% svgIcon src="/docs/img/desktop/server.svg" /%} **Local Model Server**. Selecting it can start the server. Choose an available model; it's prepared before your prompt runs. First use may take time while the runtime is installed and the model is prepared.
 
-For coding tools, enable **Coding tools and instructions** in the model's **General** settings and use a model that supports tool calling. This setting is off by default.
+**Coding tools and instructions** is on by default, so the model receives Kilo's coding instructions and tools to edit files and run commands. For catalog models whose metadata indicates they don't support tool calling, it stays off and locked. Turn it off in the model's **General** settings for faster, chat-only replies; workspace instructions (`AGENTS.md`) are still sent, trimmed to fit the context length.
+
+When coding tools are off, the composer shows a **Chat only** badge beside the model chip. Select it to open the **This model can only chat** popover. If you turned coding tools off yourself, the popover includes a **Turn on coding tools** link to the model's settings; models that don't support tool calling don't show this link. If a chat-only reply claims it completed work or says it can't act, Kilo shows a *No files were changed or commands run in this turn.* note beneath the reply.
 
 ## Connect other apps
 

@@ -22,6 +22,7 @@ export const DesktopNav: NavSection[] = [
       { href: "/desktop/features/local-inference", children: "Local inference" },
       { href: "/desktop/features/environments", children: "Conda environments" },
       { href: "/desktop/features/files", children: "Files" },
+      { href: "/desktop/features/reading", children: "Reading and Saved" },
     ],
   },
   {

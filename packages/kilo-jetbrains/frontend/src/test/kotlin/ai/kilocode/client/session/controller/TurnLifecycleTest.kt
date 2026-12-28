@@ -171,7 +171,7 @@ class TurnLifecycleTest : SessionControllerTestBase() {
 
         // Error event arrives just before TurnClose
         emit(ChatEventDto.Error("ses_test", MessageErrorDto(type = "timeout", message = "Timed out")))
-        emit(ChatEventDto.TurnClose("ses_test", "error"))
+        emit(ChatEventDto.TurnClose("ses_test", "error", "Model catalog request failed"))
 
         // Error state must survive
         assertSession(
@@ -208,6 +208,51 @@ class TurnLifecycleTest : SessionControllerTestBase() {
             """,
             m,
         )
+    }
+
+    fun `test TurnClose error carries failure detail on failed outcome`() {
+        val (m, _, _) = prompted()
+
+        emit(ChatEventDto.TurnOpen("ses_test"))
+        emit(ChatEventDto.TurnClose("ses_test", "error", "Model catalog request failed"))
+
+        val state = m.model.state as SessionState.TurnEnded
+        assertEquals(Outcome.FAILED, state.outcome)
+        assertEquals("Model catalog request failed", state.detail)
+        assertSession(
+            """
+            [code] [kilo/gpt-5] [failed] [Model catalog request failed]
+            """,
+            m,
+        )
+    }
+
+    fun `test TurnClose error ignores blank failure detail`() {
+        val (m, _, _) = prompted()
+
+        emit(ChatEventDto.TurnOpen("ses_test"))
+        emit(ChatEventDto.TurnClose("ses_test", "error", "   "))
+
+        val state = m.model.state as SessionState.TurnEnded
+        assertEquals(Outcome.FAILED, state.outcome)
+        assertNull(state.detail)
+        assertSession(
+            """
+            [code] [kilo/gpt-5] [failed]
+            """,
+            m,
+        )
+    }
+
+    fun `test TurnClose detail only applies to failed outcomes`() {
+        val (m, _, _) = prompted()
+
+        emit(ChatEventDto.TurnOpen("ses_test"))
+        emit(ChatEventDto.TurnClose("ses_test", "interrupted", "Model catalog request failed"))
+
+        val state = m.model.state as SessionState.TurnEnded
+        assertEquals(Outcome.INTERRUPTED, state.outcome)
+        assertNull(state.detail)
     }
 
     fun `test TurnClose completed with unknown finish shows incomplete outcome`() {
@@ -614,6 +659,7 @@ class TurnLifecycleTest : SessionControllerTestBase() {
 
     fun `test rejected login clears the held account and resumes after sign in`() {
         val (m, _, _) = prompted()
+        appRpc.publishAccountState = true
         appRpc.state.value = ready(ProfileDto(email = "user@example.com"))
         flush()
         rpc.prompts.clear()
@@ -628,8 +674,6 @@ class TurnLifecycleTest : SessionControllerTestBase() {
         assertTrue(m.model.state is SessionState.LoginRequired)
         assertTrue(rpc.prompts.isEmpty())
 
-        appRpc.state.value = ready(null)
-        flush()
         appRpc.state.value = ready(ProfileDto(email = "user@example.com"))
         flush()
 
@@ -638,6 +682,7 @@ class TurnLifecycleTest : SessionControllerTestBase() {
 
     fun `test rejected login does not resume while the account still reads signed in`() {
         val (m, _, _) = prompted()
+        appRpc.publishAccountState = true
         appRpc.fakeProfile = ProfileDto(email = "user@example.com")
         appRpc.state.value = ready(ProfileDto(email = "user@example.com"))
         flush()
@@ -700,7 +745,7 @@ class TurnLifecycleTest : SessionControllerTestBase() {
             "ses_test",
             MessageErrorDto(type = "APIError", message = "Unauthorized", statusCode = 401, responseBody = body),
         ))
-        emit(ChatEventDto.TurnClose("ses_test", "error"))
+        emit(ChatEventDto.TurnClose("ses_test", "error", "Model catalog request failed"))
 
         assertTrue(m.model.state is SessionState.LoginRequired)
     }

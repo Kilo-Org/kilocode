@@ -35,11 +35,11 @@ import ai.kilocode.client.agentManager.hosted.HostedManagementService
 import ai.kilocode.client.agentManager.hosted.HostedPullRequestService
 import ai.kilocode.client.agentManager.hosted.titled
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceCache
+import ai.kilocode.client.agentManager.hosted.HostedCreatePlan
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceDialog
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceEditorKind
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceEditorMatcher
 import ai.kilocode.client.agentManager.hosted.hostedMessageID
-import ai.kilocode.client.agentManager.hosted.hostedRepository
 import ai.kilocode.client.agentManager.hosted.hostedWorkspaceParams
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceRemoval
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceStatus
@@ -51,7 +51,6 @@ import ai.kilocode.client.agentManager.hosted.openHostedWorkspace
 import ai.kilocode.client.agentManager.hosted.reloadHostedWorkspace
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.agentManager.worktree.aggregateSessionActivity
-import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedIDs
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
@@ -86,6 +85,8 @@ import ai.kilocode.client.ui.active.ActiveSelection
 import ai.kilocode.client.ui.active.ActiveSurface
 import ai.kilocode.client.ui.active.ActiveWeight
 import ai.kilocode.client.ui.active.activeToolWindowBackground
+import ai.kilocode.client.vfs.KiloPath
+import ai.kilocode.client.vfs.KiloVirtualFile
 import ai.kilocode.client.vfs.KiloVfsManager
 import ai.kilocode.rpc.dto.RemoveWorktreeResultDto
 import ai.kilocode.rpc.dto.WorktreeDirtyDto
@@ -152,6 +153,8 @@ import javax.swing.SwingUtilities
 internal const val HOSTED_MISS_LIMIT = 20
 internal const val WORKTREE_MISS_LIMIT = 20
 
+private data class Stamps(val editor: Long, val selection: Long)
+
 /**
  * A unified local and Cloud workspace tree with project-local sections and ordering.
  */
@@ -213,11 +216,12 @@ class AgentManagerPanel(
         surface = ActiveSurface.ToolWindow,
         actions = ai.kilocode.client.ui.tree.ActiveTreeActions(
             open = { row, focus ->
+                editorStamp++
                 when (val element = (row as? AgentManagerWorkspaceRow<*>)?.element) {
                     is AgentManagerElement.Local -> open(element.dto, focus)
                     is AgentManagerElement.Cloud -> project?.let {
                         it.service<HostedPullRequestService>().refresh(element.dto.ref)
-                        openHostedWorkspace(it, element.dto, focus)
+                        openHosted(it, element.dto, focus)
                     }
                     else -> Unit
                 }
@@ -234,7 +238,11 @@ class AgentManagerPanel(
         reorder = ActiveReorder(
             movable = { row -> row.progress == null },
             pinned = { row -> ((row as? AgentManagerWorkspaceRow<*>)?.element as? AgentManagerElement.Local)?.dto?.main == true },
-            onMove = { move -> ordering.move(move); sync() },
+            onMove = { move ->
+                touch()
+                ordering.move(move)
+                sync()
+            },
             reparent = { row, parent ->
                 parent == null || parent is AgentManagerLayout.Header && row !is AgentManagerLayout.Header
             },
@@ -256,6 +264,10 @@ class AgentManagerPanel(
     private var observed = emptySet<String>()
     private var hovered: String? = null
     private var orphanBanner: OrphanBanner? = null
+    private var editorStamp = 0L
+    private val expectedEditors = ArrayDeque<String>()
+    private val closedEditors = ArrayDeque<String>()
+    private val creationStamps = mutableMapOf<String, Stamps>()
     private val branchPoll = UiTimers.timer(BRANCH_POLL) { if (isShowing) controller.refreshBranches() }
 
     init {
@@ -378,11 +390,26 @@ class AgentManagerPanel(
         }
         sync()
         bindModel()
-        controller.onSelect = { key ->
-            // Focus the list so the freshly created worktree renders as an active selection rather
-            // than the inactive highlight it would get while focus stays on the toolbar.
-            if (tree.select(key, expand = false)) tree.focus()
-            item(key)?.takeIf { controller.progress(it.id) == null }?.let { open(it, focus = false) }
+        controller.onSelect = { key, previous ->
+            if (previous != null) {
+                val baseline = creationStamps.remove(previous)
+                val focus = baseline == null || baseline == stamps()
+                if (focus) {
+                    if (tree.select(key, expand = false)) tree.focus()
+                    item(key)?.takeIf { controller.progress(it.id) == null }?.let { open(it, focus = true) }
+                } else {
+                    item(key)?.takeIf { controller.progress(it.id) == null }?.let {
+                        open(it, focus = false, selectAsCurrent = false)
+                    }
+                }
+            } else {
+                creationStamps.keys.removeIf { !controller.isPending(it) }
+                creationStamps[key] = stamps()
+                // Focus the list so the freshly created worktree renders as an active selection rather
+                // than the inactive highlight it would get while focus stays on the toolbar.
+                if (tree.select(key, expand = false)) tree.focus()
+                item(key)?.takeIf { controller.progress(it.id) == null }?.let { open(it, focus = false) }
+            }
         }
         // A fresh worktree changes what git reports, so bypass both the refresh throttle and the
         // backend's PR cache — that cache was populated before this worktree existed, so serving it
@@ -529,6 +556,7 @@ class AgentManagerPanel(
         ordering.move(key, section)
         sync()
         tree.select(key, expand = false)
+        touch()
     }
 
     @RequiresEdt
@@ -548,7 +576,10 @@ class AgentManagerPanel(
     }
 
     @RequiresEdt
-    internal fun createHosted(anchor: Component) {
+    internal fun createHosted(anchor: Component) = createHosted(anchor, null)
+
+    @RequiresEdt
+    private fun createHosted(anchor: Component, draft: HostedCreatePlan?) {
         val target = project ?: return
         val hosted = target.service<KiloHostedService>()
         if (!hosted.enabled()) {
@@ -567,28 +598,37 @@ class AgentManagerPanel(
             repo,
             sections = sections(),
             section = section(),
+            draft = draft,
         )
         if (!dialog.showAndGet()) return
         val plan = dialog.plan() ?: return
-        val request = HostedCreateWorkspaceDto(
-            repository = hostedRepository(repo, plan.branch),
-            profileID = plan.profileID,
-            prompt = plan.prompt,
-            agent = HostedAgentDto(plan.agent, plan.model, plan.variant),
-            operationKey = java.util.UUID.randomUUID().toString(),
-            messageID = hostedMessageID(),
-        )
-        createHosted(request, plan.section)
+        val request = plan.request(repo, java.util.UUID.randomUUID().toString(), hostedMessageID()) ?: return
+        createHosted(request, plan.section) {
+            if (hostedState.repositoryUrl == repo) createHosted(anchor, plan)
+        }
     }
 
     @RequiresEdt
-    internal fun createHosted(request: HostedCreateWorkspaceDto, section: String? = null) {
+    internal fun createHosted(request: HostedCreateWorkspaceDto, section: String? = null) =
+        createHosted(request, section, null)
+
+    @RequiresEdt
+    private fun createHosted(request: HostedCreateWorkspaceDto, section: String?, edit: (() -> Unit)?) {
         val target = project ?: return
         if (hostedState.signedOut) {
             KiloNotifications.info(target, KiloBundle.message("hosted.workspace.signInRequired"))
             return
         }
         val epoch = hostedEpoch
+        val hosted = target.service<KiloHostedService>()
+        val selected = request.additionalRepositoryIDs.isNotEmpty() || request.environment != null
+        val scoped = selected || request.personal || request.account != null
+        fun sameScope() = !target.isDisposed && epoch == hostedEpoch &&
+            (if (request.personal) hosted.inPersonal(request.account) else hosted.inOrganization(request.account, request.organizationID))
+        if (scoped && !sameScope()) {
+            KiloNotifications.error(target, KiloBundle.message("hosted.workspace.create.scopeChanged"))
+            return
+        }
         val pending = HostedWorkspaceDto(
             ref = HostedWorkspaceRefDto("cloud", HostedWorkspaceEditorKind.PENDING_PREFIX + request.operationKey),
             name = KiloBundle.message("hosted.workspace.progress.creating"),
@@ -596,32 +636,60 @@ class AgentManagerPanel(
             branch = request.repository.branch,
             profileID = request.profileID,
         )
+        val baseline = stamps()
         pendingHosted[pending.ref.key] = pending
         ordering.insert(pending.ref.key, section?.takeIf { ordering.section(it) != null })
         sync()
         tree.select(pending.ref.key, expand = false)
         tree.focus()
-        openHostedWorkspace(target, pending)
+        openHosted(target, pending)
         hostedCs.launch {
-            val result = target.service<KiloHostedService>().create(request)
+            val result = hosted.create(request)
             edt({ !target.isDisposed && !Disposer.isDisposed(this@AgentManagerPanel) }) {
                 pendingHosted.remove(pending.ref.key)
-                if (epoch != hostedEpoch) {
+                if (epoch != hostedEpoch || scoped && !sameScope()) {
                     closeHostedPending(target, pending)
+                    sync()
                     return@edt
                 }
+                val focus = baseline == stamps()
                 val workspace = result.workspace
                 val session = result.session
                 if (result.failure != null || workspace == null || session == null) {
                     closeHostedPending(target, pending)
                     sync()
                     val failure = result.failure
-                    KiloNotifications.error(
-                        target,
-                        KiloBundle.message("hosted.workspace.create.failed"),
-                        failure?.message,
-                        KiloBundle.message("common.retry"),
-                    ) { createHosted(request, section) }
+                    val scopeChanged = failure?.code in setOf("scope_changed", "account_mismatch", "organization_mismatch", "signed_out")
+                    val actions = when {
+                        !scoped || failure?.retryable != false -> listOf(KiloBundle.message("common.retry") to {
+                            if (!scoped || sameScope()) createHosted(request, section, edit)
+                        })
+                        edit != null && !scopeChanged -> listOf(
+                            KiloBundle.message("hosted.workspace.create.editDraft") to { if (sameScope()) edit() },
+                        )
+                        else -> emptyList()
+                    }
+                    val detail = if (!scoped) failure?.message else when (failure?.code) {
+                        "hosted_workspace_repository_unsupported" -> KiloBundle.message("hosted.workspace.repositories.unsupported")
+                        "hosted_workspace_repository_catalog_unavailable" -> KiloBundle.message("hosted.workspace.repositories.failed")
+                        "hosted_workspace_repository_access_denied", "hosted_workspace_repository_unavailable" ->
+                            KiloBundle.message("hosted.workspace.repositories.noAccess")
+                        "hosted_workspace_repository_scope_required", "hosted_workspace_repository_integration_ambiguous" ->
+                            KiloBundle.message("hosted.workspace.repositories.invalidIntegration")
+                        "hosted_workspace_repository_duplicate", "hosted_workspace_repository_path_conflict" ->
+                            KiloBundle.message("hosted.workspace.repositories.conflict")
+                        "hosted_workspace_environment_unsupported" -> KiloBundle.message("hosted.workspace.environments.unsupported")
+                        "hosted_workspace_environment_catalog_unavailable" -> KiloBundle.message("hosted.workspace.environments.failed")
+                        "hosted_workspace_environment_incompatible" -> KiloBundle.message("hosted.workspace.environments.incompatible")
+                        "hosted_workspace_environment_repository_conflict" -> KiloBundle.message("hosted.workspace.environments.conflict")
+                        "hosted_workspace_environment_foreign", "hosted_workspace_environment_revoked" ->
+                            KiloBundle.message("hosted.workspace.environments.noAccess")
+                        "hosted_workspace_environment_stale" -> KiloBundle.message("hosted.workspace.environments.stale")
+                        "hosted_workspace_environment_draft", "hosted_workspace_environment_scope_required" ->
+                            KiloBundle.message("hosted.workspace.environments.invalid")
+                        else -> if (scopeChanged) KiloBundle.message("hosted.workspace.create.scopeChanged") else failure?.message
+                    }
+                    KiloNotifications.error(target, KiloBundle.message("hosted.workspace.create.failed"), detail, actions)
                     return@edt
                 }
                 createdHosted[workspace.ref.key] = workspace
@@ -629,11 +697,16 @@ class AgentManagerPanel(
                 ordering.replace(pending.ref.key, workspace.ref.key)
                 sync()
                 target.service<HostedManagementService>().select(workspace.ref, session.id)
-                tree.select(workspace.ref.key, expand = false)
-                tree.focus()
-                openHostedWorkspace(target, workspace)
-                closeHostedPending(target, pending)
-                target.service<KiloHostedService>().refresh(controller.directory)
+                if (focus) {
+                    tree.select(workspace.ref.key, expand = false)
+                    tree.focus()
+                    openHosted(target, workspace)
+                    closeHostedPending(target, pending)
+                } else {
+                    closeHostedPending(target, pending)
+                    openHosted(target, workspace, focus = false, selectAsCurrent = false)
+                }
+                hosted.refresh(controller.directory)
             }
         }
     }
@@ -653,6 +726,8 @@ class AgentManagerPanel(
     private fun closeHostedPending(target: Project, pending: HostedWorkspaceDto) {
         ordering.prune { it != pending.ref.key }
         service<HostedWorkspaceCache>().remove(pending.ref)
+        val key = editorKey(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(pending))
+        if (FileEditorManager.getInstance(target).selectedFiles.any { editorKey(it) == key }) remember(closedEditors, key)
         target.service<KiloVfsManager>().close(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(pending))
     }
 
@@ -707,10 +782,67 @@ class AgentManagerPanel(
         )
     }
 
-    private fun open(item: WorktreeDto, focus: Boolean) {
+    private fun open(item: WorktreeDto, focus: Boolean, selectAsCurrent: Boolean = true) {
         val target = project ?: return
         if (controller.progress(item.id) != null) return
-        openWorktreeSession(target, item, focus)
+        val key = editorKey(WorktreeSessionEditorKind.ID, worktreeSessionParams(item))
+        val keys = if (selectAsCurrent) emptyList() else existingEditorKeys(target)
+        val hadSelected = FileEditorManager.getInstance(target).selectedFiles.any { editorKey(it) == key }
+        expectEditor(key)
+        keys.forEach(::expectEditor)
+        val opened = openWorktreeSession(target, item, focus, selectAsCurrent)
+        if (!opened || !selectAsCurrent || hadSelected) {
+            forgetEditor(key)
+            keys.forEach(::forgetEditor)
+        }
+    }
+
+    private fun openHosted(target: Project, dto: HostedWorkspaceDto, focus: Boolean = true, selectAsCurrent: Boolean = true) {
+        val key = editorKey(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(dto))
+        val keys = if (selectAsCurrent) emptyList() else existingEditorKeys(target)
+        val hadSelected = FileEditorManager.getInstance(target).selectedFiles.any { editorKey(it) == key }
+        expectEditor(key)
+        keys.forEach(::expectEditor)
+        val opened = openHostedWorkspace(target, dto, focus, selectAsCurrent)
+        if (!opened || !selectAsCurrent || hadSelected) {
+            forgetEditor(key)
+            keys.forEach(::forgetEditor)
+        }
+    }
+
+    private fun stamps(): Stamps = Stamps(editorStamp, tree.selectionStamp())
+
+    private fun touch() {
+        editorStamp++
+        tree.noteUserSelection()
+    }
+
+    private fun editorKey(file: VirtualFile?): String? = when (val target = file) {
+        null -> null
+        is KiloVirtualFile -> "kilo:${target.path.canonical()}"
+        else -> "file:${target.path}"
+    }
+
+    private fun editorKey(kind: String, params: Map<String, String>): String =
+        "kilo:${KiloPath(kind, params).canonical()}"
+
+    private fun existingEditorKeys(target: Project): List<String> =
+        FileEditorManager.getInstance(target).openFiles.mapNotNull(::editorKey)
+
+    private fun expectEditor(key: String) = remember(expectedEditors, key)
+
+    private fun forgetEditor(key: String) {
+        expectedEditors.remove(key)
+    }
+
+    private fun remember(queue: ArrayDeque<String>, key: String) {
+        if (key !in queue) queue.addLast(key)
+    }
+
+    private fun consume(queue: ArrayDeque<String>, key: String?): Boolean {
+        val index = if (key == null) -1 else queue.indexOf(key)
+        if (index < 0) queue.clear() else repeat(index + 1) { queue.removeFirst() }
+        return index >= 0
     }
 
     @RequiresEdt
@@ -908,6 +1040,7 @@ class AgentManagerPanel(
                 controller.directory, item.path, PendingPrompt(text, injectedTitle = title),
             )
         }
+        editorStamp++
         open(item, focus = true)
     }
 
@@ -1055,6 +1188,7 @@ class AgentManagerPanel(
      * the selection somewhere unpredictable.
      */
     private fun advance(next: WorktreeDto?) {
+        touch()
         if (next == null) {
             tree.clearSelection()
             return
@@ -1127,7 +1261,19 @@ class AgentManagerPanel(
         target.service<WorktreeEditorMatchers>().register(WorktreeSessionEditorMatcher)
         val bus = target.messageBus.connect(this)
         bus.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
-            override fun selectionChanged(event: FileEditorManagerEvent) = track(event.newFile)
+            override fun selectionChanged(event: FileEditorManagerEvent) {
+                val old = editorKey(event.oldFile)
+                val new = editorKey(event.newFile)
+                val expected = consume(expectedEditors, new)
+                val closed = consume(closedEditors, old)
+                if (expected) {
+                    if (new != null) closedEditors.remove(new)
+                    return
+                }
+                if (closed) return
+                editorStamp++
+                track(event.newFile)
+            }
         })
         track(FileEditorManager.getInstance(target).selectedFiles.firstOrNull())
     }
@@ -1171,22 +1317,22 @@ class AgentManagerPanel(
                 .filterNot { it.ref.key in removedHosted }
             val keys = visible.mapTo(mutableSetOf()) { it.ref.key }
             val pending = if (hostedState.signedOut) emptyList() else pendingHosted.values.map {
-                HostedWorkspaceRowData(it, progress = KiloBundle.message("hosted.workspace.progress.creating.short"))
+                HostedWorkspaceRowData(it, activity = KiloBundle.message("hosted.workspace.progress.creating.short"))
             }
             val created = if (hostedState.signedOut) emptyList() else createdHosted.values
                 .filterNot { it.ref.key in keys || management?.excluded(it.ref) == true }
-                .map { HostedWorkspaceRowData(it, hostedState.presentation(it.ref)) }
-            (pending + created + visible.map { dto ->
+            (pending + (created + visible).map { dto ->
                 val kinds = activity.filterKeys { id ->
                     HostedIDs.parseSession(id)?.let {
                         it.first == dto.ref.providerID && it.second == dto.ref.workspaceID
                     } == true
                 }.values
                 val status = hostedState.presentation(dto.ref)
+                val state = HostedWorkspaceStatus.of(status)
                 val known = dto.sessionCursor == null && dto.sessions.isNotEmpty() &&
                     dto.sessions.all { it.id in observed }
                 val kind = aggregateSessionActivity(kinds) ?: SessionActivityKind.RUNNING.takeIf {
-                    HostedWorkspaceStatus.of(status).busy() || (!known && status?.hasActiveTurn == true)
+                    state.starting || (!known && status?.hasActiveTurn == true)
                 }
                 val progress = if (dto.ref.key in deletingHosted) KiloBundle.message("common.deleting") else null
                 HostedWorkspaceRowData(dto, status, kind, progress)

@@ -12,25 +12,30 @@ type Event = {
 
 function feed<T>() {
   const list: T[] = []
-  const wait: Array<() => void> = []
-  const state = { done: false }
+  let next = Promise.withResolvers<void>()
+  const wake = () => {
+    next.resolve()
+    next = Promise.withResolvers<void>()
+  }
 
   return {
     push(item: T) {
       list.push(item)
-      while (wait.length) wait.shift()?.()
+      wake()
     },
-    end() {
-      state.done = true
-      while (wait.length) wait.shift()?.()
-    },
-    async *stream() {
-      while (!state.done || list.length) {
-        if (list.length) {
-          yield list.shift() as T
-          continue
+    async *stream(signal: AbortSignal) {
+      signal.addEventListener("abort", wake, { once: true })
+      try {
+        while (!signal.aborted) {
+          const item = list.shift()
+          if (item === undefined) {
+            await next.promise
+            continue
+          }
+          yield item
         }
-        await new Promise<void>((resolve) => wait.push(resolve))
+      } finally {
+        signal.removeEventListener("abort", wake)
       }
     },
   }
@@ -100,8 +105,12 @@ function args() {
 const exitCode = process.exitCode
 const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY")
 const stream = Bun.stdin.stream
+const create = KiloRunDrain.create
+let clock: { mockRestore(): void } | undefined
 
 afterEach(async () => {
+  clock?.mockRestore()
+  clock = undefined
   await mock.module("@kilocode/sdk/v2", () => actual)
   process.exitCode = exitCode ?? 0
   Bun.stdin.stream = stream
@@ -118,16 +127,16 @@ async function run(
   overrides: Record<string, unknown> = {},
   terminal = true,
 ) {
+  sdk.permission = { list: async () => ({ data: [] }) }
   sdk.event = {
-    subscribe: async () => {
+    subscribe: async (_input: unknown, opts: { signal: AbortSignal }) => {
       q.push({ type: "server.connected", properties: {} })
-      return { stream: q.stream() }
+      return { stream: q.stream(opts.signal) }
     },
   }
   sdk.kilocode = {
     drainSession: async (input: { sessionID: string; token: string }) => {
       q.push({ type: "session.drained", properties: input })
-      q.end()
       return { data: true }
     },
   }
@@ -148,16 +157,11 @@ async function run(
     value: terminal,
   })
 
-  const create = KiloRunDrain.create
-  const clock = spyOn(KiloRunDrain, "create").mockImplementation((id) => ({
+  clock = spyOn(KiloRunDrain, "create").mockImplementation((id) => ({
     ...create(id),
     pause: async () => undefined,
   }))
-  try {
-    return await RunCommand.handler({ ...args(), ...overrides } as never)
-  } finally {
-    clock.mockRestore()
-  }
+  return RunCommand.handler({ ...args(), ...overrides } as never)
 }
 
 describe("cli run network retries", () => {

@@ -1,6 +1,5 @@
 package ai.kilocode.client.agentManager.hosted
 
-import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
 import ai.kilocode.rpc.dto.WorktreeDirtyDto
@@ -14,17 +13,11 @@ internal data class HostedWorkspaceHeaderChanges(
 /**
  * Projects the passive saved snapshot into the same header model local worktrees use.
  *
- * A snapshot that was never captured, or whose capture is inconsistent, is unknown rather than clean.
- * The header keeps both comparison controls but must not claim `0 files` for data that does not exist,
- * so those states carry [WorktreeStatsDto.unavailable] and a reason. Truncated snapshots keep their
- * counts and are marked [WorktreeStatsDto.incomplete] instead.
+ * Unavailable snapshots do not contribute counts to the header. Truncated snapshots keep their
+ * counts and are marked [WorktreeStatsDto.incomplete].
  */
-internal fun HostedWorkspaceChangesDto.headerChanges(): HostedWorkspaceHeaderChanges {
-    val missing = when (status) {
-        "captured" -> null
-        "inconsistent" -> KiloBundle.message("diff.editor.hosted.inconsistent")
-        else -> KiloBundle.message("diff.editor.hosted.notCaptured")
-    }
+internal fun HostedWorkspaceChangesDto.headerChanges(): HostedWorkspaceHeaderChanges? {
+    if (status != "captured") return null
     val groups = comparisons.orEmpty()
     val committed = groups.flatMap { it.files }.filter { it.scope == "against-base-branch" }
     val local = groups.flatMap { it.files }.filter { it.scope == "uncommitted" }
@@ -37,13 +30,11 @@ internal fun HostedWorkspaceChangesDto.headerChanges(): HostedWorkspaceHeaderCha
     val localDeletions = local.deletions()
     return HostedWorkspaceHeaderChanges(
         stats = WorktreeStatsDto(ref.key, committedAdditions, committedDeletions, files = committed.size,
-            base = bases.singleOrNull().orEmpty(), unavailable = missing != null, reason = missing.orEmpty(),
-            incomplete = missing == null && (partial || committedAdditions == Int.MAX_VALUE ||
-                committedDeletions == Int.MAX_VALUE)),
+            base = bases.singleOrNull().orEmpty(),
+            incomplete = partial || committedAdditions == Int.MAX_VALUE || committedDeletions == Int.MAX_VALUE),
         dirty = WorktreeDirtyDto(ref.key, localAdditions, localDeletions, files = local.size,
-            untracked = local.count { !it.tracked }, unavailable = missing != null, reason = missing.orEmpty(),
-            incomplete = missing == null && (partial || localAdditions == Int.MAX_VALUE ||
-                localDeletions == Int.MAX_VALUE)),
+            untracked = local.count { !it.tracked },
+            incomplete = partial || localAdditions == Int.MAX_VALUE || localDeletions == Int.MAX_VALUE),
     )
 }
 
