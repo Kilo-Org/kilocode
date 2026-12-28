@@ -38,7 +38,7 @@ import { $ } from "bun"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { tmpdir as systemTmpdir } from "node:os"
 import { Effect, Fiber, Layer, ManagedRuntime } from "effect"
-import { HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
 import { HttpApi, HttpApiBuilder } from "effect/unstable/httpapi"
 import { NodeHttpServer } from "@effect/platform-node"
 import fs from "fs/promises"
@@ -276,7 +276,8 @@ function layer(url: string) {
   ).pipe(Layer.provideMerge(NodeHttpServer.layerTest))
 }
 
-const it = testEffect(layer(server.url.origin))
+// Effect memoizes its default fetch, which can retain a restored spy from another suite.
+const it = testEffect(Layer.merge(layer(server.url.origin), Layer.succeed(FetchHttpClient.Fetch, realFetch)))
 
 // Substitute only the fixture's repository identity. Git checks, the route,
 // and ingest remain real; remote URL validation has separate Git tests.
@@ -490,6 +491,7 @@ it.live(
         expect(relay.ingest.has(seededA.session)).toBe(false)
         expect(relay.body).toMatchObject({ sessions: [{ sourceKiloSessionId: seededB.session }] })
       } finally {
+        relay.ingestStatus = 200
         yield* Effect.promise(() => repoA[Symbol.asyncDispose]())
         yield* Effect.promise(() => repoB[Symbol.asyncDispose]())
       }
