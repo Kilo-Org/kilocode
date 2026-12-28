@@ -322,6 +322,79 @@ test("a republished approval update changes the prompt copy and choices", async 
   }
 })
 
+test("a republished approval update preserves a highlighted choice that remains available", async () => {
+  await using tmp = await tmpdir()
+  const requests: { path: string; body: unknown }[] = []
+  const [live, setLive] = createSignal<PermissionRequest>({
+    ...request(),
+    approval: {
+      provenance: "organization_policy",
+      capabilities: { always: false, automatic: false },
+      revalidation: { revision: 7 },
+    },
+  })
+  const app = await mount(tmp.path, requests, live)
+  try {
+    await capture(app, "one-time approval")
+    app.mockInput.pressKey("l")
+    await app.flush()
+    setLive({
+      ...request(),
+      managed: { revision: 8 },
+      approval: {
+        provenance: "organization_manual",
+        capabilities: { always: true, automatic: false },
+        revalidation: { revision: 8 },
+      },
+    })
+    await capture(app, "disabled automatic approval")
+    app.mockInput.pressEnter()
+    await app.flush()
+    await wait(() => app.renderer.currentFocusedEditor instanceof TextareaRenderable)
+    expect(requests).toEqual([])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("withdrawing always while confirming resets to the current permission prompt", async () => {
+  await using tmp = await tmpdir()
+  const requests: { path: string; body: unknown }[] = []
+  const [live, setLive] = createSignal<PermissionRequest>({
+    ...request(),
+    managed: { revision: 7 },
+    approval: {
+      provenance: "organization_manual",
+      capabilities: { always: true, automatic: false },
+      revalidation: { revision: 7 },
+    },
+  })
+  const app = await mount(tmp.path, requests, live)
+  try {
+    await capture(app, "disabled automatic approval")
+    app.mockInput.pressKey("l")
+    await app.flush()
+    app.mockInput.pressEnter()
+    await capture(app, "Always allow")
+    setLive({
+      ...request(),
+      managed: { revision: 8 },
+      approval: {
+        provenance: "organization_policy",
+        capabilities: { always: false, automatic: false },
+        revalidation: { revision: 8 },
+      },
+    })
+    const frame = await capture(app, "one-time approval")
+    expect(frame).not.toContain("This will allow")
+    expect(frame).not.toContain("Allow always")
+    expect(frame).toContain("Allow once")
+    expect(requests).toEqual([])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("rejecting a manual-only approval sends an interactive rejection without persisting", async () => {
   await using tmp = await tmpdir()
   const requests: { path: string; body: unknown }[] = []
