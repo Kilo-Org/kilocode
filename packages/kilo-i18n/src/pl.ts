@@ -252,6 +252,10 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "Automatyczne zatwierdzanie jest wyłączone w konfiguracji tego projektu.",
   "tui.autoApprove.saveFailed": "Nie udało się zapisać ustawienia automatycznego zatwierdzania.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "Rzeczywista opłata może się różnić w zależności od wybranego dostawcy.",
+  "model.preview.byokBilling": "Zwykle rozliczane przez Twoje konto u dostawcy.",
+
   // Session transcript export
   "session.export.success": "Transkrypcja sesji została wyeksportowana jako Markdown.",
   "session.export.error": "Nie udało się wyeksportować transkrypcji sesji",

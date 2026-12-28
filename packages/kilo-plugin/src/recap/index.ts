@@ -96,6 +96,7 @@ export const Plugin = define({
           return generateService.value.text({
             prompt: input.prompt,
             system: input.system,
+            sessionID: input.sessionID,
             ...(input.model ? { model: input.model } : {}),
           })
         }
@@ -150,7 +151,7 @@ export const Plugin = define({
 
       const task = Effect.gen(function* () {
         const text = yield* RecapGenerate.generate(
-          { messages: input.messages, sessionModel: input.sessionModel },
+          { sessionID: input.sessionID, messages: input.messages, sessionModel: input.sessionModel },
           runtime,
         )
         const current = yield* read(input.sessionID)

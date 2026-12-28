@@ -177,7 +177,7 @@ const newSession = Effect.fn(function* (
   const next = yield* input.ctx.session.create({ agent: code, model })
   yield* input.bus.publish(TuiEvent.SessionSelect, { sessionID: next.id })
 
-  const handover = yield* summary(input.ctx, history, planning)
+  const handover = yield* summary(input.ctx, input.sessionID, history, planning)
   const todos = PlanHandover.todos(history)
   const text = [
     `Plan file: ${PlanFile.display(file, input.ctx.location)}\nRead this file first and treat it as the source of truth for implementation.`,
@@ -188,7 +188,12 @@ const newSession = Effect.fn(function* (
 })
 
 /** The handover summary from the compaction agent model when one is set, else the model that wrote the plan. */
-const summary = Effect.fn(function* (ctx: Context, history: ReadonlyArray<SessionMessage.Info>, planning: Model.Ref) {
+const summary = Effect.fn(function* (
+  ctx: Context,
+  sessionID: Session.ID,
+  history: ReadonlyArray<SessionMessage.Info>,
+  planning: Model.Ref,
+) {
   const generate = yield* Effect.serviceOption(Generate.Service)
   if (Option.isNone(generate)) return ""
   const model =
@@ -199,6 +204,6 @@ const summary = Effect.fn(function* (ctx: Context, history: ReadonlyArray<Sessio
   return yield* PlanHandover.generate({
     messages: history,
     model,
-    generate: (request) => generate.value.text(request),
+    generate: (request) => generate.value.text({ ...request, sessionID }),
   })
 })

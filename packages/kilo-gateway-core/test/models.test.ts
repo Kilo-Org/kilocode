@@ -6,10 +6,10 @@ import { fixture } from "../src/testing.js"
 describe("KiloModels", () => {
   test("distinguishes a decoded catalog with no chat model from malformed catalog rows", () => {
     const onlyMedia = { id: "fixture/image", name: "Fixture", context_length: 8192, supported_parameters: ["temperature"], architecture: { output_modalities: ["image"] } }
-    const catalog = KiloModels.catalogDecode({ data: [onlyMedia, { id: 9 }] }, false)
+    const catalog = KiloModels.catalogDecode({ data: [onlyMedia, { id: 9 }] })
     expect(catalog).toMatchObject({ models: [], decoded: 1 })
     expect(catalog.images.map((model) => model.id)).toEqual([onlyMedia.id])
-    expect(KiloModels.catalogDecode({ data: [{ id: 9 }] }, false)).toEqual({ models: [], images: [], decoded: 0 })
+    expect(KiloModels.catalogDecode({ data: [{ id: 9 }] })).toEqual({ models: [], images: [], decoded: 0 })
   })
 
   test("fetches personal models with pricing, variants, dialect, prompt, autoRouting, and terminalBench", async () => {
@@ -74,20 +74,23 @@ describe("KiloModels", () => {
     })
   })
 
-  test("filters the anonymous catalog to isFree === true only", async () => {
+  test("keeps paid models in the anonymous catalog so signed-out users can discover them", async () => {
     using backend = fixture()
     const result = await Effect.runPromise(KiloModels.get({ server: backend.url }))
     expect(result.anonymous).toBe(true)
-    expect(result.models.map((model) => model.id)).toEqual(["kilo-auto/free", "kilo-auto/small"])
-    expect(result.models.every((model) => model.free)).toBe(true)
-    expect(result.imageModels).toEqual([])
+    expect(result.models.map((model) => [model.id, model.free])).toEqual([
+      ["kilo-auto/free", true],
+      ["kilo-auto/frontier", false],
+      ["kilo-auto/small", true],
+    ])
+    expect(result.imageModels.map((model) => model.id)).toEqual(["google/gemini-2.5-flash-image"])
   })
 
-  test("retains an explicit empty token without exposing paid anonymous models", async () => {
+  test("retains an explicit empty token and sends no authorization", async () => {
     using backend = fixture()
     const result = await Effect.runPromise(KiloModels.get({ server: backend.url, token: "" }))
     expect(result.anonymous).toBe(false)
-    expect(result.models.map((model) => model.id)).toEqual(["kilo-auto/free", "kilo-auto/small"])
+    expect(result.models.map((model) => model.id)).toEqual(["kilo-auto/free", "kilo-auto/frontier", "kilo-auto/small"])
     expect(backend.requests).toEqual([
       { method: "GET", path: "/api/openrouter/models", authorization: null },
     ])
@@ -124,7 +127,7 @@ describe("KiloModels", () => {
     })
   })
 
-  test("falls back to the anonymous free catalog on a personal 401, but never on a team 401", async () => {
+  test("falls back to the anonymous catalog on a personal 401, but never on a team 401", async () => {
     using backend = fixture()
     let calls = 0
     const server = Bun.serve({
@@ -140,7 +143,7 @@ describe("KiloModels", () => {
       const personal = await Effect.runPromise(KiloModels.get({ server: server.url.origin, token: "expired" }))
       expect(calls).toBe(2)
       expect(personal.anonymous).toBe(true)
-      expect(personal.models.map((model) => model.id)).toEqual(["kilo-auto/free", "kilo-auto/small"])
+      expect(personal.models.map((model) => model.id)).toEqual(["kilo-auto/free", "kilo-auto/frontier", "kilo-auto/small"])
 
       backend.state.teamModelsStatus = 401
       expect(
@@ -180,7 +183,6 @@ describe("KiloModels", () => {
           },
         ],
       },
-      false,
     )
     expect(models.map((model) => model.id)).toEqual(["typesafe/jev-router"])
     expect(models[0]?.cost).toBeUndefined()
@@ -202,7 +204,6 @@ describe("KiloModels", () => {
           opencode: { ai_sdk_provider: provider },
         })),
       },
-      false,
     )
     expect(models.map((model) => model.aiSDKProvider)).toEqual([
       "anthropic",
@@ -259,7 +260,6 @@ describe("KiloModels", () => {
           opencode: { prompt: "codex", variants },
         })),
       },
-      false,
     )
     expect(models).toHaveLength(6)
     expect(models.every((model) => model.prompt === "codex")).toBe(true)

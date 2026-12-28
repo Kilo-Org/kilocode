@@ -386,7 +386,15 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
     Effect.callback<Spawned, PlatformError.PlatformError>((resume) => {
       const closed = Deferred.makeUnsafe<readonly [code: number | null, signal: NodeJS.Signals | null]>()
       const exited = Deferred.makeUnsafe<readonly [code: number | null, signal: NodeJS.Signals | null]>()
-      const proc = launch(file, command.args.map(unwrap), opts)
+      // kilocode_change start - cross-spawn >= 7.1.1 throws synchronously on Windows cmd.exe line breaks; fail with PlatformError instead of defecting
+      let proc: NodeChildProcess.ChildProcess
+      try {
+        proc = launch(file, command.args.map(unwrap), opts)
+      } catch (err) {
+        resume(Effect.fail(toPlatformError("spawn", toError(err), command)))
+        return
+      }
+      // kilocode_change end
       let settle = () => {}
       let end = false
       let exit: readonly [code: number | null, signal: NodeJS.Signals | null] | undefined

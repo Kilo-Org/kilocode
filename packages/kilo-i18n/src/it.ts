@@ -250,6 +250,10 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "L'approvazione automatica è disattivata nella configurazione di questo progetto.",
   "tui.autoApprove.saveFailed": "Impossibile salvare l'impostazione di approvazione automatica.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "Il costo effettivo può variare in base al provider scelto.",
+  "model.preview.byokBilling": "Di solito addebitato sul tuo account del provider.",
+
   // Session transcript export
   "session.export.success": "Trascrizione della sessione esportata in formato Markdown.",
   "session.export.error": "Impossibile esportare la trascrizione della sessione",

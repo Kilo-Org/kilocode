@@ -300,5 +300,10 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     switches++
   }
 
-  return { enabled, windowID, version, bound, ensure, policyFor, begin, evictable, apply, drop, reset }
+  /** Whether the window still names an organization, from its startup value or a later switch. */
+  function organizationRequired() {
+    return typeof desired?.org === "string"
+  }
+
+  return { enabled, organizationRequired, windowID, version, bound, ensure, policyFor, begin, evictable, apply, drop, reset }
 }
