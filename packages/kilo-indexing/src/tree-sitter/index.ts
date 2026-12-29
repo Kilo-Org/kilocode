@@ -123,7 +123,7 @@ export async function parseSourceCodeDefinitionsForFile(filePath: string): Promi
   // Markdown files use a custom parser (no tree-sitter WASM needed)
   if (ext === ".md" || ext === ".markdown") {
     const fileContent = await fs.readFile(filePath, "utf8")
-    const lines = fileContent.split("\n")
+    const lines = fileContent.split(/\r?\n/)
     const markdownCaptures = parseMarkdown(fileContent)
     const markdownDefinitions = processCaptures(markdownCaptures, lines, "markdown")
 
