@@ -21,6 +21,7 @@ import {
   inspectDockerImage,
   requireDocker,
   runContainer,
+  type DockerCommandRuntime,
   type DockerImageIdentity,
   type DockerTarget,
 } from "@kilocode/kilo-e2e/docker"
@@ -78,6 +79,47 @@ const opencodeDir = resolve(repositoryRoot, "packages/opencode")
 const dockerDir = join(packageRoot, "tests/managed-policy-e2e/docker")
 const verifyEmbedded: VerifyEmbedded = (input) => verifyEntry(input)
 const active = new Set<Bun.Subprocess>()
+const control = { interrupted: false }
+
+function trackedDockerRuntime(): DockerCommandRuntime {
+  return {
+    async exec(args, options) {
+      try {
+        if (!options?.capture) {
+          const child = Bun.spawn(["docker", ...args], {
+            stdin: "ignore",
+            stdout: "inherit",
+            stderr: "inherit",
+          })
+          active.add(child)
+          try {
+            return { code: await child.exited, stdout: "", stderr: "" }
+          } finally {
+            active.delete(child)
+          }
+        }
+        const child = Bun.spawn(["docker", ...args], {
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+        active.add(child)
+        try {
+          const [code, stdout, stderr] = await Promise.all([
+            child.exited,
+            new Response(child.stdout).text(),
+            new Response(child.stderr).text(),
+          ])
+          return { code, stdout, stderr }
+        } finally {
+          active.delete(child)
+        }
+      } catch (error) {
+        return { code: 1, stdout: "", stderr: error instanceof Error ? error.message : String(error) }
+      }
+    },
+  }
+}
 
 async function run(
   commandName: string,
@@ -101,15 +143,20 @@ async function run(
 
 async function capture(commandName: string, args: string[], cwd?: string): Promise<string> {
   const child = Bun.spawn([commandName, ...args], { cwd, stdout: "pipe", stderr: "pipe" })
-  const [exit, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ])
-  if (exit !== 0) {
-    throw new SetupError(`${commandName} ${args.join(" ")} exited ${exit}${stderr ? `: ${stderr.trim()}` : ""}`)
+  active.add(child)
+  try {
+    const [exit, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    if (exit !== 0) {
+      throw new SetupError(`${commandName} ${args.join(" ")} exited ${exit}${stderr ? `: ${stderr.trim()}` : ""}`)
+    }
+    return stdout
+  } finally {
+    active.delete(child)
   }
-  return stdout
 }
 
 async function gitCommit(): Promise<string> {
@@ -118,8 +165,13 @@ async function gitCommit(): Promise<string> {
   return commit
 }
 
-async function imageIdentity(image: string, platform: string, missing: string): Promise<DockerImageIdentity> {
-  const identity = await inspectDockerImage(image)
+async function imageIdentity(
+  image: string,
+  platform: string,
+  missing: string,
+  runtime?: DockerCommandRuntime,
+): Promise<DockerImageIdentity> {
+  const identity = await inspectDockerImage(image, runtime)
   if (!identity) throw new SetupError(missing)
   if (!imagePlatformMatches(identity.platform, platform)) {
     throw new SetupError(`Docker image ${image} platform ${identity.platform} does not match expected ${platform}`)
@@ -385,14 +437,14 @@ async function runDocker(input: {
 async function runPackage(input: { options: Options; packageDir: string }): Promise<number> {
   const target = resolveTarget(input.options.platform)
   assertDockerHost()
-  await requireDocker()
+  const runtime = trackedDockerRuntime()
+  await requireDocker(runtime)
   const output = preparePackageRoot(input.packageDir)
   const stage = mkdtempSync(join(tmpdir(), "kilo-vscode-policy-package-"))
-  const state = { interrupted: false }
+  control.interrupted = false
   const onSignal = () => {
-    if (state.interrupted) return
-    state.interrupted = true
-    rmSync(stage, { recursive: true, force: true })
+    if (control.interrupted) return
+    control.interrupted = true
     for (const child of active) child.kill("SIGTERM")
   }
   process.once("SIGINT", onSignal)
@@ -403,32 +455,47 @@ async function runPackage(input: { options: Options; packageDir: string }): Prom
     const binary = join(binDir, "kilo")
     const entry = "extension/bin/kilo"
     for (const step of linuxBuildSteps({ target, opencodeDir, vscodeDir: packageRoot, vsix })) {
-      if (state.interrupted) return 130
+      if (control.interrupted) return 130
       console.log(`[policy-e2e] ${step.name}`)
       const exit = await run(step.command, step.args, { cwd: step.cwd, env: step.env })
-      if (state.interrupted) return 130
+      if (control.interrupted) return 130
       if (exit !== 0) throw new SetupError(`${step.name} exited ${exit}`)
     }
+    if (control.interrupted) return 130
     if (!existsSync(vsix)) throw new SetupError(`Packaged VSIX was not produced at ${vsix}`)
     if (!existsSync(binary)) throw new SetupError(`Staged CLI binary was not produced at ${binary}`)
     assertStagedBinary(binary, target)
     const cliSha = await verify({ file: vsix, binary, entry }).catch((error: unknown) => {
+      if (control.interrupted) return undefined
       throw new SetupError(verifyFailure(vsix, error))
     })
+    if (control.interrupted || !cliSha) return 130
     console.log(`[policy-e2e] verified VSIX and ${target.target} CLI digest ${cliSha}`)
     const driverDir = join(stage, "driver")
     await bundleDriver(driverDir)
-    if (state.interrupted) return 130
+    if (control.interrupted) return 130
     const image = imageBuildPlan({ target, dockerDir })
-    const built = await ensureDockerImage(image).catch((error: unknown) => ensureImageError(error, image.image))
-    if (state.interrupted) return 130
+    const built = await ensureDockerImage(image, runtime).catch((error: unknown) => {
+      if (control.interrupted) return undefined
+      return ensureImageError(error, image.image)
+    })
+    if (control.interrupted || !built) return 130
     console.log(`[policy-e2e] docker image ${built.image}${built.built ? " built" : " cached"}`)
     const identity = await imageIdentity(
       image.image,
       target.platform,
       `Docker image ${image.image} is not available after ensure.`,
-    )
-    const commit = await gitCommit()
+      runtime,
+    ).catch((error: unknown) => {
+      if (control.interrupted) return undefined
+      throw error
+    })
+    if (control.interrupted || !identity) return 130
+    const commit = await gitCommit().catch((error: unknown) => {
+      if (control.interrupted) return undefined
+      throw error
+    })
+    if (control.interrupted || !commit) return 130
     const packaged = await writeInputsPackage({
       dir: output,
       vsix,
@@ -438,7 +505,11 @@ async function runPackage(input: { options: Options; packageDir: string }): Prom
       target,
       image: { ref: image.image, platform: target.platform, digest: identity.digest },
       verifyEmbedded,
+    }).catch((error: unknown) => {
+      if (control.interrupted) return undefined
+      throw error
     })
+    if (control.interrupted || !packaged) return 130
     console.log(`[policy-e2e] packaged inputs: ${packaged.root}`)
     console.log(`[policy-e2e] manifest: ${join(packaged.root, INPUTS_MANIFEST_FILE)}`)
     console.log(`[policy-e2e] target: ${packaged.target.platform}`)
@@ -453,6 +524,7 @@ async function runPackage(input: { options: Options; packageDir: string }): Prom
         digests: packaged.digests,
       }),
     )
+    if (control.interrupted) return 130
     return 0
   } finally {
     process.off("SIGINT", onSignal)
@@ -579,6 +651,10 @@ main(process.argv.slice(2))
     process.exitCode = code
   })
   .catch((error) => {
+    if (control.interrupted) {
+      process.exitCode = 130
+      return
+    }
     console.error(`[policy-e2e] ${error instanceof Error ? error.message : String(error)}`)
     if (error instanceof RunnerError && error.kind === "usage") console.error("Run with --help for usage.")
     process.exitCode = errorExitCode(error)

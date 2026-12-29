@@ -89,6 +89,19 @@ describe("evidence secret redaction", () => {
     expect(() => assertNoSecrets(redacted)).not.toThrow()
   })
 
+  test("redacts mixed-case Basic auth tokens including lowercase header variants", () => {
+    for (const header of [
+      "Authorization: Basic dXNlcjpwYXNz",
+      "authorization: basic dXNlcjpwYXNz",
+      "probe: BASIC dXNlcjpwYXNz",
+    ]) {
+      const redacted = redactSecrets(header)
+      expect(redacted).not.toContain("dXNlcjpwYXNz")
+      expect(redacted).toContain("[redacted]")
+      expect(() => assertNoSecrets(redacted)).not.toThrow()
+    }
+  })
+
   test("leaves non-secret prose unchanged", () => {
     expect(redactSecrets("basic authentication required")).toBe("basic authentication required")
     expect(redactSecrets("token count: 12")).toBe("token count: 12")

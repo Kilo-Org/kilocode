@@ -37,7 +37,7 @@ const SECRET_VALUES = [
 
 const REDACT_PATTERNS = [
   /\bbearer\s+[a-z0-9._~+/-]{8,}/gi,
-  /\bbasic\s+(?=[a-z0-9+/=]*[A-Z0-9+/=])[a-z0-9+/=]{8,}={0,2}\b/g,
+  /\b[Bb][Aa][Ss][Ii][Cc]\s+(?=[A-Za-z0-9+/=]*[A-Z0-9+/=])[A-Za-z0-9+/=]{8,}={0,2}\b/g,
   /\bgh[pousr]_[A-Za-z0-9]{8,}/g,
   /\bsk-[A-Za-z0-9_-]{8,}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
