@@ -44,7 +44,10 @@ describe("model access controls documentation", () => {
     const requestRouting = page.slice(start, end)
 
     expect(requestRouting).toContain(
-      "Kilo Auto and custom routers send prompt prefixes to a classifier through Kilo's OpenRouter connection to select a model",
+      "Kilo Auto and custom routers send prompt prefixes to a classifier through Kilo's OpenRouter connection, or through the Vercel AI Gateway when an inference region is selected, to select a model",
+    )
+    expect(requestRouting).toContain(
+      "Requests that use your organization's own provider keys (BYOK) are exempt from these routing rules, including OpenRouter and Vercel AI Gateway keys.",
     )
     expect(requestRouting).toContain(
       "The classifier obeys the **Inference region**, **Allow OpenRouter**, model and provider access, and **Data collection** policies.",
