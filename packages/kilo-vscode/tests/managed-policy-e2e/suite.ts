@@ -22,6 +22,13 @@ import { SetupError } from "./errors"
 import { cdpUrl, launchArgs } from "./launch"
 import type { CaseResult } from "./report"
 import type { Selection } from "./selection"
+import {
+  SESSION_EVENTS_FILE,
+  createSessionRecorder,
+  type SessionEventInput,
+  type SessionInteraction,
+  type SessionRecorder,
+} from "./session"
 
 export type SeedCommand = { command: string; args: string[]; cwd?: string }
 
@@ -353,6 +360,135 @@ async function openKilo(page: Page) {
       nodes.map((node) => node.getAttribute("aria-label")).filter((label): label is string => Boolean(label)),
     )
   throw new Error(`Could not find the Kilo Code activity bar item; labels: ${labels.join(", ")}`)
+}
+
+async function openKiloWithMouse(page: Page) {
+  const deadline = Date.now() + 30_000
+  let last: unknown
+  while (Date.now() < deadline) {
+    if (stopped()) throw new Error("Interrupted")
+    const target = page
+      .locator('.activitybar [aria-label^="Kilo Code"], [id="workbench.view.extension.kilo-code-ActivityBar"]')
+      .first()
+    try {
+      if (await target.count()) {
+        await target.click({ timeout: 2_000 })
+        return
+      }
+    } catch (error) {
+      last = error
+    }
+    await Bun.sleep(200)
+  }
+  const labels = await page
+    .locator(".activitybar [aria-label]")
+    .evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("aria-label")).filter((label): label is string => Boolean(label)),
+    )
+    .catch(() => [])
+  throw new Error(
+    `Could not click the Kilo Code activity bar item with real input${last instanceof Error ? `: ${last.message}` : ""}; labels: ${labels.join(", ")}`,
+  )
+}
+
+async function completeOnboardingWithMouse(body: Locator): Promise<boolean> {
+  const ready = Date.now() + 15_000
+  let initial = ""
+  while (Date.now() < ready && !initial) {
+    initial = await bounded(
+      body.innerText().catch(() => ""),
+      1_000,
+      "",
+    )
+    if (!initial) await Bun.sleep(100)
+  }
+  if (!initial) throw new Error("Kilo webview remained empty during onboarding")
+  if (!initial.includes("Welcome to Kilo")) return false
+  const choice = body.locator("button.work-style-mode").filter({ hasText: "High autonomy" }).first()
+  const rendered = await bounded(
+    choice
+      .waitFor({ state: "visible", timeout: 5_000 })
+      .then(() => true)
+      .catch(() => false),
+    6_000,
+    false,
+  )
+  if (!rendered) throw new Error("Kilo high-autonomy onboarding option was not rendered")
+  await choice.click({ timeout: 5_000 })
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const text = await bounded(
+      body.innerText().catch(() => ""),
+      500,
+      "",
+    )
+    if (!text.includes("Welcome to Kilo")) return true
+    await Bun.sleep(100)
+  }
+  throw new Error("Kilo onboarding did not close after selecting high autonomy")
+}
+
+async function recordStep<T>(
+  recorder: SessionRecorder,
+  step: string,
+  action: SessionEventInput["action"],
+  run: () => Promise<T>,
+  detail?: (value: T) => string,
+): Promise<T> {
+  try {
+    const value = await run()
+    const line = detail?.(value)
+    recorder.emit({ kind: "step", step, action, status: "passed", ...(line ? { detail: line } : {}) })
+    return value
+  } catch (error) {
+    recorder.emit({
+      kind: "step",
+      step,
+      action,
+      status: "failed",
+      detail: error instanceof Error ? error.message : String(error),
+    })
+    throw error
+  }
+}
+
+async function sendPromptWithInput(recorder: SessionRecorder, prompt: Locator, body: Locator, text: string) {
+  await waitForConnectedPrompt(prompt)
+  await recordStep(recorder, "click-prompt", "click", async () => {
+    await prompt.click({ timeout: 5_000 })
+  })
+  await recordStep(
+    recorder,
+    "keyboard-prompt",
+    "keyboard",
+    async () => {
+      const current = await prompt.inputValue().catch(() => "")
+      if (current) {
+        await prompt.press("Control+A")
+        await prompt.press("Backspace")
+      }
+      await prompt.pressSequentially(text)
+      await prompt.press("Enter")
+      await Bun.sleep(400)
+    },
+    () => `typed ${text.length} characters and pressed Enter`,
+  )
+  const pending = await bounded(
+    prompt.inputValue().catch(() => ""),
+    1_000,
+    "",
+  )
+  if (!pending) return
+  await recordStep(
+    recorder,
+    "click-send",
+    "click",
+    async () => {
+      const send = body.locator('.prompt-input-hint-pinned button[aria-label^="Send"]').first()
+      await send.click({ timeout: 10_000 })
+    },
+    () => "send button",
+  )
 }
 
 async function completeOnboarding(body: Locator) {
@@ -2228,6 +2364,200 @@ async function runReloadScenario(scenario: (typeof reload)[number], runtime: Run
       loggedIn,
     })
   }
+}
+
+export async function runSessionInteraction(session: SessionInteraction, runtime: Runtime): Promise<CaseResult> {
+  activeSignal = runtime.signal
+  const id = session.id
+  const eventsFile = join(runtime.artifactDir, SESSION_EVENTS_FILE)
+  rmSync(eventsFile, { force: true })
+  const recorder = createSessionRecorder(session, eventsFile)
+  runtime.logs?.push(join(runtime.reportDir, SESSION_EVENTS_FILE))
+  recorder.emit({ kind: "session.start", step: "session.start", action: "session", status: "started" })
+  const results = runtime.results ?? []
+  let browser: Browser | undefined
+  let editor: Bun.Subprocess | undefined
+  let stdoutPromise: Promise<string> | undefined
+  let stderrPromise: Promise<string> | undefined
+  let root: string | undefined
+  let workspace = ""
+  let fixtureRef: ManagedPolicyFixture | undefined
+  let loggedIn = false
+  let capture: Page | undefined
+  let detach: (() => void) | undefined
+  let result: CaseResult | undefined
+  const shots: string[] = []
+  const shot = async (name: string) => {
+    if (!capture) return undefined
+    const file = join(runtime.artifactDir, `${name}.png`)
+    const shown = join(runtime.reportDir, `${name}.png`)
+    rmSync(file, { force: true })
+    try {
+      await capture.screenshot({ path: file, animations: "disabled" })
+    } catch {
+      return undefined
+    }
+    return existsSync(file) ? shown : undefined
+  }
+  try {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "kmp-session-")))
+    const home = join(root, "home")
+    workspace = join(root, "workspace")
+    const userData = join(root, "user-data")
+    for (const path of [
+      home,
+      workspace,
+      userData,
+      join(userData, "User"),
+      join(home, "config"),
+      join(home, "cache"),
+      join(home, "state"),
+      join(home, "data"),
+    ]) {
+      mkdirSync(path, { recursive: true })
+    }
+    initialize(workspace, root)
+    writeSettings(userData)
+    const fixture = startManagedPolicyFixture({ home, workspace })
+    fixtureRef = fixture
+    fixture.setPolicy({ kind: "document" })
+    fixture.setScript([{ kind: "text", text: session.expected }])
+    const debug = await port()
+    console.log(`[policy-e2e] session ${id}: enroll`)
+    await enroll(runtime.cli, fixture, workspace, runtime.signal)
+    if (stopped()) throw new Error("Interrupted")
+    loggedIn = true
+    clearPolicyCache(home)
+    const launched = launch(runtime, { workspace, userData, debug, env: { ...fixture.env } })
+    editor = launched.editor
+    stdoutPromise = launched.stdout
+    stderrPromise = launched.stderr
+    detach = bindAbort(runtime, editor, () => browser)
+    const activeBrowser = await connect(debug, {
+      launched,
+      log: join(runtime.artifactDir, `${id}.log`),
+      signal: runtime.signal,
+    })
+    browser = activeBrowser
+    const page = await workbench(activeBrowser)
+    capture = page
+    recorder.emit({ kind: "step", step: "launch-workbench", action: "launch", status: "passed" })
+    let chatTarget: Awaited<ReturnType<typeof chat>> | undefined
+    let chatError: unknown
+    for (let attempt = 0; attempt < 3 && !chatTarget; attempt += 1) {
+      try {
+        await recordStep(
+          recorder,
+          "click-kilo-activity",
+          "click",
+          async () => {
+            await openKiloWithMouse(page)
+            chatTarget = await chat(activeBrowser)
+          },
+          () => "activity bar",
+        )
+      } catch (error) {
+        chatError = error
+        if (attempt === 2) break
+        await Bun.sleep(500)
+      }
+    }
+    if (!chatTarget) throw chatError ?? new Error("Kilo chat webview did not open")
+    if (await completeOnboardingWithMouse(chatTarget.body)) {
+      recorder.emit({
+        kind: "step",
+        step: "click-onboarding",
+        action: "click",
+        status: "passed",
+        detail: "High autonomy",
+      })
+    }
+    await waitForConnectedPrompt(chatTarget.prompt)
+    await waitForModel(chatTarget.body)
+    await Bun.sleep(500)
+    await sendPromptWithInput(recorder, chatTarget.prompt, chatTarget.body, session.prompt)
+    const match = new RegExp(session.expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    const after = await recordStep(
+      recorder,
+      "visible-result",
+      "assert",
+      () => waitForText(chatTarget!.body, match, 40_000, session.prompt),
+      () => `visible: ${session.expected}`,
+    )
+    await waitForIdle(chatTarget.body).catch(() => undefined)
+    const shown = await recordStep(
+      recorder,
+      "screenshot",
+      "screenshot",
+      async () => {
+        const value = await shot(id)
+        if (!value) throw new Error(`Could not capture ${id}.png`)
+        return value
+      },
+      () => `${id}.png`,
+    )
+    shots.push(shown)
+    recorder.emit({ kind: "session.end", step: "session.end", action: "session", status: "passed" })
+    result = {
+      id,
+      title: session.title,
+      group: "SESSION",
+      result: "passed",
+      attribution: "n/a (registered session interaction)",
+      expected: session.expected,
+      screenshots: shots,
+      observed: after.slice(-1200),
+    }
+  } catch (error) {
+    const stopped = aborted(runtime)
+    const detail = error instanceof Error ? (error.message ?? String(error)) : String(error)
+    if (!stopped) {
+      const failedShot = await shot(`${id}-failed`).catch(() => undefined)
+      if (failedShot) shots.push(failedShot)
+    }
+    recorder.emit({
+      kind: "session.end",
+      step: "session.end",
+      action: "session",
+      status: "failed",
+      detail: stopped ? "Interrupted before completion" : detail,
+    })
+    if (error instanceof SetupError && !stopped) throw error
+    result = {
+      id,
+      title: session.title,
+      group: "SESSION",
+      result: stopped ? "not_run" : "failed",
+      attribution: "n/a (registered session interaction)",
+      expected: session.expected,
+      screenshots: shots,
+      observed: stopped ? "Interrupted before completion" : undefined,
+      error: stopped ? "Interrupted before completion" : detail,
+    }
+  } finally {
+    detach?.()
+    runtime.logs?.push(join(runtime.reportDir, `${id}.log`))
+    await cleanup({
+      cli: runtime.cli,
+      failures: runtime.cleanupFailures,
+      editor,
+      browser,
+      stdout: stdoutPromise,
+      stderr: stderrPromise,
+      log: join(runtime.artifactDir, `${id}.log`),
+      copyLogsFrom: root ? join(root, "user-data", "logs") : undefined,
+      copyLogsTo: join(runtime.artifactDir, `${id}-vscode-logs`),
+      fixture: fixtureRef,
+      workspace: workspace || undefined,
+      root,
+      loggedIn,
+    })
+    activeSignal = undefined
+  }
+  if (!result) throw new Error("Session interaction produced no result")
+  results.push(result)
+  runtime.results = results
+  return result
 }
 
 export async function runSelection(selection: Selection, runtime: Runtime): Promise<CaseResult[]> {

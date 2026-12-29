@@ -68,6 +68,35 @@ describe("VS Code managed-policy CLI parsing", () => {
     expect(() => parseArgs([], { KILO_MANAGED_POLICY_E2E_ONLY: "nope" })).not.toThrow()
   })
 
+  it("parses package, execute, and registered session options", () => {
+    const pkg = parseArgs(["--package", "/tmp/pkg", "--platform=linux/amd64"], {})
+    expect(pkg.packageDir).toBe("/tmp/pkg")
+    expect(pkg.platform).toBe("linux/amd64")
+
+    const run = parseArgs(["--execute=/tmp/pkg", "--artifacts", "/tmp/out", "--session", "workbench-input"], {})
+    expect(run.executeDir).toBe("/tmp/pkg")
+    expect(run.artifacts).toBe("/tmp/out")
+    expect(run.session).toBe("workbench-input")
+
+    expect(parseArgs(["--execute", "/tmp/pkg", "BIN-01-neutral"], {}).selectors).toEqual(["BIN-01-neutral"])
+  })
+
+  it("rejects conflicting package, execute, session, and list flag combinations", () => {
+    expect(() => parseArgs(["--package", "/tmp/pkg", "--execute", "/tmp/pkg"], {})).toThrow("cannot be combined")
+    expect(() => parseArgs(["--package", "/tmp/pkg", "--native"], {})).toThrow("--native")
+    expect(() => parseArgs(["--package", "/tmp/pkg", "--no-build"], {})).toThrow("--no-build")
+    expect(() => parseArgs(["--package", "/tmp/pkg", "--session", "workbench-input"], {})).toThrow("--session")
+    expect(() => parseArgs(["--package", "/tmp/pkg", "BIN-01-neutral"], {})).toThrow(
+      "does not accept scenario selectors",
+    )
+    expect(() => parseArgs(["--package", "/tmp/pkg", "--list"], {})).toThrow("--list")
+    expect(() => parseArgs(["--execute", "/tmp/pkg", "--native"], {})).toThrow("--native")
+    expect(() => parseArgs(["--execute", "/tmp/pkg", "--list"], {})).toThrow("--list")
+    expect(() => parseArgs(["--session", "workbench-input", "BIN-01-neutral"], {})).toThrow("cannot be combined")
+    expect(() => parseArgs(["--session", "workbench-input", "--native"], {})).toThrow("Docker runner")
+    expect(() => parseArgs(["--session", "unknown"], {})).toThrow("Unknown session interaction")
+  })
+
   it("documents flags, environment aliases, and exit codes in help output", () => {
     const text = helpText()
     for (const token of [
@@ -76,6 +105,10 @@ describe("VS Code managed-policy CLI parsing", () => {
       "--no-build",
       "--artifacts",
       "--platform",
+      "--package",
+      "--execute",
+      "--session",
+      "workbench-input",
       "--native",
       "--help",
       "KILO_MANAGED_POLICY_E2E_ONLY",

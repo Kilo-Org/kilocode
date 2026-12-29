@@ -19,10 +19,13 @@ export const VSCODE_SHA256 = {
 
 export const VSCODE_IMAGE = `kilo-vscode-policy-lab:${VSCODE_VERSION}`
 export const CONTAINER_ARTIFACTS = "/artifacts"
+export const CONTAINER_INPUTS = "/inputs"
 export const CONTAINER_BIN = "/opt/kilo/bin"
-export const CONTAINER_DRIVER = "/artifacts/driver/driver.js"
-export const CONTAINER_SEED = "/artifacts/driver/seed-needs-organization.js"
-export const CONTAINER_MCP_FIXTURE = "/artifacts/driver/mcp-lifecycle-stdio.js"
+export const CONTAINER_DRIVER_DIR = `${CONTAINER_ARTIFACTS}/driver`
+export const CONTAINER_DRIVER = `${CONTAINER_DRIVER_DIR}/driver.js`
+export const CONTAINER_SEED = `${CONTAINER_DRIVER_DIR}/seed-needs-organization.js`
+export const CONTAINER_MCP_FIXTURE = `${CONTAINER_DRIVER_DIR}/mcp-lifecycle-stdio.js`
+export const CONTAINER_INPUT_DRIVER = `${CONTAINER_INPUTS}/driver/driver.js`
 
 export function resolveTarget(platform?: string, arch: string = process.arch): DockerTarget {
   if (!platform?.trim()) return dockerTarget(arch)
@@ -197,36 +200,90 @@ export function containerArgs(input: ContainerPlanInput): string[] {
   return containerRunArgs(containerPlan(input))
 }
 
+export type ExecuteContainerPlanInput = {
+  target: DockerTarget
+  image?: string
+  inputs: string
+  artifacts: string
+  name: string
+  driverEntry: string
+  env: Record<string, string>
+  securityOptions?: string[] | string
+  uid?: number
+  gid?: number
+}
+
+export function executeContainerPlan(input: ExecuteContainerPlanInput): ContainerRunOptions {
+  return {
+    image: input.image ?? VSCODE_IMAGE,
+    name: input.name,
+    platform: input.target.platform,
+    network: "none",
+    capDrop: ["ALL"],
+    securityOpt: ["no-new-privileges"],
+    securityOptions: input.securityOptions,
+    uid: input.uid,
+    gid: input.gid,
+    mounts: [
+      { source: input.artifacts, target: CONTAINER_ARTIFACTS },
+      { source: input.inputs, target: CONTAINER_INPUTS, readOnly: true },
+    ],
+    env: input.env,
+    workdir: CONTAINER_ARTIFACTS,
+    command: ["bun", input.driverEntry],
+    init: true,
+    remove: true,
+  }
+}
+
+export function executeContainerArgs(input: ExecuteContainerPlanInput): string[] {
+  return containerRunArgs(executeContainerPlan(input))
+}
+
 export type ContainerEnvInput = {
   target: DockerTarget
   hostArtifacts: string
   vsix: string
+  containerVsix?: string
+  hostVsix?: string
+  cli?: string
+  driverDir?: string
   cliSha: string
   vsixSha: string
+  driverSha: string
+  imageSha: string
   commit: string
   selectors: string[]
   allowBlocked: boolean
+  session?: string
 }
 
 export function containerEnv(input: ContainerEnvInput): Record<string, string> {
+  const driverDir = input.driverDir ?? CONTAINER_DRIVER_DIR
+  const seed = `${driverDir}/seed-needs-organization.js`
+  const mcpFixture = `${driverDir}/mcp-lifecycle-stdio.js`
   return {
     KILO_E2E_TARGET: input.target.target,
     KILO_E2E_ARTIFACTS: CONTAINER_ARTIFACTS,
     KILO_E2E_PLATFORM: input.target.platform,
     KILO_E2E_HOST_ARTIFACTS: input.hostArtifacts,
-    KILO_E2E_VSIX: `${CONTAINER_ARTIFACTS}/${basename(input.vsix)}`,
-    KILO_E2E_CLI: `${CONTAINER_BIN}/kilo`,
+    KILO_E2E_HOST_VSIX: input.hostVsix ?? join(input.hostArtifacts, basename(input.vsix)),
+    KILO_E2E_VSIX: input.containerVsix ?? `${CONTAINER_ARTIFACTS}/${basename(input.vsix)}`,
+    KILO_E2E_CLI: input.cli ?? `${CONTAINER_BIN}/kilo`,
     KILO_E2E_SELECTORS: input.selectors.join(","),
     KILO_E2E_ALLOW_BLOCKED: input.allowBlocked ? "1" : "0",
     KILO_E2E_EXPECTED_CLI_SHA: input.cliSha,
     KILO_E2E_EXPECTED_VSIX_SHA: input.vsixSha,
+    KILO_E2E_EXPECTED_DRIVER_SHA: input.driverSha,
+    KILO_E2E_EXPECTED_IMAGE_SHA: input.imageSha,
     KILO_E2E_EXPECTED_VSCODE_VERSION: VSCODE_VERSION,
     KILO_E2E_EXPECTED_VSCODE_COMMIT: VSCODE_COMMIT,
     KILO_E2E_EXPECTED_VSCODE_SHA: VSCODE_SHA256[input.target.arch],
     KILO_E2E_COMMIT: input.commit,
-    KILO_E2E_SEED: CONTAINER_SEED,
-    KILO_E2E_DRIVER_DIR: `${CONTAINER_ARTIFACTS}/driver`,
-    KILO_E2E_MCP_FIXTURE: CONTAINER_MCP_FIXTURE,
-    KILO_STDIO_MCP_FIXTURE: CONTAINER_MCP_FIXTURE,
+    KILO_E2E_SEED: seed,
+    KILO_E2E_DRIVER_DIR: driverDir,
+    KILO_E2E_MCP_FIXTURE: mcpFixture,
+    KILO_STDIO_MCP_FIXTURE: mcpFixture,
+    ...(input.session ? { KILO_E2E_SESSION: input.session } : {}),
   }
 }

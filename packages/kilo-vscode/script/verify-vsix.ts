@@ -37,7 +37,7 @@ async function list(file: string) {
   return result.promise
 }
 
-export async function verify(input: { file: string; binary: string; entry: string }) {
+export async function verifyEntry(input: { file: string; entry: string }): Promise<string> {
   const count = (await list(input.file)).filter((name) => name === input.entry).length
   if (count !== 1) {
     throw new Error(`${basename(input.file)} must contain exactly one ${input.entry}; found ${count}`)
@@ -47,10 +47,11 @@ export async function verify(input: { file: string; binary: string; entry: strin
   const files = await read(input.file, (name) => name === entry)
   const embedded = files.get(entry)
   if (!embedded) throw new Error(`${basename(input.file)} does not contain ${input.entry}`)
-  const [expected, actual] = await Promise.all([
-    Artifact.digest(input.binary),
-    Promise.resolve(createHash("sha256").update(embedded).digest("hex")),
-  ])
+  return createHash("sha256").update(embedded).digest("hex")
+}
+
+export async function verify(input: { file: string; binary: string; entry: string }) {
+  const [expected, actual] = await Promise.all([Artifact.digest(input.binary), verifyEntry(input)])
   if (actual !== expected) {
     throw new Error(`${basename(input.file)} embeds ${input.entry} with SHA-256 ${actual}; expected ${expected}`)
   }

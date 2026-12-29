@@ -9,9 +9,12 @@ import {
   DockerError,
   ensureDockerImage,
   imageBuildArgs,
+  imageIdentityArgs,
   imageInspectArgs,
   imagePlatformMatches,
+  inspectDockerImage,
   isMappedUserns,
+  parseImageIdentity,
   parseSecurityOptions,
   requireDocker,
   runContainer,
@@ -279,6 +282,46 @@ describe("docker argument assembly", () => {
     expect(containerCleanupArgs("kilo-test")).toEqual(["rm", "-f", "kilo-test"])
     expect(() => imageInspectArgs("")).toThrow(DockerError)
     expect(() => containerCleanupArgs("")).toThrow(DockerError)
+  })
+})
+
+describe("docker image identity", () => {
+  const digest = "a".repeat(64)
+
+  test("inspects digest and platform without building", () => {
+    expect(imageIdentityArgs("kilo:local")).toEqual([
+      "image",
+      "inspect",
+      "--format",
+      "{{.Id}}|{{.Os}}/{{.Architecture}}",
+      "kilo:local",
+    ])
+    expect(() => imageIdentityArgs("")).toThrow(DockerError)
+    expect(parseImageIdentity(`sha256:${digest}|linux/arm64`)).toEqual({ digest, platform: "linux/arm64" })
+    expect(parseImageIdentity(`${digest}|linux/amd64\n`)).toEqual({ digest, platform: "linux/amd64" })
+    expect(parseImageIdentity(`not-a-digest|linux/arm64`)).toBeUndefined()
+    expect(parseImageIdentity(`sha256:${digest}|`)).toBeUndefined()
+    expect(parseImageIdentity("")).toBeUndefined()
+  })
+
+  test("returns undefined when the image is unavailable and parses successful inspect output", async () => {
+    const missing: string[][] = []
+    expect(
+      await inspectDockerImage("kilo:missing", {
+        async exec(args) {
+          missing.push(args)
+          return { code: 1, stdout: "", stderr: "No such image" }
+        },
+      }),
+    ).toBeUndefined()
+    expect(missing[0]).toEqual(imageIdentityArgs("kilo:missing"))
+
+    const found = await inspectDockerImage("kilo:local", {
+      async exec() {
+        return { code: 0, stdout: `sha256:${digest}|linux/arm64\n`, stderr: "" }
+      },
+    })
+    expect(found).toEqual({ digest, platform: "linux/arm64" })
   })
 })
 

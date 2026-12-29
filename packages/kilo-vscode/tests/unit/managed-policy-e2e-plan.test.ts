@@ -11,11 +11,13 @@ import {
   containerEnv,
   containerName,
   elfArch,
+  executeContainerArgs,
   imageBuildPlan,
   imageArgs,
   linuxBuildSteps,
   prepareArtifactsRoot,
   resolveTarget,
+  VSCODE_IMAGE,
   VSCODE_COMMIT,
   VSCODE_SHA256,
   VSCODE_VERSION,
@@ -215,6 +217,8 @@ describe("VS Code Docker image and container arguments", () => {
         vsix: "/tmp/artifacts/kilo-code-managed-policy.vsix",
         cliSha: "a".repeat(64),
         vsixSha: "b".repeat(64),
+        driverSha: "d".repeat(64),
+        imageSha: "e".repeat(64),
         commit: "c".repeat(40),
         selectors: ["BIN-01-neutral", "CFG-01-byok"],
         allowBlocked: false,
@@ -244,6 +248,54 @@ describe("VS Code Docker image and container arguments", () => {
     expect(args).toContain("KILO_E2E_EXPECTED_VSCODE_SHA=" + VSCODE_SHA256.arm64)
     expect(args).toContain("KILO_E2E_SELECTORS=BIN-01-neutral,CFG-01-byok")
     expect(args).toContain("KILO_E2E_ALLOW_BLOCKED=0")
+    expect(args).toContain("KILO_E2E_EXPECTED_DRIVER_SHA=" + "d".repeat(64))
+    expect(args).toContain("KILO_E2E_EXPECTED_IMAGE_SHA=" + "e".repeat(64))
+    expect(args).toContain("KILO_E2E_HOST_VSIX=/tmp/artifacts/kilo-code-managed-policy.vsix")
+    expect(args.some((value) => value.startsWith("KILO_E2E_SESSION="))).toBe(false)
+  })
+
+  it("mounts packaged inputs read-only for execute mode without publishing CDP", () => {
+    const args = executeContainerArgs({
+      target,
+      image: VSCODE_IMAGE,
+      inputs: "/tmp/inputs",
+      artifacts: "/tmp/artifacts",
+      name: "kilo-vscode-policy-execute",
+      driverEntry: "/inputs/driver/driver.js",
+      env: containerEnv({
+        target,
+        hostArtifacts: "/tmp/artifacts",
+        vsix: "/tmp/inputs/kilo-code-managed-policy.vsix",
+        containerVsix: "/inputs/kilo-code-managed-policy.vsix",
+        hostVsix: "/tmp/inputs/kilo-code-managed-policy.vsix",
+        cli: "/inputs/kilo",
+        driverDir: "/inputs/driver",
+        cliSha: "a".repeat(64),
+        vsixSha: "b".repeat(64),
+        driverSha: "d".repeat(64),
+        imageSha: "e".repeat(64),
+        commit: "c".repeat(40),
+        selectors: [],
+        allowBlocked: false,
+        session: "workbench-input",
+      }),
+      securityOptions: ["name=seccomp"],
+      uid: 501,
+      gid: 20,
+    })
+    expect(args).toContain("/tmp/artifacts:/artifacts")
+    expect(args).toContain("/tmp/inputs:/inputs:ro")
+    expect(args).not.toContain("/opt/kilo/bin:ro")
+    expect(args).not.toContain("-p")
+    expect(args[args.indexOf("-w") + 1]).toBe("/artifacts")
+    expect(args.slice(-3)).toEqual([VSCODE_IMAGE, "bun", "/inputs/driver/driver.js"])
+    expect(args).toContain("KILO_E2E_VSIX=/inputs/kilo-code-managed-policy.vsix")
+    expect(args).toContain("KILO_E2E_CLI=/inputs/kilo")
+    expect(args).toContain("KILO_E2E_DRIVER_DIR=/inputs/driver")
+    expect(args).toContain("KILO_E2E_SEED=/inputs/driver/seed-needs-organization.js")
+    expect(args).toContain("KILO_E2E_MCP_FIXTURE=/inputs/driver/mcp-lifecycle-stdio.js")
+    expect(args).toContain("KILO_E2E_HOST_VSIX=/tmp/inputs/kilo-code-managed-policy.vsix")
+    expect(args).toContain("KILO_E2E_SESSION=workbench-input")
   })
 
   it("passes the target-specific VS Code archive digest for amd64", () => {
@@ -254,6 +306,8 @@ describe("VS Code Docker image and container arguments", () => {
       vsix: "/tmp/artifacts/kilo-code-managed-policy.vsix",
       cliSha: "a".repeat(64),
       vsixSha: "b".repeat(64),
+      driverSha: "d".repeat(64),
+      imageSha: "e".repeat(64),
       commit: "c".repeat(40),
       selectors: [],
       allowBlocked: true,

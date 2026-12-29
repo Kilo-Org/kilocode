@@ -45,6 +45,7 @@ export type ReportInput = {
   screenshots?: string[]
   vsix: string
   cleanup?: ManagedPolicyCleanup
+  session?: string
 }
 
 export function toManagedPolicyCase(row: CaseResult): ManagedPolicyCase {
@@ -61,7 +62,7 @@ export function toManagedPolicyCase(row: CaseResult): ManagedPolicyCase {
 export function buildReport(input: ReportInput): ManagedPolicyReport {
   const cases = input.results.map(toManagedPolicyCase)
   const screenshots = [...new Set([...(input.screenshots ?? []), ...cases.flatMap((row) => row.screenshots)])]
-  return createManagedPolicyReport({
+  const report = createManagedPolicyReport({
     client: "vscode",
     commit: input.commit,
     platform: input.platform,
@@ -78,6 +79,8 @@ export function buildReport(input: ReportInput): ManagedPolicyReport {
     },
     cleanup: input.cleanup ?? { status: "skipped", detail: "Cleanup outcome unavailable" },
   })
+  if (!input.session) return report
+  return validateManagedPolicyReport({ ...report, session: input.session })
 }
 
 export function legacyResults(report: ManagedPolicyReport): VscodeResults {
@@ -135,7 +138,15 @@ function normalizeContainerFailure(code: number): number {
 
 export function assertReportMatchesRun(
   report: ManagedPolicyReport,
-  expected: { commit: string; selector: string[]; cliSha: string; vsixSha: string },
+  expected: {
+    commit: string
+    selector: string[]
+    cliSha: string
+    vsixSha: string
+    driverSha?: string
+    imageSha?: string
+    session?: string
+  },
 ): void {
   if (report.client !== "vscode") {
     throw new SetupError(`Container report client ${report.client} does not match vscode`)
@@ -151,6 +162,22 @@ export function assertReportMatchesRun(
   if (report.provenance.digests.vsix !== expected.vsixSha) {
     throw new SetupError(
       `Container report VSIX digest ${report.provenance.digests.vsix} does not match ${expected.vsixSha}`,
+    )
+  }
+  if (expected.driverSha && report.provenance.digests.driver !== expected.driverSha) {
+    throw new SetupError(
+      `Container report driver digest ${report.provenance.digests.driver} does not match ${expected.driverSha}`,
+    )
+  }
+  if (expected.imageSha && report.provenance.digests.image !== expected.imageSha) {
+    throw new SetupError(
+      `Container report image digest ${report.provenance.digests.image} does not match ${expected.imageSha}`,
+    )
+  }
+  const session = report["session"]
+  if ((typeof session === "string" ? session : "") !== (expected.session ?? "")) {
+    throw new SetupError(
+      `Container report session ${typeof session === "string" ? session : "(none)"} does not match ${expected.session ?? "(none)"}`,
     )
   }
   const selected = report.selector
@@ -211,6 +238,7 @@ export function summaryLines(report: ManagedPolicyReport, paths: { report: strin
 }
 
 export function summaryObject(report: ManagedPolicyReport, paths: { report: string; results: string }) {
+  const session = report["session"]
   return {
     client: report.client,
     selector: report.selector,
@@ -225,5 +253,6 @@ export function summaryObject(report: ManagedPolicyReport, paths: { report: stri
     notApplicable: report.counts.not_applicable,
     notRun: report.counts.not_run,
     total: report.counts.total,
+    ...(typeof session === "string" ? { session } : {}),
   }
 }

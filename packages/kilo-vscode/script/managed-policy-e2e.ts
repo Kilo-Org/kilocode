@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto"
 import {
   closeSync,
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
@@ -11,25 +11,39 @@ import {
   rmSync,
 } from "node:fs"
 import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { readManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
 import {
   DockerError,
   ensureDockerImage,
+  imagePlatformMatches,
+  inspectDockerImage,
   requireDocker,
   runContainer,
+  type DockerImageIdentity,
   type DockerTarget,
 } from "@kilocode/kilo-e2e/docker"
-import { verify } from "./verify-vsix"
+import { verify, verifyEntry } from "./verify-vsix"
 import { artifactsRoot, helpText, parseArgs, type Options } from "../tests/managed-policy-e2e/cli"
 import { assertOwnership, cleanupMessage, outcomeMessage, verifyFailure } from "../tests/managed-policy-e2e/diagnostics"
 import { RunnerError, SetupError } from "../tests/managed-policy-e2e/errors"
+import { sha256Directory, sha256File } from "../tests/managed-policy-e2e/integrity"
 import {
+  INPUTS_MANIFEST_FILE,
+  assertSeparatedRoots,
+  loadPackagedInputs,
+  writeInputsPackage,
+  type VerifyEmbedded,
+} from "../tests/managed-policy-e2e/inputs"
+import {
+  CONTAINER_INPUTS,
   assertDockerHost,
   assertTargetBinary,
   containerEnv,
   containerName,
   containerPlan,
+  executeContainerPlan,
   imageBuildPlan,
   linuxBuildSteps,
   prepareArtifactsRoot,
@@ -47,13 +61,21 @@ import {
   withCleanup,
   writeReports,
 } from "../tests/managed-policy-e2e/report"
-import { formatList, listScenarios, resolveSelection, type Selection } from "../tests/managed-policy-e2e/selection"
+import {
+  emptySelection,
+  formatList,
+  listScenarios,
+  resolveSelection,
+  type Selection,
+} from "../tests/managed-policy-e2e/selection"
+import { resolveSessionInteraction, type SessionInteraction } from "../tests/managed-policy-e2e/session"
 import { runNative } from "../tests/managed-policy-e2e/native"
 
 const packageRoot = resolve(import.meta.dir, "..")
 const repositoryRoot = resolve(packageRoot, "../..")
 const opencodeDir = resolve(repositoryRoot, "packages/opencode")
 const dockerDir = join(packageRoot, "tests/managed-policy-e2e/docker")
+const verifyEmbedded: VerifyEmbedded = (input) => verifyEntry(input)
 
 async function run(
   commandName: string,
@@ -83,8 +105,19 @@ async function capture(commandName: string, args: string[], cwd?: string): Promi
   return stdout
 }
 
-function sha256File(file: string): string {
-  return createHash("sha256").update(readFileSync(file)).digest("hex")
+async function gitCommit(): Promise<string> {
+  const commit = (await capture("git", ["rev-parse", "HEAD"], repositoryRoot)).trim()
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new SetupError(`Could not resolve HEAD commit: ${commit}`)
+  return commit
+}
+
+async function imageIdentity(image: string, platform: string, missing: string): Promise<DockerImageIdentity> {
+  const identity = await inspectDockerImage(image)
+  if (!identity) throw new SetupError(missing)
+  if (!imagePlatformMatches(identity.platform, platform)) {
+    throw new SetupError(`Docker image ${image} platform ${identity.platform} does not match expected ${platform}`)
+  }
+  return identity
 }
 
 function assertStagedBinary(binary: string, target: DockerTarget): void {
@@ -161,8 +194,96 @@ async function bundleDriver(dir: string): Promise<void> {
   }
 }
 
-async function runDocker(input: { options: Options; selection: Selection; outputRoot: string }): Promise<number> {
-  const { options, selection, outputRoot } = input
+function ensureImageError(error: unknown, image: string): never {
+  if (error instanceof DockerError && error.code === "build") {
+    throw new SetupError(
+      `${error.message}. The image downloads pinned VS Code ${VSCODE_VERSION} (${VSCODE_COMMIT}) and verifies its SHA-256; check network or proxy access, or remove the cached image with \`docker rmi ${image}\` and retry.`,
+    )
+  }
+  throw error
+}
+
+type RunResult = Awaited<ReturnType<typeof runContainer>>
+
+async function settleRun(input: {
+  artifacts: string
+  options: Options
+  result: RunResult
+  expected: {
+    commit: string
+    selector: string[]
+    cliSha: string
+    vsixSha: string
+    driverSha: string
+    imageSha: string
+    session?: string
+  }
+}): Promise<number> {
+  const { artifacts, options, result, expected } = input
+  const reportFile = join(artifacts, "report.json")
+  const resultsFile = join(artifacts, "results.json")
+  if (!existsSync(reportFile)) {
+    console.error(
+      result.interrupted
+        ? `[policy-e2e] container interrupted before writing report.json (cleanup: ${result.cleanup.status}); inspect diagnostics above and artifacts at ${artifacts}`
+        : `[policy-e2e] container exited ${result.code} without writing report.json (cleanup: ${result.cleanup.status}); inspect diagnostics above and artifacts at ${artifacts}`,
+    )
+    return containerExitCode({
+      containerCode: result.code,
+      interrupted: result.interrupted,
+      allowBlocked: options.allowBlocked,
+    })
+  }
+  assertOwnership([artifacts, reportFile, resultsFile])
+  const missingResults = !existsSync(resultsFile)
+  if (missingResults) {
+    if (result.interrupted || result.code !== 0) {
+      console.error("[policy-e2e] container report is missing results.json; regenerating from report.json")
+    } else {
+      throw new SetupError(`Container wrote report.json but not results.json; inspect ${artifacts}`)
+    }
+  }
+  const stored = await readManagedPolicyReport(reportFile)
+  assertReportMatchesRun(stored, expected)
+  assertOwnership([...stored.artifacts.screenshots, ...stored.artifacts.logs])
+  const merged = mergeCleanup(stored.cleanup, result.cleanup)
+  const report =
+    merged.status === stored.cleanup.status && merged.detail === stored.cleanup.detail
+      ? stored
+      : withCleanup(stored, merged)
+  if (report !== stored || missingResults) await writeReports({ directory: artifacts, report })
+  const paths = { report: reportFile, results: resultsFile }
+  for (const line of summaryLines(report, paths)) console.log(line)
+  console.log(JSON.stringify(summaryObject(report, paths)))
+  const outcome = outcomeMessage({
+    failed: report.counts.failed,
+    blocked: report.counts.blocked,
+    allowBlocked: options.allowBlocked,
+  })
+  if (outcome) console.error(outcome)
+  const cleanupError = cleanupMessage(report.cleanup)
+  if (cleanupError) console.error(cleanupError)
+  return containerExitCode({
+    report,
+    containerCode: result.code,
+    interrupted: result.interrupted,
+    allowBlocked: options.allowBlocked,
+  })
+}
+
+function clearReports(artifacts: string): void {
+  rmSync(join(artifacts, "report.json"), { force: true })
+  rmSync(join(artifacts, "results.json"), { force: true })
+  rmSync(join(artifacts, "session-events.jsonl"), { force: true })
+}
+
+async function runDocker(input: {
+  options: Options
+  selection: Selection
+  session?: SessionInteraction
+  outputRoot: string
+}): Promise<number> {
+  const { options, selection, session, outputRoot } = input
   const target = resolveTarget(options.platform)
   assertDockerHost()
   const probe = await requireDocker()
@@ -198,19 +319,17 @@ async function runDocker(input: { options: Options; selection: Selection; output
 
   const driverDir = join(artifacts, "driver")
   await bundleDriver(driverDir)
-  const commit = (await capture("git", ["rev-parse", "HEAD"], repositoryRoot)).trim()
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new SetupError(`Could not resolve HEAD commit: ${commit}`)
+  const driverSha = sha256Directory(driverDir)
+  const commit = await gitCommit()
 
   const image = imageBuildPlan({ target, dockerDir })
-  const built = await ensureDockerImage(image).catch((error: unknown) => {
-    if (error instanceof DockerError && error.code === "build") {
-      throw new SetupError(
-        `${error.message}. The image downloads pinned VS Code ${VSCODE_VERSION} (${VSCODE_COMMIT}) and verifies its SHA-256; check network or proxy access, or remove the cached image with \`docker rmi ${image.image}\` and retry.`,
-      )
-    }
-    throw error
-  })
+  const built = await ensureDockerImage(image).catch((error: unknown) => ensureImageError(error, image.image))
   console.log(`[policy-e2e] docker image ${built.image}${built.built ? " built" : " cached"}`)
+  const identity = await imageIdentity(
+    image.image,
+    target.platform,
+    `Docker image ${image.image} is not available after ensure.`,
+  )
 
   const name = containerName(`${process.pid}-${Date.now().toString(36)}`)
   const env = containerEnv({
@@ -219,14 +338,14 @@ async function runDocker(input: { options: Options; selection: Selection; output
     vsix,
     cliSha,
     vsixSha,
+    driverSha,
+    imageSha: identity.digest,
     commit,
     selectors: selection.tokens,
     allowBlocked: options.allowBlocked,
+    session: session?.id,
   })
-  const reportFile = join(artifacts, "report.json")
-  const resultsFile = join(artifacts, "results.json")
-  rmSync(reportFile, { force: true })
-  rmSync(resultsFile, { force: true })
+  clearReports(artifacts)
   const result = await runContainer(
     containerPlan({
       target,
@@ -239,53 +358,164 @@ async function runDocker(input: { options: Options; selection: Selection; output
       gid: process.getgid?.(),
     }),
   )
+  return await settleRun({
+    artifacts,
+    options,
+    result,
+    expected: {
+      commit,
+      selector: selection.tokens,
+      cliSha,
+      vsixSha,
+      driverSha,
+      imageSha: identity.digest,
+      session: session?.id,
+    },
+  })
+}
 
-  if (!existsSync(reportFile)) {
-    console.error(
-      result.interrupted
-        ? `[policy-e2e] container interrupted before writing report.json (cleanup: ${result.cleanup.status}); inspect diagnostics above and artifacts at ${artifacts}`
-        : `[policy-e2e] container exited ${result.code} without writing report.json (cleanup: ${result.cleanup.status}); inspect diagnostics above and artifacts at ${artifacts}`,
-    )
-    return containerExitCode({
-      containerCode: result.code,
-      interrupted: result.interrupted,
-      allowBlocked: options.allowBlocked,
+async function runPackage(input: { options: Options; packageDir: string }): Promise<number> {
+  const target = resolveTarget(input.options.platform)
+  assertDockerHost()
+  await requireDocker()
+  const stage = mkdtempSync(join(tmpdir(), "kilo-vscode-policy-package-"))
+  try {
+    const vsix = join(stage, "kilo-code-managed-policy.vsix")
+    const binDir = join(packageRoot, "bin")
+    const binary = join(binDir, "kilo")
+    const entry = "extension/bin/kilo"
+    for (const step of linuxBuildSteps({ target, opencodeDir, vscodeDir: packageRoot, vsix })) {
+      console.log(`[policy-e2e] ${step.name}`)
+      const exit = await run(step.command, step.args, { cwd: step.cwd, env: step.env })
+      if (exit !== 0) throw new SetupError(`${step.name} exited ${exit}`)
+    }
+    if (!existsSync(vsix)) throw new SetupError(`Packaged VSIX was not produced at ${vsix}`)
+    if (!existsSync(binary)) throw new SetupError(`Staged CLI binary was not produced at ${binary}`)
+    assertStagedBinary(binary, target)
+    const cliSha = await verify({ file: vsix, binary, entry }).catch((error: unknown) => {
+      throw new SetupError(verifyFailure(vsix, error))
     })
+    console.log(`[policy-e2e] verified VSIX and ${target.target} CLI digest ${cliSha}`)
+    const driverDir = join(stage, "driver")
+    await bundleDriver(driverDir)
+    const image = imageBuildPlan({ target, dockerDir })
+    const built = await ensureDockerImage(image).catch((error: unknown) => ensureImageError(error, image.image))
+    console.log(`[policy-e2e] docker image ${built.image}${built.built ? " built" : " cached"}`)
+    const identity = await imageIdentity(
+      image.image,
+      target.platform,
+      `Docker image ${image.image} is not available after ensure.`,
+    )
+    const commit = await gitCommit()
+    const packaged = await writeInputsPackage({
+      dir: input.packageDir,
+      vsix,
+      cli: binary,
+      driver: driverDir,
+      commit,
+      target,
+      image: { ref: image.image, platform: target.platform, digest: identity.digest },
+      verifyEmbedded,
+    })
+    console.log(`[policy-e2e] packaged inputs: ${packaged.root}`)
+    console.log(`[policy-e2e] manifest: ${join(packaged.root, INPUTS_MANIFEST_FILE)}`)
+    console.log(`[policy-e2e] target: ${packaged.target.platform}`)
+    for (const [key, value] of Object.entries(packaged.digests)) {
+      console.log(`[policy-e2e] digest ${key}: ${value}`)
+    }
+    console.log(
+      JSON.stringify({
+        package: packaged.root,
+        manifest: join(packaged.root, INPUTS_MANIFEST_FILE),
+        target: packaged.manifest.target,
+        digests: packaged.digests,
+      }),
+    )
+    return 0
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
   }
-  assertOwnership([artifacts, reportFile, resultsFile])
-  const missingResults = !existsSync(resultsFile)
-  if (missingResults) {
-    if (result.interrupted || result.code !== 0) {
-      console.error("[policy-e2e] container report is missing results.json; regenerating from report.json")
-    } else {
-      throw new SetupError(`Container wrote report.json but not results.json; inspect ${artifacts}`)
+}
+
+async function runDockerExecute(input: {
+  options: Options
+  selection: Selection
+  session?: SessionInteraction
+  inputsDir: string
+  outputRoot: string
+}): Promise<number> {
+  const { options, selection, session, inputsDir, outputRoot } = input
+  const inputs = await loadPackagedInputs({ dir: inputsDir, verifyEmbedded })
+  if (options.platform !== undefined) {
+    const requested = resolveTarget(options.platform)
+    if (requested.platform !== inputs.manifest.target.platform) {
+      throw new SetupError(
+        `Packaged inputs target ${inputs.manifest.target.platform} does not match requested platform ${requested.platform}`,
+      )
     }
   }
-  const stored = await readManagedPolicyReport(reportFile)
-  assertReportMatchesRun(stored, { commit, selector: selection.tokens, cliSha, vsixSha })
-  assertOwnership([...stored.artifacts.screenshots, ...stored.artifacts.logs])
-  const merged = mergeCleanup(stored.cleanup, result.cleanup)
-  const report =
-    merged.status === stored.cleanup.status && merged.detail === stored.cleanup.detail
-      ? stored
-      : withCleanup(stored, merged)
-  if (report !== stored || missingResults) await writeReports({ directory: artifacts, report })
-  const paths = { report: reportFile, results: resultsFile }
-  for (const line of summaryLines(report, paths)) console.log(line)
-  console.log(JSON.stringify(summaryObject(report, paths)))
-  const outcome = outcomeMessage({
-    failed: report.counts.failed,
-    blocked: report.counts.blocked,
+  assertSeparatedRoots(inputs.root, outputRoot)
+  assertDockerHost()
+  const artifacts = prepareArtifactsRoot(outputRoot)
+  assertSeparatedRoots(inputs.root, artifacts)
+  const probe = await requireDocker()
+  const identity = await imageIdentity(
+    inputs.manifest.image.ref,
+    inputs.manifest.image.platform,
+    `Docker image ${inputs.manifest.image.ref} is not available; --execute never builds images`,
+  )
+  if (identity.digest !== inputs.digests.image) {
+    throw new SetupError(
+      `Docker image digest ${identity.digest} does not match packaged image digest ${inputs.digests.image}`,
+    )
+  }
+  const name = containerName(`${process.pid}-${Date.now().toString(36)}`)
+  const driverDir = `${CONTAINER_INPUTS}/${inputs.manifest.files.driver}`
+  const env = containerEnv({
+    target: inputs.target,
+    hostArtifacts: artifacts,
+    vsix: inputs.vsix,
+    containerVsix: `${CONTAINER_INPUTS}/${inputs.manifest.files.vsix}`,
+    hostVsix: inputs.vsix,
+    cli: `${CONTAINER_INPUTS}/${inputs.manifest.files.cli}`,
+    driverDir,
+    cliSha: inputs.digests.embeddedCli,
+    vsixSha: inputs.digests.vsix,
+    driverSha: inputs.digests.driver,
+    imageSha: inputs.digests.image,
+    commit: inputs.manifest.commit,
+    selectors: selection.tokens,
     allowBlocked: options.allowBlocked,
+    session: session?.id,
   })
-  if (outcome) console.error(outcome)
-  const cleanupError = cleanupMessage(report.cleanup)
-  if (cleanupError) console.error(cleanupError)
-  return containerExitCode({
-    report,
-    containerCode: result.code,
-    interrupted: result.interrupted,
-    allowBlocked: options.allowBlocked,
+  clearReports(artifacts)
+  const result = await runContainer(
+    executeContainerPlan({
+      target: inputs.target,
+      image: inputs.manifest.image.ref,
+      inputs: inputs.root,
+      artifacts,
+      name,
+      driverEntry: `${driverDir}/driver.js`,
+      env,
+      securityOptions: probe.securityOptions,
+      uid: process.getuid?.(),
+      gid: process.getgid?.(),
+    }),
+  )
+  return await settleRun({
+    artifacts,
+    options,
+    result,
+    expected: {
+      commit: inputs.manifest.commit,
+      selector: selection.tokens,
+      cliSha: inputs.digests.embeddedCli,
+      vsixSha: inputs.digests.vsix,
+      driverSha: inputs.digests.driver,
+      imageSha: inputs.digests.image,
+      session: session?.id,
+    },
   })
 }
 
@@ -299,12 +529,25 @@ async function main(argv: string[]): Promise<number> {
     console.log(formatList(listScenarios(options.selectors)))
     return 0
   }
-  const selection = resolveSelection(options.selectors)
+  if (options.packageDir !== undefined) {
+    return await runPackage({ options, packageDir: resolve(options.packageDir) })
+  }
+  const session = options.session ? resolveSessionInteraction(options.session) : undefined
+  const selection = session ? emptySelection() : resolveSelection(options.selectors)
   const outputRoot = artifactsRoot(options)
+  if (options.executeDir !== undefined) {
+    return await runDockerExecute({
+      options,
+      selection,
+      session,
+      inputsDir: resolve(options.executeDir),
+      outputRoot,
+    })
+  }
   if (options.native) {
     return await runNative({ options, selection, outputRoot, packageRoot, repositoryRoot })
   }
-  return await runDocker({ options, selection, outputRoot })
+  return await runDocker({ options, selection, session, outputRoot })
 }
 
 main(process.argv.slice(2))

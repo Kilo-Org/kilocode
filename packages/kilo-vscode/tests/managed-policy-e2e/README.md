@@ -19,6 +19,11 @@ env -u DISPLAY bun run e2e:vscode -- --artifacts /tmp/kilo-vscode-matrix < /dev/
 
 # Linux x64 target from an arm64 host (Docker amd64 emulation)
 env -u DISPLAY bun run e2e:vscode -- --platform linux/amd64 --artifacts /tmp/kilo-vscode-matrix-x64 < /dev/null
+
+# Package verified inputs once, then execute the same inputs in clean artifact dirs
+bun run e2e:vscode -- --package /tmp/kilo-vscode-inputs
+bun run e2e:vscode -- --execute /tmp/kilo-vscode-inputs --session workbench-input --artifacts /tmp/kilo-vscode-session-1
+bun run e2e:vscode -- --execute /tmp/kilo-vscode-inputs --session workbench-input --artifacts /tmp/kilo-vscode-session-2
 ```
 
 The package alias remains valid:
@@ -44,20 +49,23 @@ Selectors match exact scenario IDs, groups, or ID prefixes ending in `-`. Unknow
 | `--no-build` | `KILO_MANAGED_POLICY_E2E_SKIP_BUILD=1` | Reuse the staged Linux CLI and VSIX build outputs; fail with exit `2` if either is missing (driver bundle is still refreshed) |
 | `--artifacts <dir>` | `KILO_MANAGED_POLICY_E2E_OUTPUT` | Artifact/report directory (default: temp `kilo-managed-policy-e2e`) |
 | `--platform <platform>` |  | Override Docker/build target: `linux/arm64` or `linux/amd64` (also accepts `arm64`, `amd64`, `x64`, `linux/x64`) |
+| `--package <dir>` |  | Build and write sealed verified inputs plus `manifest.json` into a new/empty directory; does not run scenarios |
+| `--execute <dir>` |  | Run only from a sealed inputs directory; no CLI/VSIX build, driver bundling, or image build; requires separate `--artifacts` |
+| `--session <id>` |  | Run a registered session interaction instead of catalog selectors (`workbench-input`) |
 | `--native` |  | Run the legacy host path instead of Docker |
 | `-h`, `--help` |  | Print usage, flags, environment, and exit codes |
 |  | `KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1` | Treat blocked cases as non-fatal |
 
-Command-line selectors take precedence over `KILO_MANAGED_POLICY_E2E_ONLY`; `--artifacts` takes precedence over `KILO_MANAGED_POLICY_E2E_OUTPUT`.
+Command-line selectors take precedence over `KILO_MANAGED_POLICY_E2E_ONLY`; `--artifacts` takes precedence over `KILO_MANAGED_POLICY_E2E_OUTPUT`. `--package` cannot be combined with `--execute`, `--session`, `--native`, `--list`, `--no-build`, or selectors. `--execute` and `--session` cannot be combined with `--native` or `--list`; `--session` cannot be combined with selectors, and only a session ID registered by the runner is accepted.
 
 ## How it works
 
 1. The host wrapper resolves selectors and the Linux target from the host architecture or `--platform`.
 2. Unless `--no-build` is given, it builds the Linux CLI with `bun run script/build.ts --target=linux-<arch>` (`KILO_SKIP_BUNDLED_BWRAP=1`), stages it with `bun script/local-bin.ts --target=linux-<arch>`, packages the extension with `bun run package`, and packages the VSIX with `vsce package --target linux-<arch>`. With `--no-build`, missing VSIX or staged CLI outputs fail fast instead of rebuilding.
 3. It checks the staged CLI is a Linux ELF for the target architecture and verifies the VSIX embeds that exact CLI (`extension/bin/kilo`), recording SHA-256 digests for the CLI and VSIX. Missing, unreadable, corrupt, cross-architecture, or mismatched artifacts fail with the artifact path and rebuild guidance.
-4. It bundles the container driver, seed, and stdio MCP fixture into `<artifacts>/driver` with `Bun.build` on every run, including `--no-build`, so driver code changes take effect.
-5. `@kilocode/kilo-e2e/docker` builds or reuses the cached image (pinned VS Code 1.151.1 archive verified against pinned arm64/x64 SHA-256 values, Xvfb, Openbox, fonts, Electron runtime libraries, Bun) and starts the container with `--network none`, `--cap-drop=ALL`, `--security-opt no-new-privileges`, the artifacts directory writable, and the staged CLI directory mounted read-only.
-6. The container driver verifies the pinned VS Code version, commit, and archive digest, the CLI version and digest, the mounted VSIX digest, and the installed extension's embedded CLI digest. It starts Xvfb (`1440x900`) and Openbox, installs the VSIX into isolated extensions/user-data/install directories, launches VS Code with the existing flags plus headless-safe flags (`--disable-gpu`, `--no-sandbox`, `--disable-dev-shm-usage`, loopback-only `--remote-debugging-address=127.0.0.1`), and drives the webview over loopback CDP.
+4. It bundles the container driver, seed, and stdio MCP fixture into `<artifacts>/driver` with `Bun.build` on every normal run, including `--no-build`, so driver code changes take effect.
+5. `@kilocode/kilo-e2e/docker` builds or reuses the cached image (pinned VS Code 1.151.1 archive verified against pinned arm64/x64 SHA-256 values, Xvfb, Openbox, fonts, Electron runtime libraries, Bun), inspects its content digest, and starts the container with `--network none`, `--cap-drop=ALL`, `--security-opt no-new-privileges`, the artifacts directory writable, and the staged CLI directory mounted read-only. The wrapper passes the VSIX, embedded CLI, driver-tree, and image digests independently to the driver and verifies them afterward in `report.json`.
+6. The container driver verifies the pinned VS Code version, commit, and archive digest; the mounted VSIX, CLI, driver-tree, and expected image digests; the installed extension's embedded CLI digest; and required driver bundle files before starting Xvfb (`1440x900`) or VS Code. It installs the VSIX into isolated extensions/user-data/install directories, launches VS Code with the existing flags plus headless-safe flags (`--disable-gpu`, `--no-sandbox`, `--disable-dev-shm-usage`, loopback-only `--remote-debugging-address=127.0.0.1`), and drives the webview over loopback CDP.
 7. The driver writes `report.json` and legacy-compatible `results.json` (including partial/failed cases when a session launch or setup step fails after provenance is verified), prints the resolved selector, versions, digests, artifact directory, and report paths, and stops VS Code, Xvfb, and Openbox before exiting.
 8. Cleanup and container teardown run on every exit path, including launch/CDP failures and SIGINT/SIGTERM.
 
@@ -65,10 +73,19 @@ No repository directory is mounted into the container and no CDP port is publish
 
 The artifact directory is created owner-only and is rejected if it is a symlink, not owned by the current user, or group/world-writable. The wrapper also verifies report, results, screenshot, and log artifacts are owned by the current host user after each run.
 
+## Package/execute seam and session interactions
+
+`--package <dir>` builds a fresh target CLI, packages the VSIX, bundles the driver, ensures the pinned Docker image, inspects the image digest, and writes a sealed inputs directory containing `kilo-code-managed-policy.vsix`, `kilo`, `driver/`, and `manifest.json`. The manifest (schema version 1) records the commit, target, pinned VS Code identity, image ref/platform, input paths, embedded CLI entry, and independent `vsix`, `embeddedCli`, `driver` (deterministic recursive tree hash), and `image` digests. The output directory must be new or empty, owned by the current user, not a symlink, and not group/world-writable.
+
+`--execute <dir>` treats that directory as immutable inputs. Before Docker or container launch it validates the manifest schema and pins, rejects symlinked/path-escaping inputs, checks the CLI ELF target architecture, verifies the VSIX file digest, the VSIX embedded CLI digest against the manifest, the mounted CLI digest, the required driver files, and the packed driver-tree digest. It then requires the Docker image to exist with the manifest platform and matching content digest; `--execute` never runs builds, bundles the driver, or builds an image. Inputs and writable artifacts must be disjoint (neither equal nor nested) and are mounted at `/inputs` (read-only) and `/artifacts` (read-write), respectively, so evidence can never overwrite verified inputs. Reports reference the packaged VSIX path while keeping the normalized and legacy schemas compatible.
+
+`--session <id>` runs a registered session interaction instead of the selector catalog. The initial `workbench-input` registration opens the Kilo webview with a real Playwright mouse click on the activity bar, focuses the prompt with a real click, types and sends via real keyboard input, asserts the synthetic fixture response is visible, and captures a screenshot. It writes step events to `session-events.jsonl` in the writable artifact directory with schema version, session ID, unique sequence, monotonic millisecond offset, kind, step, action, status, and sanitized detail. The report records the session ID, case, and screenshot while retaining the legacy results format. Session mode works with both the normal wrapper path and `--execute`; unknown IDs and selector combinations fail with exit `2`.
+
 ## Cache, reuse, and repeated runs
 
 - **Docker image and VS Code download:** the image tag is pinned to the VS Code version and target platform. A cached image whose platform matches the requested target is reused without rebuilding or redownloading VS Code. Remove it with `docker rmi kilo-vscode-policy-lab:1.151.1` after changing the runner Dockerfile or to force a fresh download.
-- **`--no-build`:** reuses the VSIX in the selected artifact directory and the staged CLI at `packages/kilo-vscode/bin/kilo`, while still refreshing `<artifacts>/driver`. Use the same `--artifacts` directory as the previous run; a fresh artifact directory with `--no-build` fails with exit `2` and explains that the VSIX is missing.
+- **`--no-build`:** reuses the VSIX in the selected artifact directory and the staged CLI at `packages/kilo-vscode/bin/kilo`, while still refreshing `<artifacts>/driver`. Use the same `--artifacts` directory as the previous run; a fresh artifact directory with `--no-build` fails with exit `2` and explains that the VSIX is missing. `--no-build` does not apply to `--package` (which always builds fresh inputs) or `--execute` (which never builds).
+- **Package/execute reuse:** `--package <dir>` is self-contained and does not require the repository build state afterward; `--execute <dir>` validates the sealed inputs and bound image digest on every run and rejects any drift before Docker starts a container. Executing the same inputs in separate fresh `--artifacts` directories produces independent reports and evidence with matching digests.
 - **Repeated runs:** rerunning in the same artifact directory removes the previous `report.json` and `results.json`, overwrites selected-case screenshots/logs, and replaces copied `<case>-vscode-logs/` directories. Unselected artifacts from earlier runs may remain, so use a fresh artifact directory for clean evidence.
 - **Profiles and locks:** every scenario uses a fresh temporary home, workspace, user-data, and extensions directory inside the container, and every run uses a fresh `/tmp` container filesystem, so stale VS Code profiles or locks do not carry between runs or cases. A pre-existing Xvfb display lock/socket fails fast with the lock path instead of a generic startup timeout.
 - **Offline plugin dependency handling:** the VS Code suite seeds the project `.kilo` directory's `node_modules` lock metadata so local-plugin dependency checks do not attempt an online `@kilocode/plugin` install inside the `--network none` container. The shared fixture and scenarios are unchanged.
@@ -81,6 +98,11 @@ The artifact directory is created owner-only and is rejected if it is a symlink,
 | Docker unavailable | `1` | `Docker is not available: ... Install or start Docker and retry.`; nothing built or started |
 | Missing VSIX or staged CLI with `--no-build` | `2` | Names the missing artifact path and says to rerun without `--no-build`; any existing artifacts remain in the directory |
 | Invalid/corrupt VSIX, missing embedded CLI, digest mismatch, cross-arch/wrong-format CLI | `2` | Names the VSIX/binary path and mismatch detail; rebuild guidance printed; host artifacts retained |
+| Invalid packaged inputs, wrong ELF, embedded CLI/driver/VSIX digest mismatch, missing driver | `2` | Rejected during host validation before Docker/container launch; names the input path and mismatch/missing detail; `--execute` artifacts directory remains usable |
+| Package output or input/artifact directory overlap | `2` | Non-empty/symlinked/unsafe package directories, overlapping `--execute` inputs/artifacts, or unexpected `--platform` conflicts fail before launch |
+| Missing or digest-mismatched Docker image on `--execute` | `2` | Names the image/digest mismatch; `--execute` never builds an image, so repackage or restore the bound image |
+| Unknown `--session` ID or selector conflict | `2` | Usage error before Docker; `--help` lists registered session IDs |
+| Session interaction failure | `1` or `2` | Failed session case/log/screenshot and `session-events.jsonl` retained; setup failures still exit `2` with provenance report when available |
 | VS Code download or image build failure | `2` | Build failure output plus the pinned VS Code version/commit, network/proxy hint, and `docker rmi` cache hint; no container starts |
 | VS Code launch failure | `2` | Driver reports editor exit status, log path, and captured stdout/stderr tail; `report.json`/`results.json` mark unrun selected cases failed; logs retained; editor/Xvfb/Openbox stopped |
 | CDP timeout (editor running but unreachable) | `2` | Names timeout/port/URL, log path, output tail, and last connection error; failure report/logs retained; processes stopped |
@@ -105,8 +127,18 @@ The artifact directory contains:
 | `driver/` | Bundled container driver, seed, and MCP fixture |
 | `<case>.png`, `<case>.log`, `<case>-vscode-logs/` | Per-case screenshots and VS Code logs |
 | `chat-matrix.log`, `chat-matrix-vscode-logs/`, `chat-<session>-setup-failed.png` | Chat-matrix session logs and setup-failure screenshot |
+| `session-events.jsonl` | Registered session interaction step events (only in `--session` runs) |
 
-Provenance includes VS Code, CLI, and Bun versions plus SHA-256 digests for the VSIX, CLI binary, VS Code executable, and pinned VS Code archive.
+`--execute` artifact directories contain only run evidence and reports; the VSIX, CLI, and driver remain in the separate `--package` inputs directory. The packaged inputs directory contains:
+
+| File | Description |
+|---|---|
+| `manifest.json` | Sealed inputs manifest with target, commit, pinned VS Code identity, image ref/platform, file paths, and digests |
+| `kilo-code-managed-policy.vsix` | Verified target-specific VSIX |
+| `kilo` | Staged embedded CLI binary matching the VSIX `extension/bin/kilo` |
+| `driver/` | Bundled container driver, seed, MCP fixture, and runtime packages |
+
+Provenance includes VS Code, CLI, and Bun versions plus SHA-256 digests for the VSIX, embedded CLI binary, driver bundle tree, Docker image content ID, VS Code executable, and pinned VS Code archive.
 
 ## Exit codes
 
@@ -123,8 +155,8 @@ Provenance includes VS Code, CLI, and Bun versions plus SHA-256 digests for the 
 - macOS arm64 (native `linux/arm64` containers or `--platform linux/amd64` emulation) and Linux hosts with Docker.
 - Windows hosts are not supported by the Docker path (bind mount sources cannot contain drive-letter colons); use `--native` or run from WSL/Linux.
 - Bun matching the repository pin.
-- Network access on the first run for the Linux-target CLI build, extension/VSIX packaging, and the pinned VS Code download; subsequent runs reuse the local image cache and staged build outputs.
-- Remove the cached image (`docker rmi kilo-vscode-policy-lab:1.151.1`) after changing the runner Dockerfile so the next run rebuilds it.
+- Network access on the first run for the Linux-target CLI build, extension/VSIX packaging, and the pinned VS Code download; subsequent runs reuse the local image cache and staged build outputs. `--execute` requires the bound local image and packaged inputs and needs no network or build tools.
+- Remove the cached image (`docker rmi kilo-vscode-policy-lab:1.151.1`) after changing the runner Dockerfile so the next run rebuilds it; existing packaged inputs keep the old image digest and will be rejected by `--execute` after the image changes.
 
 ## Cleanup behavior
 

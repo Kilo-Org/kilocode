@@ -257,6 +257,44 @@ describe("VS Code runner exit codes and cleanup", () => {
     expect(() => assertReportMatchesRun(report, { ...expected, selector: ["BIN-01-neutral"] })).toThrow("selector")
   })
 
+  it("binds driver, image, and session provenance and rejects mismatches", () => {
+    const driverDigest = "3".repeat(64)
+    const imageDigest = "4".repeat(64)
+    const report = buildReport({
+      commit,
+      platform: "linux-arm64",
+      versions: { vscode: "1.151.1", cli: "7.11.2", bun: "1.4.4" },
+      digests: { vsix: vsixDigest, cli: cliDigest, driver: driverDigest, image: imageDigest },
+      selector: [],
+      results: [result({ id: "workbench-input", result: "passed", group: "SESSION" })],
+      directory: "/tmp/artifacts",
+      report: "/tmp/artifacts/report.json",
+      vsix: "/tmp/inputs/kilo-code-managed-policy.vsix",
+      cleanup: { status: "clean" },
+      session: "workbench-input",
+    })
+    expect(report["session"]).toBe("workbench-input")
+    expect(report.provenance.digests.driver).toBe(driverDigest)
+    expect(report.provenance.digests.image).toBe(imageDigest)
+    const expected = {
+      commit,
+      selector: [],
+      cliSha: cliDigest,
+      vsixSha: vsixDigest,
+      driverSha: driverDigest,
+      imageSha: imageDigest,
+      session: "workbench-input",
+    }
+    expect(() => assertReportMatchesRun(report, expected)).not.toThrow()
+    expect(() => assertReportMatchesRun(report, { ...expected, driverSha: "9".repeat(64) })).toThrow("driver digest")
+    expect(() => assertReportMatchesRun(report, { ...expected, imageSha: "9".repeat(64) })).toThrow("image digest")
+    expect(() => assertReportMatchesRun(report, { ...expected, session: "other" })).toThrow("session")
+    expect(() => assertReportMatchesRun(report, { ...expected, session: undefined })).toThrow("session")
+    const paths = { report: "/tmp/artifacts/report.json", results: "/tmp/artifacts/results.json" }
+    expect(summaryObject(report, paths)).toMatchObject({ session: "workbench-input" })
+    expect(summaryLines(report, paths).join("\n")).toContain(`driver=${driverDigest}`)
+  })
+
   it("maps container exit codes without letting a stale report hide failures", () => {
     const passed = sample([result({ id: "a", result: "passed" })])
     const failed = sample([result({ id: "a", result: "failed" })])

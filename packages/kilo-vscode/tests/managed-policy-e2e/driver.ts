@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
@@ -12,6 +11,7 @@ import {
   staleDisplayFailure,
 } from "./diagnostics"
 import { SetupError } from "./errors"
+import { assertDriverBundle, sha256File } from "./integrity"
 import { installArgs } from "./launch"
 import {
   buildReport,
@@ -22,8 +22,9 @@ import {
   writeReports,
   type CaseResult,
 } from "./report"
-import { listScenarios, resolveSelection } from "./selection"
-import { command, runSelection, type Runtime } from "./suite"
+import { emptySelection, listScenarios, resolveSelection } from "./selection"
+import { resolveSessionInteraction } from "./session"
+import { command, runSelection, runSessionInteraction, type Runtime } from "./suite"
 
 const controller = new AbortController()
 const state = { interrupted: false }
@@ -40,10 +41,6 @@ function env(name: string): string {
   const value = process.env[name]
   if (!value) throw new SetupError(`Missing container environment variable ${name}`)
   return value
-}
-
-function sha256File(file: string): string {
-  return createHash("sha256").update(readFileSync(file)).digest("hex")
 }
 
 async function stopProcess(proc: Bun.Subprocess | undefined, name: string, failures: string[]) {
@@ -153,12 +150,15 @@ async function startDisplay(display: string, failures: string[]) {
 async function main(): Promise<number> {
   const artifactsDir = process.env.KILO_E2E_ARTIFACTS || "/artifacts"
   const hostArtifacts = env("KILO_E2E_HOST_ARTIFACTS")
+  const hostVsix = process.env.KILO_E2E_HOST_VSIX || join(hostArtifacts, basename(env("KILO_E2E_VSIX")))
   const vsix = env("KILO_E2E_VSIX")
   const cli = env("KILO_E2E_CLI")
   const seed = env("KILO_E2E_SEED")
   const driverDir = env("KILO_E2E_DRIVER_DIR")
   const expectedCliSha = env("KILO_E2E_EXPECTED_CLI_SHA")
   const expectedVsixSha = env("KILO_E2E_EXPECTED_VSIX_SHA")
+  const expectedDriverSha = env("KILO_E2E_EXPECTED_DRIVER_SHA")
+  const expectedImageSha = env("KILO_E2E_EXPECTED_IMAGE_SHA")
   const expectedVscodeVersion = env("KILO_E2E_EXPECTED_VSCODE_VERSION")
   const expectedVscodeCommit = env("KILO_E2E_EXPECTED_VSCODE_COMMIT")
   const expectedVscodeSha = env("KILO_E2E_EXPECTED_VSCODE_SHA")
@@ -177,18 +177,30 @@ async function main(): Promise<number> {
       throw new SetupError(error instanceof Error ? error.message : String(error))
     }
   })()
+  const sessionId = process.env.KILO_E2E_SESSION?.trim()
+  const session = sessionId ? resolveSessionInteraction(sessionId) : undefined
+  if (session && selectors.length) throw new SetupError("Session interaction cannot be combined with selectors")
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new SetupError(`Invalid commit provenance: ${commit}`)
-  const selection = resolveSelection(selectors)
+  for (const [label, value] of [
+    ["CLI", expectedCliSha],
+    ["VSIX", expectedVsixSha],
+    ["driver", expectedDriverSha],
+    ["image", expectedImageSha],
+  ] as const) {
+    if (!/^[0-9a-f]{64}$/.test(value)) throw new SetupError(`Invalid expected ${label} digest: ${value}`)
+  }
+  const selection = session ? emptySelection() : resolveSelection(selectors)
 
   for (const [label, path] of [
     ["VS Code executable", executable],
     ["VS Code CLI", vscodeCli],
     ["CLI binary", cli],
     ["VSIX", vsix],
-    ["seed bundle", seed],
   ] as const) {
     if (!existsSync(path)) throw new SetupError(`${label} not found in container: ${path}`)
   }
+  assertDriverBundle(driverDir, expectedDriverSha)
+  if (!existsSync(seed)) throw new SetupError(`seed bundle not found in container: ${seed}`)
   const mcpFixture = process.env.KILO_STDIO_MCP_FIXTURE || join(driverDir, "mcp-lifecycle-stdio.js")
   if (!existsSync(mcpFixture)) throw new SetupError(`MCP fixture bundle not found in container: ${mcpFixture}`)
 
@@ -266,7 +278,8 @@ async function main(): Promise<number> {
       cleanupFailures,
       results,
     }
-    await runSelection(selection, runtime)
+    if (session) await runSessionInteraction(session, runtime)
+    else await runSelection(selection, runtime)
   } catch (error) {
     fatal = error
   } finally {
@@ -281,7 +294,7 @@ async function main(): Promise<number> {
   const interrupted = state.interrupted
   if (fatal || interrupted) {
     finalizeResults({
-      rows: listScenarios(selection.tokens),
+      rows: session ? [{ id: session.id, title: session.title, group: "SESSION" }] : listScenarios(selection.tokens),
       results,
       interrupted,
       error: fatal ?? new Error("Interrupted"),
@@ -302,20 +315,30 @@ async function main(): Promise<number> {
     commit,
     platform,
     versions: { vscode: vscodeVersion, vscodeCommit, cli: cliVersion, bun: Bun.version },
-    digests: { vsix: vsixDigest, cli: cliDigest, vscode: vscodeDigest, vscodeArchive: archiveDigest },
+    digests: {
+      vsix: vsixDigest,
+      cli: cliDigest,
+      driver: expectedDriverSha,
+      image: expectedImageSha,
+      vscode: vscodeDigest,
+      vscodeArchive: archiveDigest,
+    },
     selector: selection.tokens,
     results,
     directory: hostArtifacts,
     report: displayOutput.report,
     logs,
     screenshots,
-    vsix: join(hostArtifacts, basename(vsix)),
+    vsix: hostVsix,
     cleanup,
+    ...(session ? { session: session.id } : {}),
   })
   await writeReports({ directory: artifactsDir, report })
   for (const line of summaryLines(report, displayOutput)) console.log(line)
   console.log(JSON.stringify(summaryObject(report, displayOutput)))
-  if (!results.length) console.error("Managed policy E2E ran no scenarios")
+  if (!results.length) {
+    console.error(session ? `Session interaction ${session.id} ran no cases` : "Managed policy E2E ran no scenarios")
+  }
   const outcome = outcomeMessage({
     failed: report.counts.failed,
     blocked: report.counts.blocked,

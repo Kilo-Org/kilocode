@@ -41,6 +41,16 @@ export function formatList(rows: readonly ManagedPolicyCatalogEntry[]): string {
   return rows.map((row) => `${row.id}\t${row.group}\t${row.title}`).join("\n")
 }
 
+export function emptySelection(): Selection {
+  return {
+    tokens: [],
+    ui: [],
+    chat: [],
+    chatIds: new Set(),
+    reload: new Set(),
+  }
+}
+
 export function resolveSelection(tokens: string[] = []): Selection {
   const catalog = managedPolicyCatalog()
   try {

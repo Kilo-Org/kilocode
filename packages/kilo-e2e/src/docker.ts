@@ -350,6 +350,32 @@ export function imagePlatformMatches(inspected: string | undefined, platform: st
   return normalize(inspected ?? "") === normalize(platform)
 }
 
+export type DockerImageIdentity = { digest: string; platform: string }
+
+const identityFormat = "{{.Id}}|{{.Os}}/{{.Architecture}}"
+
+export function imageIdentityArgs(image: string): string[] {
+  if (!image) throw new DockerError("plan", "Docker image is required")
+  return ["image", "inspect", "--format", identityFormat, image]
+}
+
+export function parseImageIdentity(output: string): DockerImageIdentity | undefined {
+  const [rawId = "", rawPlatform = ""] = output.trim().split("|")
+  const digest = rawId.trim().replace(/^sha256:/, "")
+  const platform = rawPlatform.trim()
+  if (!/^[0-9a-f]{64}$/.test(digest) || !platform) return undefined
+  return { digest, platform }
+}
+
+export async function inspectDockerImage(
+  image: string,
+  runtime: DockerCommandRuntime = bunDockerRuntime(),
+): Promise<DockerImageIdentity | undefined> {
+  const result = await runtime.exec(imageIdentityArgs(image), { capture: true }).catch(commandFailure)
+  if (result.code !== 0) return undefined
+  return parseImageIdentity(result.stdout)
+}
+
 export function containerCleanupArgs(name: string): string[] {
   if (!name) throw new DockerError("plan", "Docker container name is required for cleanup")
   return ["rm", "-f", name]

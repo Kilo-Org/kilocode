@@ -1,6 +1,6 @@
 ---
 name: client-e2e
-description: Use when running, selecting, or troubleshooting the headless managed-policy E2E labs for the CLI/TUI, VS Code, or JetBrains clients — client decision table, prerequisites, selectors and `--list`, `--no-build`, artifacts/reports, exit codes, VNC URL, explicit JetBrains consent workflow, cleanup, and troubleshooting.
+description: Use when running, selecting, or troubleshooting the headless managed-policy E2E labs for the CLI/TUI, VS Code, or JetBrains clients — client decision table, prerequisites, selectors and `--list`, `--no-build`, VS Code package/execute and registered session interactions, artifacts/reports, exit codes, VNC URL, explicit JetBrains consent workflow, cleanup, and troubleshooting.
 ---
 
 # Client E2E (Headless Managed-Policy Labs)
@@ -33,7 +33,7 @@ Legacy paths also work: `packages/opencode/script/kilocode/managed-policy/run.ts
 - Docker daemon available locally (rootful, rootless, or userns-remap). macOS arm64 runs native `linux/arm64` containers or `--platform linux/amd64` emulation; Linux hosts run Docker natively. Windows hosts use WSL2/Linux; the Docker path rejects native Windows mount paths.
 - Network access on the first run for the Docker image, pinned downloads (VS Code archive, IDEA, Core archive), and Linux-target CLI/VSIX/plugin ZIP builds. Images and build outputs are cached afterward; removals are listed in Troubleshooting.
 - Java 21 + Gradle only when the JetBrains plugin ZIP must be built on demand. Supply `--kilo-zip <path>` or reuse an existing ZIP with `--no-build` to skip that build.
-- No host display, VNC client, or production credentials are required. Containers receive read-only inputs and writable artifact mounts: JetBrains mounts the repository read-only at `/work` (with artifacts and the named `/state` volume writable); CLI/TUI mounts only the built CLI `bin/` directory read-only at `/opt/kilo/bin`; VS Code mounts only `packages/kilo-vscode/bin` read-only. Each client mounts its artifacts directory read-write, and JetBrains also uses the named state volume.
+- No host display, VNC client, or production credentials are required. Containers receive read-only inputs and writable artifact mounts: JetBrains mounts the repository read-only at `/work` (with artifacts and the named `/state` volume writable); CLI/TUI mounts only the built CLI `bin/` directory read-only at `/opt/kilo/bin`; VS Code mounts only `packages/kilo-vscode/bin` read-only, or in `--execute` mode mounts the sealed packaged inputs directory read-only at `/inputs` while evidence stays at `/artifacts`. Each client mounts its artifacts directory read-write, and JetBrains also uses the named state volume.
 
 Example headless full run:
 
@@ -73,6 +73,9 @@ bun run e2e:jetbrains -- --list --zsh
 | `--zsh` | CLI/TUI, JetBrains | Run the zsh selection |
 | `--sh`, `--dash`, `--ksh` | CLI/TUI | Run the shell selection with that interpreter |
 | `--only <selectors>` | VS Code | Comma-separated selectors (may be repeated) |
+| `--package <dir>` | VS Code | Build and write sealed verified inputs plus `manifest.json` into a new/empty directory without running scenarios |
+| `--execute <dir>` | VS Code | Run only from sealed inputs with inputs mounted read-only at `/inputs`; no build, driver bundling, or image build; requires separate `--artifacts` |
+| `--session <id>` | VS Code | Run a registered session interaction instead of catalog selectors (`workbench-input`); works with the normal path or `--execute`, writes `session-events.jsonl` |
 | `--native` | VS Code | Legacy host-display runner instead of Docker |
 | `--accept-consent` | JetBrains | Run the allowlisted first-run consent bootstrap |
 | `--vnc-port <port>` | JetBrains | Loopback noVNC host port (default `6080`, valid `1`–`65535`) |
@@ -92,7 +95,7 @@ JetBrains also exposes the `install`, `consent`, `desktop`, `matrix`, `evidence`
 `--no-build` and rebuild semantics differ per client:
 
 - CLI/TUI reuses `packages/opencode/dist/@kilocode/cli-<target>/bin/kilo` and still bundles the container driver.
-- VS Code reuses the staged Linux CLI and the VSIX in the selected `--artifacts` directory while refreshing `<artifacts>/driver`; use the same artifacts directory as the previous run.
+- VS Code reuses the staged Linux CLI and the VSIX in the selected `--artifacts` directory while refreshing `<artifacts>/driver`; use the same artifacts directory as the previous run. `--package <dir>` always builds fresh sealed inputs (VSIX, CLI, driver tree, `manifest.json` with independent VSIX/embedded-CLI/driver/image digests); `--execute <dir>` never builds or bundles and rejects wrong ELF, embedded digest mismatches, missing drivers, overlapping input/artifact directories, or missing/mismatched image digests with exit `2` before Docker/container launch.
 - JetBrains: with an existing state volume `/state/evidence.json`, `matrix`, `consent`, and `desktop` skip the plugin build and install entirely unless `--build` or an explicit `--kilo-zip`/`--core-archive` is passed, and a matching `kilo-policy-lab:local` image is reused; dropping `--no-build` therefore does not make a rerun test current code, and a missing plugin ZIP is neither checked nor used in that state. `--no-build` still inspects the Docker image on every run and exits `2` when it is missing or platform-mismatched; the missing plugin ZIP check (exit `2`) applies only when an install is actually needed. The image bakes `entrypoint.sh`, `consent.ts`, `vnc.ts`, `lab.ts`, `HeadfulLab.kt`, and `plugin.xml` into `/lab`, so changes to those lab sources require `--build`; a fresh `--kilo-zip`/`--core-archive` or resetting the state volume only reinstalls plugin/Core artifacts and leaves the old image in place. `/work`-mounted driver files (`matrix.ts`, `report.ts`) and the host wrapper run directly from the worktree. Pass `--build` after changing JetBrains plugin, lab, or Dockerfile sources before recording results for the new `HEAD`.
 
 ## Artifacts and reports
@@ -102,7 +105,7 @@ All clients write a normalized `report.json` (`ManagedPolicyReport` v1) with cli
 | Client | Location | Key files |
 |---|---|---|
 | CLI/TUI | `<artifacts>/policy-<id>/` (default under `packages/opencode/.artifacts/`) | `report.json` plus legacy `run`/`counts`/`cases`; `screenshots/*.png`; `logs/*.txt`; `driver/*.js` |
-| VS Code | `--artifacts <dir>` or temp `kilo-managed-policy-e2e` | `report.json` (`client: "vscode"`); legacy-compatible `results.json`; `kilo-code-managed-policy.vsix`; `driver/`; `<case>.png`, `<case>.log`, `<case>-vscode-logs/`; `chat-matrix.log`, `chat-<session>-setup-failed.png` |
+| VS Code | `--artifacts <dir>` or temp `kilo-managed-policy-e2e` | `report.json` (`client: "vscode"`); legacy-compatible `results.json`; normal path only: `kilo-code-managed-policy.vsix`, `driver/`; `<case>.png`, `<case>.log`, `<case>-vscode-logs/`; `chat-matrix.log`, `chat-<session>-setup-failed.png`; `--session` runs: `session-events.jsonl`. `--package` outputs `manifest.json`, VSIX, `kilo`, `driver/` |
 | JetBrains | `<artifacts>/policy-<id>/` (default under `packages/kilo-jetbrains/.artifacts/`) | `report.json` (`client: "jetbrains"`) with legacy fields; `img/<name>.png`; `logs/<session>.log`; `first-run.png`; `ide-timeout.png` |
 
 JetBrains consent state lives in the Docker state volume (`kilo-policy-lab-state` by default): `/state/consent.json` and `/state/consent/*.png`. Blocked matrix consent runs also copy the latest screenshot to `.artifacts/first-run.png`.
@@ -154,5 +157,6 @@ On the 106-case Bash matrix, a baseline recorded on 2026-12-24 with Core 7.11.3 
   - Missing `--no-build` outputs (CLI/TUI binary, VS Code VSIX/staged CLI, JetBrains image/plugin ZIP) or missing explicit JetBrains plugin ZIP/Core archive: setup exit `2` naming the artifact path (VS Code and JetBrains `--no-build` errors also include rebuild/remedy guidance; explicit JetBrains archive errors and CLI/TUI errors name the path only).
   - VS Code checks the staged CLI format/target architecture and exits `2` on corrupt/cross-arch binaries (format/target messages may omit the binary path); CLI/TUI only checks that the `--no-build` binary exists, so a corrupt or cross-arch binary reaches the container. If it cannot execute (for example `kilo --version` aborts before the driver writes a report), the host fallback records selected cases as `not_run` with exit `1`; if it executes but scenarios fail, cases are `failed` with exit `1`.
   - VS Code launch failure, CDP timeout, CDP port conflict, stale Xvfb display lock: exit `2` with log path/output tail; failure report and logs are retained and processes stopped.
+  - VS Code `--execute` packaged-input failures (bad manifest/version/pin/path/symlink, wrong ELF, VSIX/embedded CLI/driver/image digest mismatch, missing driver, overlap with artifact dir, missing image): exit `2` before container launch; repackage inputs with `--package` instead of rebuilding in execute mode. Unknown `--session` IDs or selector combinations also exit `2`; failed session cases retain `session-events.jsonl` and screenshots/logs.
   - JetBrains exit `3`: consent marker is missing/stale or a first-run dialog blocked start. Exit-3 paths that start the lab (`matrix` and explicit `consent --auto`/`--accept-consent`) capture `first-run.png` (the direct `matrix.ts` consent gate captures `consent-required.png`; `ide-timeout.png` is the exit-`1` post-consent project-open timeout path). For those paths, the printed noVNC URL stays available during the `--timeout` fallback window; bare `consent` without `--auto`/`--accept-consent` exits `3` immediately before starting the IDE/VNC, so it captures no screenshot and has no fallback hold. For missing/stale consent, rerun with explicit `--accept-consent`. Unsupported, licence, trial, or sign-in dialogs remain fail-closed during the allowlisted bootstrap; `--accept-consent` will not bypass them, so do not start a trial or sign in and escalate the captured evidence.
   - Cleanup failure: VS Code/JetBrains report non-interrupted cleanup failures as exit `1` with `cleanup.status = "failed"` in `report.json`; CLI/TUI can only surface cleanup failure during interrupted teardown and exits `130` with `cleanup.status = "failed"`.
