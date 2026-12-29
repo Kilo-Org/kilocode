@@ -43,4 +43,19 @@ describe("team management documentation", () => {
       "Only Owners and Admins can edit routes for Enterprise organizations where Organization Auto is available",
     )
   })
+
+  it("keeps the sub-organization invite rule out of the SSO-enforced section", () => {
+    const ssoStart = teamManagement.indexOf("### SSO-Enforced Organizations")
+    const removingStart = teamManagement.indexOf("## Removing Team Members")
+    expect(ssoStart).toBeGreaterThan(-1)
+    expect(removingStart).toBeGreaterThan(ssoStart)
+    const ssoSection = teamManagement.slice(ssoStart, removingStart)
+    const inviteRule =
+      "Inviting a member to a sub-organization requires that the invitee is a current human member of the live parent organization, both when the invitation is created and when it is accepted."
+    expect(ssoSection).not.toContain(
+      "Inviting a member to a sub-organization requires",
+    )
+    expect(teamManagement).toContain(inviteRule)
+    expect(teamManagement.split(inviteRule)).toHaveLength(2)
+  })
 })
