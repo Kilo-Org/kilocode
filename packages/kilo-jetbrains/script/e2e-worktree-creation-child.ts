@@ -69,15 +69,41 @@ function killTree(pid: number, signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
 
 const helpers: Array<{ name: string; proc: ReturnType<typeof Bun.spawn> }> = []
 
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH"
+  }
+}
+
+async function waitTree(proc: ReturnType<typeof Bun.spawn>, pids: number[], timeoutMs: number) {
+  const done = () => (proc.exitCode != null || proc.signalCode != null) && pids.every((pid) => !alive(pid))
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (done()) return true
+    await Bun.sleep(50)
+  }
+  return done()
+}
+
 async function stop(proc: ReturnType<typeof Bun.spawn>, graceMs: number, name: string) {
-  if (proc.exitCode != null) return
-  killTree(proc.pid)
-  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(graceMs).then(() => false)])
-  if (exited || proc.exitCode != null) return
-  killTree(proc.pid, "SIGKILL")
-  const killed = await Promise.race([proc.exited.then(() => true), Bun.sleep(2_000).then(() => false)])
-  if (!killed && proc.exitCode == null) {
-    console.warn(`[worktree-child] ${name} (${proc.pid}) did not exit after SIGKILL`)
+  if (proc.exitCode != null || proc.signalCode != null) return
+  const pids = killTree(proc.pid)
+  if (await waitTree(proc, pids, graceMs)) return
+  for (const pid of [...pids].reverse()) {
+    try {
+      process.kill(pid, "SIGKILL")
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ESRCH") {
+        console.warn(`[worktree-child] could not kill ${pid} for ${name} with SIGKILL: ${err}`)
+      }
+    }
+  }
+  if (!(await waitTree(proc, pids, 2_000))) {
+    const remaining = pids.filter(alive)
+    console.warn(`[worktree-child] ${name} tree did not exit after SIGKILL: ${remaining.join(",")}`)
   }
 }
 

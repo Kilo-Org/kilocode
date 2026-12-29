@@ -924,6 +924,38 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         waitUntil { rpc.prompts.size == 1 }
     }
 
+    fun `test retry requested during in-flight startup runs after failure`() {
+        queue()
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        installListFailOnce(gate, started)
+        val manager = manager()
+        edt { manager.start() }
+        await(started)
+        edt { manager.retryStartIfNeeded() }
+        gate.complete(Unit)
+        waitUntil { rpc.prompts.size == 1 }
+        assertEquals("initial prompt", rpc.prompts.single().third.parts.first().text)
+        assertEquals(1, rpc.creates)
+    }
+
+    fun `test migration restart during in-flight startup runs after failure`() {
+        queue()
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        installListFailOnce(gate, started)
+        val manager = manager()
+        migration._state.value = MigrationUiState.Needed(detection())
+        flush()
+        edt { manager.start() }
+        await(started)
+        migration._state.value = MigrationUiState.Hidden
+        flush()
+        gate.complete(Unit)
+        waitUntil { rpc.prompts.size == 1 }
+        assertEquals("initial prompt", rpc.prompts.single().third.parts.first().text)
+    }
+
     fun `test retry start ignores a live session`() {
         rpc.listed += session("ses_1", 1.0)
         val manager = manager()
@@ -2010,6 +2042,21 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         val api = object : KiloSessionRpcApi by rpc {
             override suspend fun prompt(id: String, directory: String, prompt: PromptDto) =
                 rpc.prompt(id, directory, prompt).also { sent?.complete(Unit) }
+        }
+        sessions = KiloSessionService(project, coroutines.scope, api)
+    }
+
+    private fun installListFailOnce(gate: CompletableDeferred<Unit>, started: CompletableDeferred<Unit>) {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val api = object : KiloSessionRpcApi by rpc {
+            override suspend fun list(directory: String): SessionListDto {
+                if (calls.incrementAndGet() == 1) {
+                    started.complete(Unit)
+                    gate.await()
+                    throw IllegalStateException("list unavailable")
+                }
+                return rpc.list(directory)
+            }
         }
         sessions = KiloSessionService(project, coroutines.scope, api)
     }
