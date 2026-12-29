@@ -1499,4 +1499,12 @@ export const dict = {
   "chat.search.searchingHistory": "กำลังค้นหาข้อความก่อนหน้า…",
   "browserTab.noSession": "เปิดเบราว์เซอร์จากเซสชันเพื่อดูตัวอย่างแอปพลิเคชันในเครื่องหรือหน้า HTTPS สาธารณะ",
   "browserTab.disabled": "เบราว์เซอร์ในตัวถูกปิดใช้งาน เปิดใช้งานได้ในการตั้งค่า Kilo > ทดลอง",
+
+  "session.completion.finished": "เอเจนต์ทำงานเสร็จแล้ว",
+  "session.completion.error": "เอเจนต์หยุดเนื่องจากข้อผิดพลาด",
+  "session.completion.open": "เปิดแชท",
+  "session.completion.more": "เสร็จอีก {{count}} รายการ",
+  "settings.notifications.completionPrompt.title": "แสดงข้อความแจ้งเตือนเมื่อเสร็จสิ้นในแผง",
+  "settings.notifications.completionPrompt.description":
+    "แสดงข้อเสนอให้เปิดแท็บแชทเบื้องหลังเมื่อเอเจนต์ทำงานเสร็จหรือหยุดเนื่องจากข้อผิดพลาด",
 }

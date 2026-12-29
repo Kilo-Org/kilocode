@@ -1512,4 +1512,12 @@ export const dict = {
   "chat.search.invalidRegex": "Invalid regular expression",
   "chat.search.noResults": "No results",
   "chat.search.searchingHistory": "Searching earlier messages…",
+
+  "session.completion.finished": "Agent finished",
+  "session.completion.error": "Agent stopped with an error",
+  "session.completion.open": "Open chat",
+  "session.completion.more": "{{count}} more finished",
+  "settings.notifications.completionPrompt.title": "Show In-Panel Completion Prompt",
+  "settings.notifications.completionPrompt.description":
+    "Show a prompt to open a background chat tab when its agent finishes or stops with an error.",
 }

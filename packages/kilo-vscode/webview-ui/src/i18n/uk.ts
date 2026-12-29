@@ -1549,4 +1549,12 @@ export const dict = {
   "browserTab.noSession":
     "Відкрийте браузер із сеансу, щоб переглянути локальний застосунок або загальнодоступну HTTPS-сторінку.",
   "browserTab.disabled": "Вбудований браузер вимкнено. Увімкніть його в Налаштуваннях Kilo > Експериментальні.",
+
+  "session.completion.finished": "Агент завершив роботу",
+  "session.completion.error": "Агент зупинився з помилкою",
+  "session.completion.open": "Відкрити чат",
+  "session.completion.more": "Ще завершилося: {{count}}",
+  "settings.notifications.completionPrompt.title": "Показувати вбудоване сповіщення про завершення",
+  "settings.notifications.completionPrompt.description":
+    "Показувати пропозицію відкрити фонову вкладку чату, коли її агент завершив роботу або зупинився з помилкою.",
 }

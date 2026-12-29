@@ -4162,6 +4162,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       settings: {
         attentionEnabled: attention.get<boolean>("enabled", false),
         attentionNotifications: attention.get<boolean>("notifications", false),
+        attentionCompletionPrompt: attention.get<boolean>("completionPrompt", false),
         attentionOSNotifications: attention.get<boolean>("OSNotifications", false),
         attentionSound: attention.get<string>("sound", "default"),
         osNotificationsAvailable: ["win32", "darwin", "linux"].includes(process.platform),

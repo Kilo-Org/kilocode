@@ -1570,4 +1570,12 @@ export const dict = {
     "Öffne den Browser aus einer Sitzung, um eine lokale Anwendung oder eine öffentliche HTTPS-Seite anzuzeigen.",
   "browserTab.disabled":
     "Der integrierte Browser ist deaktiviert. Aktiviere ihn unter Kilo-Einstellungen > Experimentell.",
+
+  "session.completion.finished": "Agent abgeschlossen",
+  "session.completion.error": "Agent mit einem Fehler beendet",
+  "session.completion.open": "Chat öffnen",
+  "session.completion.more": "{{count}} weitere abgeschlossen",
+  "settings.notifications.completionPrompt.title": "In-Panel-Abschlusshinweis anzeigen",
+  "settings.notifications.completionPrompt.description":
+    "Hinweis anzeigen, um einen Hintergrund-Chat-Tab zu öffnen, wenn dessen Agent abgeschlossen oder mit einem Fehler beendet wurde.",
 } satisfies Partial<Record<Keys, string>>

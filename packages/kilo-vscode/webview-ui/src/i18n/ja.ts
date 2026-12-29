@@ -1523,4 +1523,12 @@ export const dict = {
   "chat.search.searchingHistory": "以前のメッセージを検索しています…",
   "browserTab.noSession": "セッションからブラウザを開いて、ローカルアプリまたは公開 HTTPS ページをプレビューします。",
   "browserTab.disabled": "統合ブラウザは無効になっています。Kilo 設定 > 実験的機能で有効にしてください。",
+
+  "session.completion.finished": "エージェントが完了しました",
+  "session.completion.error": "エージェントがエラーで停止しました",
+  "session.completion.open": "チャットを開く",
+  "session.completion.more": "他に {{count}} 件完了",
+  "settings.notifications.completionPrompt.title": "パネル内の完了通知を表示",
+  "settings.notifications.completionPrompt.description":
+    "バックグラウンドのチャットタブのエージェントが完了またはエラーで停止したときに、そのタブを開く通知を表示します。",
 }

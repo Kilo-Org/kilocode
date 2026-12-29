@@ -1502,4 +1502,12 @@ export const dict = {
   "chat.search.searchingHistory": "이전 메시지를 검색하는 중…",
   "browserTab.noSession": "세션에서 브라우저를 열어 로컬 애플리케이션이나 공개 HTTPS 페이지를 미리 보세요.",
   "browserTab.disabled": "통합 브라우저가 비활성화되어 있습니다. Kilo 설정 > 실험에서 활성화하세요.",
+
+  "session.completion.finished": "에이전트가 완료됨",
+  "session.completion.error": "에이전트가 오류로 중지됨",
+  "session.completion.open": "채팅 열기",
+  "session.completion.more": "{{count}}개 더 완료됨",
+  "settings.notifications.completionPrompt.title": "패널 내 완료 알림 표시",
+  "settings.notifications.completionPrompt.description":
+    "백그라운드 채팅 탭의 에이전트가 완료되거나 오류로 중지되면 해당 탭을 여는 알림을 표시합니다.",
 }

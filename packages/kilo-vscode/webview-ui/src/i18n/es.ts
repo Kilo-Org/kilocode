@@ -1556,4 +1556,12 @@ export const dict = {
   "browserTab.noSession":
     "Abre el navegador desde una sesión para previsualizar una aplicación local o una página HTTPS pública.",
   "browserTab.disabled": "El navegador integrado está desactivado. Actívalo en Ajustes de Kilo > Experimental.",
+
+  "session.completion.finished": "Agente finalizado",
+  "session.completion.error": "El agente se detuvo con un error",
+  "session.completion.open": "Abrir chat",
+  "session.completion.more": "{{count}} más finalizados",
+  "settings.notifications.completionPrompt.title": "Mostrar aviso de finalización en el panel",
+  "settings.notifications.completionPrompt.description":
+    "Mostrar un aviso para abrir una pestaña de chat en segundo plano cuando su agente termine o se detenga con un error.",
 }

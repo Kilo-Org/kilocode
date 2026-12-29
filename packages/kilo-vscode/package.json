@@ -1123,6 +1123,11 @@
           "default": false,
           "description": "Show VS Code notifications when Kilo completes a task or needs input. Notifications are suppressed while a Kilo panel is active."
         },
+        "kilo-code.new.attention.completionPrompt": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show an in-panel prompt to open a background chat tab when its agent finishes or stops with an error."
+        },
         "kilo-code.new.attention.OSNotifications": {
           "type": "boolean",
           "default": false,

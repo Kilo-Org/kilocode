@@ -1546,4 +1546,12 @@ export const dict = {
   "browserTab.noSession":
     "Yerel bir uygulamayı veya genel bir HTTPS sayfasını önizlemek için tarayıcıyı bir oturumdan açın.",
   "browserTab.disabled": "Tümleşik Tarayıcı devre dışı. Kilo Ayarları > Deneysel'den etkinleştirin.",
+
+  "session.completion.finished": "Ajan tamamlandı",
+  "session.completion.error": "Ajan bir hatayla durdu",
+  "session.completion.open": "Sohbeti aç",
+  "session.completion.more": "{{count}} tane daha tamamlandı",
+  "settings.notifications.completionPrompt.title": "Panel içi tamamlanma bildirimini göster",
+  "settings.notifications.completionPrompt.description":
+    "Arka plandaki bir sohbet sekmesinin ajanı tamamlandığında veya bir hatayla durduğunda sekmeyi açma istemini göster.",
 }

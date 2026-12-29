@@ -1529,4 +1529,12 @@ export const dict = {
   "browserTab.noSession":
     "Åbn browseren fra en session for at forhåndsvise en lokal applikation eller en offentlig HTTPS-side.",
   "browserTab.disabled": "Den integrerede browser er deaktiveret. Aktivér den i Kilo-indstillinger > Eksperimentel.",
+
+  "session.completion.finished": "Agent færdig",
+  "session.completion.error": "Agent stoppede med en fejl",
+  "session.completion.open": "Åbn chat",
+  "session.completion.more": "{{count}} flere færdige",
+  "settings.notifications.completionPrompt.title": "Vis færdiggørelsesprompt i panelet",
+  "settings.notifications.completionPrompt.description":
+    "Vis en prompt om at åbne en baggrunds-chatfane, når dens agent er færdig eller stoppede med en fejl.",
 }

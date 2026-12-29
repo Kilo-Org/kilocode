@@ -1530,4 +1530,12 @@ export const dict = {
   "browserTab.noSession":
     "Åpne nettleseren fra en økt for å forhåndsvise en lokal applikasjon eller en offentlig HTTPS-side.",
   "browserTab.disabled": "Den integrerte nettleseren er deaktivert. Aktiver den i Kilo-innstillinger > Eksperimentelt.",
+
+  "session.completion.finished": "Agent ferdig",
+  "session.completion.error": "Agenten stoppet med en feil",
+  "session.completion.open": "Åpne chat",
+  "session.completion.more": "{{count}} flere ferdige",
+  "settings.notifications.completionPrompt.title": "Vis fullføringsvarsel i panelet",
+  "settings.notifications.completionPrompt.description":
+    "Vis et forslag om å åpne en bakgrunns-chatfane når agenten er ferdig eller stoppet med en feil.",
 } satisfies Partial<Record<Keys, string>>

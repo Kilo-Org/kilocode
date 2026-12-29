@@ -1527,4 +1527,12 @@ export const dict = {
   "chat.search.searchingHistory": "در حال جستجو در پیام‌های قبلی…",
   "browserTab.noSession": "مرورگر را از یک نشست باز کنید تا یک برنامه محلی یا یک صفحه HTTPS عمومی را پیش‌نمایش بگیرید.",
   "browserTab.disabled": "مرورگر یکپارچه غیرفعال است. آن را در تنظیمات Kilo > آزمایشی فعال کنید.",
+
+  "session.completion.finished": "عامل تمام شد",
+  "session.completion.error": "عامل با خطا متوقف شد",
+  "session.completion.open": "باز کردن گفتگو",
+  "session.completion.more": "{{count}} مورد دیگر تمام شد",
+  "settings.notifications.completionPrompt.title": "نمایش اعلان تکمیل در پنل",
+  "settings.notifications.completionPrompt.description":
+    "وقتی عامل یک برگه گفتگوی پس‌زمینه تمام یا با خطا متوقف شد، پیشنهاد باز کردن آن برگه را نشان بده.",
 }

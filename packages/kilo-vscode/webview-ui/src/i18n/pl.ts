@@ -1540,4 +1540,12 @@ export const dict = {
   "browserTab.noSession":
     "Otwórz przeglądarkę z sesji, aby wyświetlić podgląd lokalnej aplikacji lub publicznej strony HTTPS.",
   "browserTab.disabled": "Zintegrowana przeglądarka jest wyłączona. Włącz ją w Ustawieniach Kilo > Eksperymentalne.",
+
+  "session.completion.finished": "Agent zakończył pracę",
+  "session.completion.error": "Agent zatrzymał się z błędem",
+  "session.completion.open": "Otwórz czat",
+  "session.completion.more": "Jeszcze {{count}} zakończonych",
+  "settings.notifications.completionPrompt.title": "Pokaż powiadomienie o zakończeniu w panelu",
+  "settings.notifications.completionPrompt.description":
+    "Pokazuj propozycję otwarcia karty czatu w tle, gdy jej agent zakończy pracę lub zatrzyma się z błędem.",
 }

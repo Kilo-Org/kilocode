@@ -1514,4 +1514,12 @@ export const dict = {
   "browserTab.noSession":
     "Apri il browser da una sessione per visualizzare in anteprima un'applicazione locale o una pagina HTTPS pubblica.",
   "browserTab.disabled": "Il browser integrato è disabilitato. Abilitalo in Impostazioni Kilo > Sperimentale.",
+
+  "session.completion.finished": "Agente completato",
+  "session.completion.error": "L'agente si è fermato con un errore",
+  "session.completion.open": "Apri chat",
+  "session.completion.more": "Altri {{count}} completati",
+  "settings.notifications.completionPrompt.title": "Mostra avviso di completamento nel pannello",
+  "settings.notifications.completionPrompt.description":
+    "Mostra un avviso per aprire una scheda chat in background quando il suo agente termina o si ferma con un errore.",
 } as const

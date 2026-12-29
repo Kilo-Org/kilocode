@@ -12,6 +12,7 @@ import { useConfig } from "./context/config"
 import { LocalTabsProvider, useLocalTabs } from "./context/local-tabs"
 import { ProviderShell } from "./context/provider-shell"
 import { ChatView } from "./components/chat"
+import { SessionCompletionPrompt } from "./components/chat/SessionCompletionPrompt"
 import { SidebarEmptyState } from "./components/chat/SidebarEmptyState"
 import { SidebarTopBar } from "./components/chat/SidebarTopBar"
 import { openSubagent } from "./components/chat/open-subagent"
@@ -527,6 +528,7 @@ const AppContent: Component = () => {
       >
         <MigrationWizard onBack={() => setMigration(false)} onComplete={() => setMigration(false)} />
       </Show>
+      <SessionCompletionPrompt onOpen={() => setCurrentView("newTask")} />
     </div>
   )
 }
