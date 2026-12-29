@@ -96,7 +96,7 @@ The model used for `@kilocode-bot` mentions is controlled by the **AI Model** se
 
 For organization installations, only members with the **Owner** or **Admin** role can change the model. Other members see the **AI Model** selector as read-only. The selected model must also pass your organization's [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 
-Agent-only GitHub connections are connections that give [Cloud Agents](/docs/code-with-ai/platforms/cloud-agent) and the [Slack integration](/docs/code-with-ai/platforms/slack) repository access without using the `@kilocode-bot` integration. They do not show the AI Model selector. For those connections, set the model in the Slack integration and Cloud Agent session model settings instead.
+Agent-only GitHub connections are connections that give [Cloud Agents](/docs/code-with-ai/platforms/cloud-agent) and the [Slack integration](/docs/code-with-ai/platforms/slack) repository access without using the `@kilocode-bot` integration. They also give [Code Reviews](/docs/automate/code-reviews/overview) access to repositories assigned to the Kilo organization, while the installation organization keeps its workflows and unassigned repositories. They do not show the AI Model selector. For those connections, set the model in the Slack integration, Cloud Agent session, and Code Reviews settings instead.
 
 ---
 

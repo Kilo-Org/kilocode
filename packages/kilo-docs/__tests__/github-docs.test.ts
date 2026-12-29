@@ -26,4 +26,15 @@ describe("GitHub model settings documentation", () => {
     expect(section).toContain("Other members see the **AI Model** selector as read-only.")
     expect(section).not.toContain("Billing Manager")
   })
+
+  it("documents assigned Code Reviews access and model settings for agent-only connections", () => {
+    const section = modelSection()
+
+    expect(section).toContain(
+      "They also give [Code Reviews](/docs/automate/code-reviews/overview) access to repositories assigned to the Kilo organization, while the installation organization keeps its workflows and unassigned repositories.",
+    )
+    expect(section).toContain(
+      "For those connections, set the model in the Slack integration, Cloud Agent session, and Code Reviews settings instead.",
+    )
+  })
 })
