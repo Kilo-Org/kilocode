@@ -432,6 +432,10 @@ export class VscodeHost implements Host {
     return vscode.workspace.getConfiguration("kilo-code.new.agentManager").get("worktreePool", true)
   }
 
+  gitExclude(): boolean {
+    return vscode.workspace.getConfiguration("kilo-code.new.agentManager").get("gitExclude", true)
+  }
+
   readProjects(): unknown {
     return this.context.globalState.get("agentManager.projects")
   }

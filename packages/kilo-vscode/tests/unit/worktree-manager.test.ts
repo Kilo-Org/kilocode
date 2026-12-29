@@ -1206,6 +1206,16 @@ describe("WorktreeManager.ensureGitExclude", () => {
     expect(content).toContain(".kilo/agent-manager.json")
   })
 
+  it("writes nothing when git exclude is disabled", async () => {
+    const root = await createTempRepo()
+    const mgr = new WorktreeManager(root, () => undefined, undefined, undefined, 0, undefined, false)
+
+    await mgr.ensureGitExclude()
+
+    const content = await fs.readFile(path.join(root, ".git", "info", "exclude"), "utf-8")
+    expect(content).not.toContain(".kilo/worktrees/")
+  })
+
   it("adds only specific legacy Agent Manager paths", async () => {
     const root = await createTempRepo()
     const mgr = createManager(root)

@@ -1005,6 +1005,12 @@
           "scope": "application",
           "description": "Pre-warm a ready worktree in the background so new Agent Manager sessions start faster. Uses extra disk space equal to one checkout per open project. Turn off to create worktrees only on demand."
         },
+        "kilo-code.new.agentManager.gitExclude": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Add Kilo worktree patterns to the repository .git/info/exclude file. Turn off if you manage ignore rules yourself; worktrees still work, the patterns just are not written."
+        },
         "kilo-code.new.experimental.agentManagerSplash": {
           "type": "boolean",
           "default": false,

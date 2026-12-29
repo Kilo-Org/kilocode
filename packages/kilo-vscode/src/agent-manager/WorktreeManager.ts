@@ -158,6 +158,7 @@ export class WorktreeManager {
     binary?: string,
     poolSize: number | (() => number) = 1,
     home?: string,
+    private readonly gitExclude: boolean | (() => boolean) = true,
   ) {
     this.root = root
     this.dir = path.join(root, KILO_DIR, "worktrees")
@@ -1043,6 +1044,8 @@ export class WorktreeManager {
   // ---------------------------------------------------------------------------
 
   async ensureGitExclude(): Promise<void> {
+    const enabled = typeof this.gitExclude === "function" ? this.gitExclude() : this.gitExclude
+    if (!enabled) return
     const target = await this.excludeTarget()
     const items = [
       [".kilo/worktrees/", "Kilo Code agent worktrees"],

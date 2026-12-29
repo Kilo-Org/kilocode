@@ -39,6 +39,8 @@ export interface ProjectContextDeps {
   sized?: (ctx: ProjectContext) => void
   /** Whether background worktree pre-warming is enabled for this project. */
   worktreePool?: () => boolean
+  /** Whether Kilo may write worktree patterns to .git/info/exclude. */
+  gitExclude?: () => boolean
   /** Per-user directory for pooled slots. When omitted, no slots are pre-warmed. */
   poolHome?: string
   /** Factory overrides for tests. */
@@ -187,6 +189,7 @@ export class ProjectContext {
           undefined,
           () => (this.deps.worktreePool?.() === false ? 0 : 1),
           this.deps.poolHome,
+          () => this.deps.gitExclude?.() !== false,
         ))
     )(this.root, (msg) => this.deps.log(`[WorktreeManager] ${msg}`), this.deps.git)
     return this.worktrees

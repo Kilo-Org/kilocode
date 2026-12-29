@@ -69,6 +69,7 @@ export function createProjectWiring(opts: {
       log: opts.output,
       git: opts.git,
       worktreePool: () => opts.host.worktreePool(),
+      gitExclude: () => opts.host.gitExclude?.() !== false,
       poolHome: poolHome(),
       sized: (ctx) => opts.pushState(ctx),
     },
