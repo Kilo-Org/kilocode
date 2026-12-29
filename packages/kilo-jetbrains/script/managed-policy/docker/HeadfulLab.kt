@@ -832,6 +832,15 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         val card = views.filterIsInstance<PermissionView>().firstOrNull()
         val page = settingsRoot()
         when (action) {
+            "expandHeader" -> {
+                val header = views.filterIsInstance<SessionHeaderPanel>().firstOrNull()
+                val body = header?.let { field(it, "body") as? Component }
+                if (header != null && body?.parent !== header) {
+                    val toggle = header.javaClass.declaredMethods.firstOrNull { it.name == "toggle" }
+                    toggle?.isAccessible = true
+                    toggle?.invoke(header)
+                }
+            }
             "auto" -> {
                 val shield = checkNotNull(prompt).visible().filterIsInstance<AbstractButton>()
                     .single { it.javaClass.simpleName == "AutoApproveButton" }
@@ -892,13 +901,23 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                     }
                     ?.firstOrNull { it.templateText == KiloBundle.message("settings.providers.addCustom") }
                     ?.let { event(it).also(it::update).presentation }
+                val headerPanel = views.filterIsInstance<SessionHeaderPanel>().firstOrNull()
+                val costLabel = headerPanel?.let { field(it, "cost") as? JLabel }
+                val tokensPanel = headerPanel?.let { field(it, "tokens") as? JComponent }
+                val headerBody = headerPanel?.let { field(it, "body") as? Component }
                 return mapOf(
                     "org" to service<KiloAppService>().state.value.profile?.currentOrgId.orEmpty(),
                     "policy" to service<KiloAppService>().state.value.policy.status,
                     "session" to session?.id.orEmpty(),
                     "state" to transcript?.stateName().orEmpty(),
                     "text" to transcript?.messageText("assistant").orEmpty(),
-                    "header" to views.filterIsInstance<SessionHeaderPanel>().firstOrNull()?.text().orEmpty(),
+                    "header" to headerPanel?.text().orEmpty(),
+                    "headerExpanded" to (headerBody?.parent === headerPanel).toString(),
+                    "tokens" to tokensPanel?.text().orEmpty(),
+                    "cost" to costLabel?.text.orEmpty(),
+                    "costVisible" to costLabel?.isVisible.toString(),
+                    "costTip" to costLabel?.toolTipText.orEmpty(),
+                    "costAccessible" to costLabel?.accessibleContext?.accessibleName.orEmpty(),
                     "prompt" to (prompt != null).toString(),
                     "auto" to session?.auto.toString(),
                     "preference" to KiloPluginSettings.getAutoApprove().toString(),

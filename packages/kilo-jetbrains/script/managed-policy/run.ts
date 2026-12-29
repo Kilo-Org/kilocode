@@ -298,31 +298,109 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
     return page.title
   }
   if (id.includes("dollars") || id.includes("cost")) {
-    fixture.setScript([{ kind: "text", text: done, usage: { input: 2_000_000, output: 1_500_000 } }])
+    const usage = { input: 2_000_000, output: 1_500_000 }
+    fixture.setScript([{ kind: "text", text: done, usage }])
     await submit()
     const ui = await wait("priced turn", terminal, 45_000)
     const session = ui.session
+    const priced = (state: State) =>
+      dollars.test(state.header) &&
+      state.costVisible === "true" &&
+      !!state.cost &&
+      state.costTip.endsWith("spent in this session")
+    const hidden = (state: State) =>
+      !!state.header &&
+      !dollars.test(state.header) &&
+      !state.cost &&
+      state.costVisible === "false" &&
+      !state.costTip &&
+      !state.costAccessible
+    const tokens = (state: State) => /Tokens/.test(state.header) || /Tokens/.test(state.tokens)
+    const waitCost = (what: string, test: (state: State) => boolean, id = session, timeout = 20_000) =>
+      wait(what, (state) => state.session === id && test(state), timeout)
+    await cmd("expandHeader")
+
     if (page?.expect.cost === "hidden") {
-      check(ui.header, "No session header")
-      check(!dollars.test(ui.header), "Session header still shows dollar cost under hide_session_dollar_values")
+      const first = await waitCost("hidden restricted header", hidden)
+      check(tokens(first), "Token counts must stay visible when session cost is hidden")
       await shot(id)
+
+      await cmd("sessionOpen", session)
+      const restored = await waitCost("restored restricted header", hidden)
+      check(tokens(restored), "Restored session lost token counts")
+      await shot(`${id}-restored`)
+
+      await switchPersonal(fixture, cmd, wait)
+      await cmd("sessionOpen", session)
+      const scoped = await waitCost("organization session under personal scope", hidden)
+      check(tokens(scoped), "Organization session lost token counts after scope switch")
+      await shot(`${id}-scope-personal-org`)
+
+      await cmd("open")
+      fixture.setScript([{ kind: "text", text: done, usage }])
+      await submit()
+      const personal = await wait(
+        "personal priced turn",
+        (state) => terminal(state) && state.session !== session,
+        45_000,
+      )
+      check(priced(personal), "Personal session must keep a nonzero permitted cost")
+      check(tokens(personal), "Personal session lost token counts")
+      check(personal.costAccessible === personal.costTip, "Personal session tooltip/accessibility mismatch")
+      await shot(`${id}-personal`)
+      const personalSession = personal.session
+
+      await switchOrganization(fixture, cmd, wait, "Managed Policy E2E", organizationID)
+      await cmd("sessionOpen", personalSession)
+      const personalScoped = await waitCost("personal session under organization scope", priced, personalSession)
+      check(tokens(personalScoped), "Personal session lost token counts after organization scope switch")
+      await shot(`${id}-scope-personal`)
+
+      await cmd("sessionOpen", session)
+      await waitCost("organization session hidden after returning to organization", hidden)
+      await shot(`${id}-scope-org`)
+
       await refresh(initial)
-      await wait("restored positive control", (ui) => ui.session === session && dollars.test(ui.header))
-    } else {
-      check(dollars.test(ui.header), "No visible price control")
-      if (!page) {
-        await shot(`${id}-before`)
-        await refresh({ ...initial, configuration: { hide_session_dollar_values: true } })
-        await wait("cost hidden by reload", (ui) => ui.session === session && !!ui.header && !dollars.test(ui.header))
-        await shot(`${id}-hidden`)
-        await refresh(initial)
-        await wait("cost restored", (ui) => ui.session === session && dollars.test(ui.header))
-        await shot(`${id}-restored`)
-      } else {
-        await shot(id)
-      }
+      const permitted = await waitCost("restored positive control", priced)
+      check(permitted.costAccessible === permitted.costTip, "Visible cost tooltip/accessibility mismatch")
+      await shot(`${id}-permitted`)
+      return "restricted hidden, restored, personal, scope-switch and positive controls"
     }
-    return "session header cost with positive control"
+
+    check(priced(ui), "No visible price control")
+    check(ui.costAccessible === ui.costTip, "Visible cost tooltip/accessibility mismatch")
+    check(tokens(ui), "Visible token counts missing")
+    if (!page) {
+      await shot(`${id}-before`)
+      await refresh({ ...initial, configuration: { hide_session_dollar_values: true } })
+      const reloaded = await waitCost("cost hidden by reload", hidden)
+      check(tokens(reloaded), "Token counts must stay visible when reload hides cost")
+      await shot(`${id}-hidden`)
+      await refresh(initial)
+      await waitCost("cost restored", priced)
+      await shot(`${id}-restored`)
+      return "session header cost with positive control"
+    }
+    await shot(id)
+
+    await refresh({ kind: "disabled" })
+    const disabled = await waitCost("flag-off visible control", priced)
+    check(tokens(disabled), "Flag-off policy lost token counts")
+    check(disabled.costAccessible === disabled.costTip, "Flag-off tooltip/accessibility mismatch")
+    await shot(`${id}-flag-off`)
+    await refresh(initial)
+    await waitCost("neutral control restored", priced)
+
+    await refresh({ ...initial, maxAgeSeconds: 1 })
+    await waitCost("short-lived permitted control", priced)
+    fixture.setPolicy({ kind: "unavailable" })
+    const expired = await waitCost("expired policy hides cost", hidden, session, 15_000)
+    check(tokens(expired), "Expired policy lost token counts")
+    await shot(`${id}-expired`)
+    await refresh(initial)
+    await waitCost("recovered positive control", priced)
+    await shot(`${id}-recovered`)
+    return "neutral, flag-off, expired-policy and recovery controls"
   }
   if (id.includes("unrestricted")) {
     await wait("enabled auto-approve", (ui) => ui.enabled === "true")
@@ -450,7 +528,6 @@ async function switchAccount(
     const location = fixture.authorizeBrowser(await Bun.file(fixture.browserLog).text(), page.orgSwitch!)
     const url = new URL(location)
     check(url.protocol === "http:" && url.hostname === "127.0.0.1", "Non-loopback browser challenge refused")
-    // No redirects, proxy configuration or browser process. Only Core's ephemeral callback listener.
     const result = Promise.withResolvers<number>()
     get(url, { agent: false, signal: AbortSignal.timeout(5000) }, (response) => {
       response.resume()
@@ -475,6 +552,52 @@ async function switchAccount(
   }
   await shot(`${page.id}-result`)
   return `browser ${page.orgSwitch}: notification and profile`
+}
+
+async function switchPersonal(
+  fixture: ManagedPolicyFixture,
+  cmd: Command,
+  wait: (what: string, test: (ui: State) => boolean, timeout?: number) => Promise<State>,
+) {
+  await cmd("settings", "profile")
+  await wait("personal account option", (ui) => ui.options.includes("Personal Account"))
+  await cmd("switch", "Personal Account")
+  await wait(
+    "personal account",
+    (ui) => !ui.org && ui.account === "Personal Account" && ui.policy === "personal" && !ui.notification,
+  )
+  await cmd("chat")
+}
+
+async function switchOrganization(
+  fixture: ManagedPolicyFixture,
+  cmd: Command,
+  wait: (what: string, test: (ui: State) => boolean, timeout?: number) => Promise<State>,
+  name: string,
+  org: string,
+) {
+  await cmd("settings", "profile")
+  await wait("organization option", (ui) => ui.options.includes(name))
+  await cmd("switch", name)
+  const deadline = Date.now() + 12_000
+  let state = await cmd("inspect")
+  while (Date.now() < deadline && state.org !== org && !state.notification) {
+    await Bun.sleep(100)
+    state = await cmd("inspect")
+  }
+  if (state.notification) {
+    const location = fixture.authorizeBrowser(await Bun.file(fixture.browserLog).text(), "approve")
+    const url = new URL(location)
+    check(url.protocol === "http:" && url.hostname === "127.0.0.1", "Non-loopback browser challenge refused")
+    const result = Promise.withResolvers<number>()
+    get(url, { agent: false, signal: AbortSignal.timeout(5000) }, (response) => {
+      response.resume()
+      result.resolve(response.statusCode ?? 0)
+    }).on("error", result.reject)
+    check((await result.promise) === 200, "Loopback browser callback rejected")
+  }
+  await wait("organization result", (ui) => !ui.notification && ui.org === org)
+  await cmd("chat")
 }
 
 const explain = (err: unknown) =>

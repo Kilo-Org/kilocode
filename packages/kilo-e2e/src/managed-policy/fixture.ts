@@ -60,6 +60,7 @@ export type PolicyMode =
       configuration?: Record<string, true>
       maxAgeSeconds?: number
     }
+  | { kind: "disabled"; maxAgeSeconds?: number }
   | { kind: "update-required" }
   | { kind: "unavailable" }
 
@@ -566,8 +567,13 @@ export function startManagedPolicyFixture(input: {
         const document =
           policy.kind === "update-required"
             ? { ...activePolicyDoc({ kind: "document" }), schema_version: 3 }
-            : activePolicyDoc(policy)
-        const maxAge = policy.kind === "document" && policy.maxAgeSeconds ? policy.maxAgeSeconds : 300
+            : policy.kind === "disabled"
+              ? { schema_version: 1, managed: false, policy: {} }
+              : activePolicyDoc(policy)
+        const maxAge =
+          (policy.kind === "document" || policy.kind === "disabled") && policy.maxAgeSeconds
+            ? policy.maxAgeSeconds
+            : 300
         return Response.json(
           { ...document, organization_id: org, revision, max_age_seconds: maxAge },
           { headers: { etag } },
