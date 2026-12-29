@@ -968,6 +968,12 @@ export function managedAccount(
     retireHostedLeases()
   }
 
+  /** Adopts the stored window default once for a fresh window-scoped process, before callers snapshot its selection. */
+  async function settleWindow() {
+    if (!scope.window || startupDefault !== undefined) return
+    await read()
+  }
+
   /**
    * This process's resolved organization for `grant` when it may differ from the stored selection, so managed policy
    * follows this window. Undefined when the process follows the stored selection; a preference that is not resolved
@@ -1558,6 +1564,7 @@ export function managedAccount(
     completeOrganization,
     cancelOrganization,
     selectedOrganization,
+    settleWindow,
     windowSelection,
     windowScoped: () => scope.window,
     windowOrganization: () => preference?.org,

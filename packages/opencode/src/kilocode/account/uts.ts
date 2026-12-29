@@ -72,6 +72,7 @@ const exaTarget = { scope: EXA_SCOPE, audience: PROFILE_AUDIENCE }
 
 export type SessionReadRequest =
   | { procedure: "cliSessionsV2.list"; input: { cursor?: string; limit?: number; gitUrl?: string } }
+  | { procedure: "cliSessionsV2.get"; input: { session_id: string } }
   | { procedure: "cliSessionsV2.getSessionMessages" | "cliSessionsV2.getSessionDiff"; input: { session_id: string } }
 const autoRoutingReadTarget = { scope: AUTO_ROUTING_READ_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
 const autoRoutingWriteTarget = { scope: AUTO_ROUTING_WRITE_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
