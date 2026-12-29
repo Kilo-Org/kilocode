@@ -82,7 +82,7 @@ const shell = (value: {
   doc({
     layer: {
       shell: {
-        allowed_shells: value.allowed_shells ?? ["bash", "zsh", "powershell"],
+        allowed_shells: value.allowed_shells ?? ["bash", "dash", "ksh", "sh", "zsh", "powershell"],
         fallback: value.fallback,
         rules: value.rules,
       },
