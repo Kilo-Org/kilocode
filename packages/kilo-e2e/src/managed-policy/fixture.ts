@@ -75,6 +75,45 @@ export type ProfileOptions = {
 
 export type McpCall = { server: string; tool: string; arguments: unknown }
 
+type CloudSessionMessageFixture = {
+  id: string
+  role: "user" | "assistant"
+  text?: string
+  parentID?: string
+  time?: number
+  cost?: number
+  tokens?: {
+    input: number
+    output: number
+    reasoning?: number
+    cache?: { read: number; write: number }
+  }
+}
+
+export type CloudSessionFixture = {
+  id: string
+  organization: string | null
+  title: string
+  createdAt?: string
+  updatedAt?: string
+  version?: number
+  messages: CloudSessionMessageFixture[]
+}
+
+export type CloudSessionCall = {
+  procedure: string
+  sessionID?: string
+  organization: string | null
+  scope: string | undefined
+  status: number
+}
+
+export type CloudSessionRawExport = {
+  sessionID: string
+  organization: string | null
+  payload: unknown
+}
+
 export type ManagedPolicyFixture = {
   readonly env: Record<string, string>
   readonly workspace: string
@@ -87,10 +126,13 @@ export type ManagedPolicyFixture = {
   readonly toolResults: () => string[]
   readonly policyFetches: () => number[]
   readonly browserLog: string
+  readonly cloudCalls: () => CloudSessionCall[]
+  readonly cloudExports: () => CloudSessionRawExport[]
   authorizeBrowser: (url: string, outcome: "approve" | "deny") => string
   setPolicy: (policy: PolicyMode) => number
   setScript: (script: ModelStep[]) => void
   setProfile: (profile: ProfileOptions) => void
+  setCloudSessions: (sessions: CloudSessionFixture[]) => void
   resetCounters: () => void
   stop: () => void
 }
@@ -98,6 +140,52 @@ export type ManagedPolicyFixture = {
 const profileScope = "kilo-api:profile.read"
 const policyScope = "kilo-api:permission-policy.read"
 const gatewayScope = "kilo-gateway:inference"
+const sessionReadScope = "kilo-api:cloud-agent.sessions.read"
+const defaultCloudCreatedAt = "2026-12-01T00:00:00.000Z"
+const defaultCloudUpdatedAt = "2026-12-01T00:05:00.000Z"
+
+function cloudExport(session: CloudSessionFixture) {
+  const created = Date.parse(session.createdAt ?? defaultCloudCreatedAt)
+  const updated = Date.parse(session.updatedAt ?? defaultCloudUpdatedAt)
+  const messages = session.messages.map((message, index) => {
+    const time = message.time ?? created + index * 1000
+    return {
+      info: {
+        id: message.id,
+        sessionID: session.id,
+        ...(message.parentID ? { parentID: message.parentID } : {}),
+        role: message.role,
+        time: { created: time, ...(message.role === "assistant" ? { completed: time + 500 } : {}) },
+        ...(message.cost !== undefined ? { cost: message.cost } : {}),
+        ...(message.tokens ? { tokens: message.tokens } : {}),
+      },
+      parts: [
+        {
+          id: `prt_${message.id}`,
+          sessionID: session.id,
+          messageID: message.id,
+          type: "text",
+          text: message.text ?? "",
+          time: { start: time, end: time + 100 },
+        },
+      ],
+    }
+  })
+  return { info: { id: session.id, title: session.title, time: { created, updated } }, messages }
+}
+
+function cloudTenant(session: CloudSessionFixture) {
+  return session.organization?.toLowerCase() ?? null
+}
+
+function canReadCloud(session: CloudSessionFixture, organization: string | null) {
+  const owner = cloudTenant(session)
+  return owner === null || (organization !== null && owner === organization)
+}
+
+function hasScope(scope: string | undefined, required: string) {
+  return (scope ?? "").split(/\s+/).includes(required)
+}
 
 function sse(lines: unknown[]) {
   return lines.map((line) => `data: ${line === "[DONE]" ? line : JSON.stringify(line)}\n\n`).join("")
@@ -316,6 +404,7 @@ export function startManagedPolicyFixture(input: {
   const options = input.options ?? {}
   const grants = new Map<string, Grant>()
   const accessTokens = new Map<string, Grant>()
+  const tokenScopes = new Map<string, string>()
   const devices = new Map<string, { org?: string }>()
   const servers: Server[] = []
   let issuer = ""
@@ -327,7 +416,10 @@ export function startManagedPolicyFixture(input: {
   let missing: string[] = []
   let available: string[] = []
   let toolResultSamples: string[] = []
+  let cloudSessions: CloudSessionFixture[] = []
   const policyFetchLog: number[] = []
+  const cloudCalls: CloudSessionCall[] = []
+  const cloudExports: CloudSessionRawExport[] = []
   let profile: ProfileOptions = { hasPersonalAccount: true }
   const authorizationCodes = new Map<string, { org?: string }>()
   const calls: McpCall[] = []
@@ -359,6 +451,7 @@ export function startManagedPolicyFixture(input: {
       ).toString("base64url") +
       ".c2ln"
     accessTokens.set(token, grant)
+    if (scope) tokenScopes.set(token, scope)
     const result = { access_token: token, expires_in: 600, token_type: "Bearer", scope }
     return { ...result, issued_tokens: [{ ...result, audience }] }
   }
@@ -407,7 +500,7 @@ export function startManagedPolicyFixture(input: {
           iss: issuer,
           client_id: "kilo-cli",
           token_type: "refresh_token",
-          scope: `${profileScope} ${gatewayScope} session-ingest:live.connect session-ingest:sessions.write`,
+          scope: `${profileScope} ${gatewayScope} session-ingest:live.connect session-ingest:sessions.write ${sessionReadScope}`,
           sub: grant.sub,
           sid: grant.sid,
           exp: Math.floor(Date.now() / 1000) + 600,
@@ -456,6 +549,80 @@ export function startManagedPolicyFixture(input: {
       const bearer = (request.headers.get("Authorization") ?? "").replace(/^Bearer /, "")
       const grant = accessTokens.get(bearer)
       if (!grant) return Response.json({ error: "unauthorized" }, { status: 401 })
+
+      const trpc = /^\/api\/trpc\/(cliSessionsV2\.[A-Za-z]+)$/.exec(url.pathname)
+      if (trpc) {
+        const procedure = trpc.at(1) ?? ""
+        let input: Record<string, unknown> = {}
+        try {
+          const raw: unknown = JSON.parse(url.searchParams.get("input") ?? "{}")
+          if (raw && typeof raw === "object") {
+            const wrapped = "json" in raw && raw.json && typeof raw.json === "object" ? raw.json : raw
+            if (wrapped && typeof wrapped === "object") input = wrapped as Record<string, unknown>
+          }
+        } catch {
+          input = {}
+        }
+        const sessionID = typeof input.session_id === "string" ? input.session_id : undefined
+        const organization = grant.org?.toLowerCase() ?? null
+        const scope = tokenScopes.get(bearer)
+        const call: CloudSessionCall = {
+          procedure,
+          ...(sessionID ? { sessionID } : {}),
+          organization,
+          scope,
+          status: 500,
+        }
+        cloudCalls.push(call)
+        const reply = (status: number, body: unknown) => {
+          call.status = status
+          return Response.json(body, { status })
+        }
+        if (!hasScope(scope, sessionReadScope)) return reply(403, { error: "forbidden" })
+        if (procedure === "cliSessionsV2.list") {
+          const limit = typeof input.limit === "number" && Number.isFinite(input.limit) ? input.limit : 50
+          const rows = cloudSessions
+            .filter((session) => canReadCloud(session, organization))
+            .sort((a, b) => (b.updatedAt ?? defaultCloudUpdatedAt).localeCompare(a.updatedAt ?? defaultCloudUpdatedAt))
+            .slice(0, Math.max(0, limit))
+            .map((session) => ({
+              session_id: session.id,
+              title: session.title,
+              created_at: session.createdAt ?? defaultCloudCreatedAt,
+              updated_at: session.updatedAt ?? defaultCloudUpdatedAt,
+              version: session.version ?? 1,
+            }))
+          return reply(200, { result: { data: { json: { cliSessions: rows, nextCursor: null } } } })
+        }
+        const session = sessionID ? cloudSessions.find((entry) => entry.id === sessionID) : undefined
+        if (!session) return reply(404, { error: "not_found" })
+        if (!canReadCloud(session, organization)) return reply(403, { error: "forbidden" })
+        if (procedure === "cliSessionsV2.get") {
+          return reply(200, {
+            result: {
+              data: {
+                json: {
+                  session_id: session.id,
+                  organization_id: cloudTenant(session),
+                },
+              },
+            },
+          })
+        }
+        if (procedure === "cliSessionsV2.getSessionMessages") {
+          const payload = cloudExport(session)
+          cloudExports.push({
+            sessionID: session.id,
+            organization: session.organization ?? null,
+            payload,
+          })
+          return reply(200, { result: { data: { json: payload } } })
+        }
+        if (procedure === "cliSessionsV2.getSessionDiff") {
+          return reply(200, { result: { data: { json: { kind: "files", files: [] } } } })
+        }
+        return reply(404, { error: "unknown_procedure" })
+      }
 
       if (url.pathname === "/api/v1/models") {
         return Response.json({
@@ -772,6 +939,8 @@ export function startManagedPolicyFixture(input: {
     availableTools: () => [...available],
     toolResults: () => [...toolResultSamples],
     policyFetches: () => [...policyFetchLog],
+    cloudCalls: () => cloudCalls.map((call) => ({ ...call })),
+    cloudExports: () => cloudExports.map((entry) => ({ ...entry })),
     setPolicy(next) {
       policy = next
       revision += 1
@@ -783,11 +952,16 @@ export function startManagedPolicyFixture(input: {
     setProfile(next) {
       profile = next
     },
+    setCloudSessions(next) {
+      cloudSessions = next
+    },
     resetCounters() {
       missing = []
       available = []
       toolResultSamples = []
       policyFetchLog.length = 0
+      cloudCalls.length = 0
+      cloudExports.length = 0
       calls.length = 0
       modelRequests = 0
     },

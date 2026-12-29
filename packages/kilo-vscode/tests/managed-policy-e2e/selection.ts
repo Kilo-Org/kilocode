@@ -1,14 +1,16 @@
 import {
   buildChatScenarios,
   buildUiScenarios,
-  listManagedPolicyScenarios,
+  cloudHistoryCatalog,
+  cloudHistoryScenarios,
   managedPolicyCatalog,
   reload,
   type ChatScenario,
+  type CloudHistoryScenario,
   type ManagedPolicyCatalogEntry,
   type UiScenario,
 } from "@kilocode/kilo-e2e/managed-policy/scenarios"
-import { filterScenarios, validateSelector } from "@kilocode/kilo-e2e/managed-policy/selector"
+import { filterScenarios, selectScenarios, validateSelector } from "@kilocode/kilo-e2e/managed-policy/selector"
 import { UsageError } from "./errors"
 
 const placeholder = {
@@ -20,6 +22,7 @@ const placeholder = {
 const uiEntries = buildUiScenarios().map((scenario) => ({ id: scenario.id, group: "CFG", scenario }))
 const chatScenarios = buildChatScenarios(placeholder)
 const reloadEntries = reload.map((scenario) => ({ id: scenario.id, group: "RELOAD", scenario }))
+const catalog = [...managedPolicyCatalog(), ...cloudHistoryCatalog()]
 
 export type Selection = {
   tokens: string[]
@@ -27,11 +30,12 @@ export type Selection = {
   chat: ChatScenario[]
   chatIds: Set<string>
   reload: Set<string>
+  history: CloudHistoryScenario[]
 }
 
 export function listScenarios(tokens: string[] = []): ManagedPolicyCatalogEntry[] {
   try {
-    return listManagedPolicyScenarios(tokens)
+    return selectScenarios(catalog, tokens, catalog)
   } catch (error) {
     throw new UsageError(error instanceof Error ? error.message : String(error))
   }
@@ -42,7 +46,6 @@ export function formatList(rows: readonly ManagedPolicyCatalogEntry[]): string {
 }
 
 export function resolveSelection(tokens: string[] = []): Selection {
-  const catalog = managedPolicyCatalog()
   try {
     validateSelector(tokens, catalog)
   } catch (error) {
@@ -56,11 +59,13 @@ export function resolveSelection(tokens: string[] = []): Selection {
   const ui = uiEntries.filter((entry) => ids.has(entry.id)).map((entry) => entry.scenario)
   const chat = chatScenarios.filter((scenario) => ids.has(scenario.id))
   const reloadIds = new Set(reloadEntries.filter((entry) => ids.has(entry.id)).map((entry) => entry.id))
+  const history = cloudHistoryScenarios.filter((scenario) => ids.has(scenario.id))
   return {
     tokens: [...tokens],
     ui,
     chat,
     chatIds: new Set(chat.map((scenario) => scenario.id)),
     reload: reloadIds,
+    history,
   }
 }

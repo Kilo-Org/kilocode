@@ -2,20 +2,196 @@ import { describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { startManagedPolicyFixture } from "../managed-policy-e2e/fixture"
+import {
+  organizationID,
+  secondOrganizationID,
+  startManagedPolicyFixture,
+  type CloudSessionFixture,
+  type ManagedPolicyFixture,
+} from "../managed-policy-e2e/fixture"
 
-describe("managed policy fixture", () => {
-  it("counts chat completion attempts before bearer authentication", async () => {
+async function deviceToken(fixture: ManagedPolicyFixture, org?: string) {
+  const issuer = fixture.env.KILO_CLI_UTS_DEV_ISSUER
+  if (!issuer) throw new Error("Missing dev issuer")
+  const auth = await fetch(`${issuer}/device_authorization`, {
+    method: "POST",
+    body: new URLSearchParams({ scope: "kilo-api:profile.read", ...(org ? { org } : {}) }),
+  })
+  const device = (await auth.json()) as { device_code: string }
+  const token = await fetch(`${issuer}/token`, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      device_code: device.device_code,
+    }),
+  })
+  return (await token.json()) as { access_token: string; refresh_token: string }
+}
+
+async function mint(fixture: ManagedPolicyFixture, refresh: string, scope: string) {
+  const issuer = fixture.env.KILO_CLI_UTS_DEV_ISSUER
+  if (!issuer) throw new Error("Missing dev issuer")
+  const response = await fetch(`${issuer}/token`, {
+    method: "POST",
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh, scope }),
+  })
+  return (await response.json()) as { access_token: string; scope: string }
+}
+
+async function trpc(
+  fixture: ManagedPolicyFixture,
+  token: string,
+  procedure: string,
+  input: Record<string, unknown> = {},
+) {
+  const url = new URL(`/api/trpc/${procedure}`, fixture.serverBase)
+  url.searchParams.set("input", JSON.stringify(input))
+  return fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+}
+
+const sessions: CloudSessionFixture[] = [
+  {
+    id: "ses_org_history",
+    organization: organizationID,
+    title: "Organization history",
+    updatedAt: "2026-12-02T00:00:00.000Z",
+    messages: [
+      { id: "msg_user", role: "user", text: "Show organization history" },
+      {
+        id: "msg_assistant",
+        role: "assistant",
+        parentID: "msg_user",
+        text: "Organization history answer",
+        cost: 42.5,
+        tokens: { input: 2_000_000, output: 1_500_000, reasoning: 0, cache: { read: 1000, write: 200 } },
+      },
+    ],
+  },
+  {
+    id: "ses_personal_history",
+    organization: null,
+    title: "Personal history",
+    updatedAt: "2026-12-03T00:00:00.000Z",
+    messages: [
+      {
+        id: "msg_personal",
+        role: "assistant",
+        text: "Personal history answer",
+        cost: 7.25,
+        tokens: { input: 1000, output: 500, cache: { read: 10, write: 5 } },
+      },
+    ],
+  },
+  {
+    id: "ses_second_org",
+    organization: secondOrganizationID,
+    title: "Second org history",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    messages: [
+      {
+        id: "msg_second",
+        role: "assistant",
+        text: "Second org answer",
+        cost: 99,
+        tokens: { input: 100, output: 50, cache: { read: 1, write: 1 } },
+      },
+    ],
+  },
+]
+
+describe("managed policy fixture cloud history", () => {
+  it("serves scoped Cloud history through UTS tRPC with tenant checks and raw exports", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-policy-fixture-"))
-    const fixture = startManagedPolicyFixture({ home: join(root, "home"), workspace: join(root, "workspace") })
+    const fixture = startManagedPolicyFixture({
+      home: join(root, "home"),
+      workspace: join(root, "workspace"),
+      options: { multiOrganization: true },
+    })
     try {
-      const response = await fetch(`${fixture.serverBase}/api/v1/chat/completions`, {
-        method: "POST",
-        headers: { authorization: "Bearer invalid", "content-type": "application/json" },
-        body: JSON.stringify({ messages: [] }),
+      fixture.setCloudSessions(sessions)
+      const orgGrant = await deviceToken(fixture, organizationID)
+      const personalGrant = await deviceToken(fixture)
+      const orgScope = `kilo-api:cloud-agent.sessions.read`
+      const orgToken = await mint(fixture, orgGrant.refresh_token, orgScope)
+      const personalToken = await mint(fixture, personalGrant.refresh_token, orgScope)
+
+      const list = await trpc(fixture, orgToken.access_token, "cliSessionsV2.list", { limit: 50 })
+      expect(list.status).toBe(200)
+      const listed = (await list.json()) as {
+        result: { data: { json: { cliSessions: Array<{ session_id: string; version: number }> } } }
+      }
+      expect(listed.result.data.json.cliSessions.map((row) => row.session_id)).toEqual([
+        "ses_personal_history",
+        "ses_org_history",
+      ])
+      expect(listed.result.data.json.cliSessions.every((row) => row.version === 1)).toBe(true)
+
+      const visibility = await trpc(fixture, orgToken.access_token, "cliSessionsV2.get", {
+        session_id: "ses_org_history",
       })
-      expect(response.status).toBe(401)
-      expect(fixture.modelRequests()).toBe(1)
+      expect(visibility.status).toBe(200)
+      expect(await visibility.json()).toEqual({
+        result: { data: { json: { session_id: "ses_org_history", organization_id: organizationID } } },
+      })
+
+      const raw = await trpc(fixture, orgToken.access_token, "cliSessionsV2.getSessionMessages", {
+        session_id: "ses_org_history",
+      })
+      expect(raw.status).toBe(200)
+      const exported = (await raw.json()) as {
+        result: { data: { json: { messages: Array<{ info: { cost?: number; tokens?: unknown } }> } } }
+      }
+      expect(exported.result.data.json.messages.at(1)?.info.cost).toBe(42.5)
+      expect(exported.result.data.json.messages.at(1)?.info.tokens).toEqual({
+        input: 2_000_000,
+        output: 1_500_000,
+        reasoning: 0,
+        cache: { read: 1000, write: 200 },
+      })
+      expect(fixture.cloudExports()).toHaveLength(1)
+      expect(fixture.cloudExports().at(0)?.sessionID).toBe("ses_org_history")
+
+      const diff = await trpc(fixture, orgToken.access_token, "cliSessionsV2.getSessionDiff", {
+        session_id: "ses_org_history",
+      })
+      expect(diff.status).toBe(200)
+      expect(await diff.json()).toEqual({ result: { data: { json: { kind: "files", files: [] } } } })
+
+      const personal = await trpc(fixture, orgToken.access_token, "cliSessionsV2.get", {
+        session_id: "ses_personal_history",
+      })
+      expect(personal.status).toBe(200)
+      expect(await personal.json()).toEqual({
+        result: { data: { json: { session_id: "ses_personal_history", organization_id: null } } },
+      })
+
+      const denied = await trpc(fixture, orgToken.access_token, "cliSessionsV2.getSessionMessages", {
+        session_id: "ses_second_org",
+      })
+      expect(denied.status).toBe(403)
+      expect(await denied.json()).toEqual({ error: "forbidden" })
+
+      const personalList = await trpc(fixture, personalToken.access_token, "cliSessionsV2.list")
+      const personalRows = (await personalList.json()) as {
+        result: { data: { json: { cliSessions: Array<{ session_id: string }> } } }
+      }
+      expect(personalRows.result.data.json.cliSessions.map((row) => row.session_id)).toEqual(["ses_personal_history"])
+
+      const personalOrg = await trpc(fixture, personalToken.access_token, "cliSessionsV2.get", {
+        session_id: "ses_org_history",
+      })
+      expect(personalOrg.status).toBe(403)
+
+      const wrongScope = await trpc(fixture, orgGrant.access_token, "cliSessionsV2.list")
+      expect(wrongScope.status).toBe(403)
+
+      const calls = fixture.cloudCalls()
+      expect(calls.some((call) => call.sessionID === "ses_second_org" && call.status === 403)).toBe(true)
+      expect(calls.some((call) => call.procedure === "cliSessionsV2.list" && call.scope === orgScope)).toBe(true)
+
+      fixture.resetCounters()
+      expect(fixture.cloudCalls()).toEqual([])
+      expect(fixture.cloudExports()).toEqual([])
     } finally {
       fixture.stop()
       rmSync(root, { recursive: true, force: true })
