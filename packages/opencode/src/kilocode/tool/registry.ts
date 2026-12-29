@@ -72,8 +72,6 @@ export namespace KiloToolRegistry {
   }
 
   export function usePatch(input: { modelID: string; family?: string }) {
-    if (process.env["KILO_E2E_LLM_URL"]) return true
-
     const id = input.modelID.toLowerCase()
     const family = input.family?.toLowerCase()
     if (id.includes("gpt-4") || family?.startsWith("gpt-4")) return false

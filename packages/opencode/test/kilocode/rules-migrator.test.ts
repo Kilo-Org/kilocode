@@ -1,21 +1,42 @@
-import { test, expect, describe } from "bun:test"
+import { afterAll, beforeAll, test, expect, describe } from "bun:test"
 import { RulesMigrator } from "../../src/kilocode/rules-migrator"
 import { tmpdir } from "../fixture/fixture"
 import path from "path"
 import fs from "fs/promises"
+import os from "os"
+
+let isolatedHome: string | undefined
+let previousHome: string | undefined
+let previousProfile: string | undefined
+
+beforeAll(async () => {
+  previousHome = process.env.HOME
+  previousProfile = process.env.USERPROFILE
+  isolatedHome = await fs.mkdtemp(path.join(os.tmpdir(), "kilo-rules-home-"))
+  process.env.HOME = isolatedHome
+  process.env.USERPROFILE = isolatedHome
+})
+
+afterAll(async () => {
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  if (previousProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = previousProfile
+  if (isolatedHome) await fs.rm(isolatedHome, { recursive: true, force: true })
+})
 
 async function withHome<T>(home: string, fn: () => Promise<T>): Promise<T> {
   const prev = process.env.HOME
-  const prevTest = process.env.KILO_TEST_HOME
+  const prevProfile = process.env.USERPROFILE
   process.env.HOME = home
-  process.env.KILO_TEST_HOME = home
+  process.env.USERPROFILE = home
   try {
     return await fn()
   } finally {
     if (prev) process.env.HOME = prev
     else delete process.env.HOME
-    if (prevTest) process.env.KILO_TEST_HOME = prevTest
-    else delete process.env.KILO_TEST_HOME
+    if (prevProfile) process.env.USERPROFILE = prevProfile
+    else delete process.env.USERPROFILE
   }
 }
 
@@ -171,6 +192,34 @@ describe("RulesMigrator", () => {
       expect(
         rules.some((r) => r.source === "global" && r.path.includes(path.join(".kilo", "rules", "global.md"))),
       ).toBe(true)
+    })
+
+    test("ignores KILO_TEST_HOME when resolving global rules", async () => {
+      await using tmp = await tmpdir({
+        init: async (dir) => {
+          await fs.mkdir(path.join(dir, "home", ".kilo", "rules"), { recursive: true })
+          await Bun.write(path.join(dir, "home", ".kilo", "rules", "home.md"), "# Home rules")
+          await fs.mkdir(path.join(dir, "test-home", ".kilo", "rules"), { recursive: true })
+          await Bun.write(path.join(dir, "test-home", ".kilo", "rules", "test.md"), "# Test home rules")
+          await fs.mkdir(path.join(dir, "repo"), { recursive: true })
+        },
+      })
+      const home = path.join(tmp.path, "home")
+      const repo = path.join(tmp.path, "repo")
+      const previous = process.env.KILO_TEST_HOME
+      try {
+        process.env.KILO_TEST_HOME = path.join(tmp.path, "test-home")
+        const withVar = await withHome(home, () => RulesMigrator.discoverRules(repo))
+        delete process.env.KILO_TEST_HOME
+        const withoutVar = await withHome(home, () => RulesMigrator.discoverRules(repo))
+        expect(withVar).toEqual(withoutVar)
+        expect(withVar.filter((rule) => rule.source === "global").map((rule) => path.basename(rule.path))).toEqual([
+          "home.md",
+        ])
+      } finally {
+        if (previous === undefined) delete process.env.KILO_TEST_HOME
+        else process.env.KILO_TEST_HOME = previous
+      }
     })
   })
 

@@ -295,7 +295,6 @@ async function sessionEnv(fixture: ManagedPolicyFixture, session: string, shell:
     npm_config_userconfig: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CEILING_DIRECTORIES: `${dirname(CORE_CWD)}:${dirname(home)}`,
-    ...(session === "apply-patch" && { KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` }),
     ...(session === "code-mode" && { KILO_EXPERIMENTAL_CODE_MODE: "1" }),
     ...(session === "custom-tools" && { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }),
   }
@@ -434,6 +433,7 @@ async function main(args: string[]) {
           byok: session === "settings",
           stdioMcp: batch.some((id) => id.includes("stdio")),
           customTools: session === "custom-tools",
+          applyPatch: session === "apply-patch",
           localPermission:
             session === "local-permissions"
               ? { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } }

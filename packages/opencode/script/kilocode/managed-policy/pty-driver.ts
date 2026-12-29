@@ -464,8 +464,6 @@ export function isolatedEnv(profile: ProfilePaths, extra: Record<string, string>
   Object.assign(env, {
     TERM: "xterm-256color",
     KILO_TERMINAL: "1",
-    KILO_TEST_HOME: profile.root,
-    KILO_NO_DAEMON: "1",
     KILO_DISABLE_AUTOUPDATE: "1",
     KILO_DISABLE_MODELS_FETCH: "1",
     KILO_DISABLE_PROJECT_CONFIG: "1",

@@ -430,12 +430,46 @@ function mcpResponse(
   return undefined
 }
 
+export type ManagedPolicyModel = {
+  id: string
+  name: string
+  context_length: number
+  max_completion_tokens: number
+  supported_parameters: string[]
+  pricing: { prompt: string; completion: string }
+  isFree: boolean
+  opencode?: { family: string }
+}
+
+export const managedPolicyModels: ManagedPolicyModel[] = [
+  {
+    id: "kilo-auto/free",
+    name: "Managed Policy Model",
+    context_length: 100_000,
+    max_completion_tokens: 10_000,
+    supported_parameters: ["tools"],
+    pricing: { prompt: "0.001", completion: "0.002" },
+    isFree: false,
+  },
+  {
+    id: "gpt-5-codex",
+    name: "Managed Policy Patch Model",
+    context_length: 100_000,
+    max_completion_tokens: 10_000,
+    supported_parameters: ["tools"],
+    pricing: { prompt: "0.001", completion: "0.002" },
+    isFree: false,
+    opencode: { family: "gpt" },
+  },
+]
+
 export type FixtureOptions = {
   byok?: boolean
   multiOrganization?: boolean
   localPermission?: Record<string, string | Record<string, string>>
   customTools?: boolean
   stdioMcp?: boolean
+  applyPatch?: boolean
 }
 
 export function startManagedPolicyFixture(input: {
@@ -668,19 +702,7 @@ export function startManagedPolicyFixture(input: {
       }
 
       if (url.pathname === "/api/v1/models") {
-        return Response.json({
-          data: [
-            {
-              id: "kilo-auto/free",
-              name: "Managed Policy Model",
-              context_length: 100_000,
-              max_completion_tokens: 10_000,
-              supported_parameters: ["tools"],
-              pricing: { prompt: "0.001", completion: "0.002" },
-              isFree: false,
-            },
-          ],
-        })
+        return Response.json({ data: managedPolicyModels })
       }
       if (url.pathname === "/api/v1/chat/completions") {
         const body = await request.json().catch(() => undefined)
@@ -914,7 +936,6 @@ export function startManagedPolicyFixture(input: {
       XDG_CACHE_HOME: join(input.home, "cache"),
       XDG_STATE_HOME: join(input.home, "state"),
       XDG_DATA_HOME: join(input.home, "data"),
-      KILO_TEST_HOME: input.home,
       KILO_ACCOUNT_BACKEND: "file",
       KILO_CLI_UTS_ENVIRONMENT: "development",
       KILO_CLI_UTS_DEV_ISSUER: issuer,
@@ -930,7 +951,7 @@ export function startManagedPolicyFixture(input: {
           "@kilocode/kilo-indexing",
           ...(options.customTools ? [pathToFileURL(join(dirname(input.workspace), "plugin.js")).href] : []),
         ],
-        model: "kilo/kilo-auto/free",
+        model: options.applyPatch ? "kilo/gpt-5-codex" : "kilo/kilo-auto/free",
         permission: {
           bash: "allow",
           "catalog_*": "allow",

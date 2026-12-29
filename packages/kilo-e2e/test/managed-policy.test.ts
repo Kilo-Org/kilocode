@@ -5,7 +5,7 @@ import { join } from "node:path"
 import * as compatFixture from "../../kilo-vscode/tests/managed-policy-e2e/fixture"
 import * as compatScenarios from "../../kilo-vscode/tests/managed-policy-e2e/scenarios"
 import * as compatSelector from "../../kilo-vscode/tests/managed-policy-e2e/selector"
-import { prepareWorkspace, startManagedPolicyFixture } from "../src/managed-policy/fixture"
+import { managedPolicyModels, prepareWorkspace, startManagedPolicyFixture } from "../src/managed-policy/fixture"
 import {
   buildChatScenarios,
   buildUiScenarios,
@@ -111,6 +111,31 @@ describe("managed policy fixture in the neutral module", () => {
     if (!local || typeof local !== "object" || !("command" in local) || !Array.isArray(local.command)) return undefined
     return typeof local.command[1] === "string" ? local.command[1] : undefined
   }
+
+  test("uses boundary home isolation and a GPT-family model for apply-patch sessions", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kilo-policy-fixture-"))
+    const home = join(dir, "home")
+    const patchHome = join(dir, "patch-home")
+    const fixture = startManagedPolicyFixture({ home, workspace: join(dir, "workspace") })
+    const patch = startManagedPolicyFixture({
+      home: patchHome,
+      workspace: join(dir, "patch-workspace"),
+      options: { applyPatch: true },
+    })
+    try {
+      expect(fixture.env.HOME).toBe(home)
+      expect(fixture.env.KILO_TEST_HOME).toBeUndefined()
+      expect(fixture.env.KILO_NO_DAEMON).toBeUndefined()
+      expect(JSON.parse(fixture.env.KILO_CONFIG_CONTENT).model).toBe("kilo/kilo-auto/free")
+      expect(JSON.parse(patch.env.KILO_CONFIG_CONTENT).model).toBe("kilo/gpt-5-codex")
+      expect(managedPolicyModels.map((model) => model.id)).toContain("gpt-5-codex")
+      expect(managedPolicyModels.find((model) => model.id === "gpt-5-codex")?.opencode?.family).toBe("gpt")
+    } finally {
+      patch.stop()
+      fixture.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   test("starts loopback servers and resolves the default stdio MCP fixture", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kilo-policy-fixture-"))

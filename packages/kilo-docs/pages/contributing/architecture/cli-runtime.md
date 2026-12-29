@@ -197,6 +197,19 @@ Remote HTTP proxy responses can include sync fence metadata. Router waits for ma
 
 Daemon credentials differ from editor-spawned server credentials. On each start, the daemon generates a random UUID password and stores username `kilo`, that generated password, and its base64 Basic token in `daemon.json` (mode `0600`). A legacy password of `kilo` is treated as a mismatch and forces a restart. Editor clients also generate random passwords per spawned server.
 
+## Environment contracts
+
+Runtime environment variables that alter client behavior are documented product configuration or loopback-only development endpoints. Production endpoints and default daemon auto-attach remain unchanged.
+
+| Variable | Behavior |
+|---|---|
+| `KILO_NO_DAEMON=1` | Opt out of automatic daemon attach; explicit daemon commands still manage the daemon. Unset keeps the default attach behavior. |
+| `KILO_CLI_UTS_ENVIRONMENT=development` | Select the development account environment. Endpoint overrides `KILO_CLI_UTS_DEV_ISSUER`, `KILO_CLI_UTS_DEV_PROFILE`, `KILO_CLI_UTS_DEV_GATEWAY`, and `KILO_API_URL` are validated to loopback HTTP endpoints; production remains the default. |
+| `KILO_ACCOUNT_BACKEND=file` | On Linux only, choose file credential custody for a new sign-in when no backend is saved. See [setup authentication](/docs/getting-started/setup-authentication). |
+| `KILO_CONFIG_CONTENT`, `KILO_MODELS_URL`, `KILO_AI_GATEWAY_URL` | Standard configuration and provider/gateway endpoint overrides. |
+
+Test harnesses isolate homes with `HOME`, `USERPROFILE`, and `XDG_*` directories and a fresh process profile instead of production test switches. `KILO_E2E_LLM_URL` is not a supported runtime variable; apply-patch selection comes from model metadata.
+
 ## Persistence
 
 SQLite is default structured store.
