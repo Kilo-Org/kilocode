@@ -73,11 +73,14 @@ Visibility into your team's AI consumption and costs through the **Usage** page.
 
 ### Usage tabs
 
-The **Usage** page is organized into tabs, which depend on your organization's plan:
+The tabs on the **Usage** page depend on your organization's plan:
 
 - **Enterprise organizations** - See the **Overview**, **Feature adoption**, and **AI usage** tabs.
 - **Non-Enterprise organizations** - See a single **Usage** tab.
-- **Compute charges** - A separate tab that separates Cloud Agent compute charges from model inference; it is not a section of the detailed usage report.
+
+All organizations also have these additional tabs:
+
+- **Compute charges** - A separate tab for Cloud Agent compute charges, kept distinct from model inference; it is not a section of the detailed usage report.
 - **Spend alerts** - A separate tab for configuring and reviewing spending alerts.
 
 ### Filters & Controls
@@ -113,7 +116,7 @@ Select from five **Period** options:
 
 - **Summary cards** - **Cost**, **Requests**, **Avg Cost / Req**, **Tokens**, and **Active Users** (only for organization-wide views) reflect the selected scope and time period
 - **Trends** chart - Usage over time for the selected scope and period
-- **Breakdown charts** - Usage split by **Features**, **Models**, **Projects**, and **Users**
+- **Breakdown charts** - Usage split by **Features**, **Models**, **Projects**, and, for organization-wide scopes, **Users**
 - **Detailed Breakdown** table - Itemized usage rows that you can filter, group, and change granularity; select **Download CSV** to download the table
 - **By Project** - Usage grouped by project, with project names parsed from the `origin` remote in `.git/config` or set in `.kilo/config.json`
 
