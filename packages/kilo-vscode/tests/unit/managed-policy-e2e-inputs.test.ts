@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import {
+  chmodSync,
   createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -128,6 +130,7 @@ async function fixture(
   const cli = options.cli ?? elf(0xb7)
   const embedded = options.embedded ?? cli
   writeFileSync(join(dir, INPUTS_CLI_FILE), cli)
+  if (process.platform !== "win32") chmodSync(join(dir, INPUTS_CLI_FILE), 0o755)
   const vsix = join(dir, INPUTS_VSIX_FILE)
   await writeZip(vsix, [{ path: EMBEDDED_CLI_ENTRY, content: embedded }])
   const driver = join(dir, INPUTS_DRIVER_DIR)
@@ -229,6 +232,13 @@ describe("managed-policy packaged inputs loading", () => {
     expect(loaded.seed.endsWith("seed-needs-organization.js")).toBe(true)
   })
 
+  it("rejects non-executable CLI inputs before launch", async () => {
+    if (process.platform === "win32") return
+    const input = await fixture()
+    chmodSync(join(input.dir, INPUTS_CLI_FILE), 0o644)
+    await expect(loadPackagedInputs({ dir: input.dir, verifyEmbedded: verifyEntry })).rejects.toThrow("not executable")
+  })
+
   it("rejects wrong ELF architecture and non-ELF CLI inputs before launch", async () => {
     const wrong = await fixture({ cli: elf(0x3e), embedded: elf(0x3e) })
     await expect(loadPackagedInputs({ dir: wrong.dir, verifyEmbedded: verifyEntry })).rejects.toThrow("Linux x64")
@@ -292,9 +302,10 @@ describe("managed-policy packaged inputs loading", () => {
     }
   })
 
-  it("writes sealed packages with independent digests and refuses non-empty outputs", async () => {
+  it("writes sealed packages with independent digests and refuses unsafe outputs", async () => {
     const source = await fixture()
-    const target = join(temp(), "package")
+    const parent = temp()
+    const target = join(parent, "nested", "package")
     const packaged = await writeInputsPackage({
       dir: target,
       vsix: source.vsix,
@@ -316,6 +327,55 @@ describe("managed-policy packaged inputs loading", () => {
     const existing = temp()
     writeFileSync(join(existing, "stale.txt"), "x")
     expect(() => preparePackageRoot(existing)).toThrow("must be empty")
+
+    if (process.platform !== "win32") {
+      const writable = join(parent, "writable")
+      mkdirSync(writable)
+      chmodSync(writable, 0o777)
+      expect(() => preparePackageRoot(writable)).toThrow("group- or world-writable")
+
+      const actual = join(parent, "actual")
+      mkdirSync(actual)
+      const link = join(parent, "link")
+      symlinkSync(actual, link, "dir")
+      expect(() => preparePackageRoot(link)).toThrow("must not be a symlink")
+    }
+  })
+
+  it("keeps the destination retryable when package validation fails", async () => {
+    const bad = await fixture({ embedded: elf(0x3e) })
+    const target = join(temp(), "retryable")
+    const options = {
+      dir: target,
+      commit: "c".repeat(40),
+      target: {
+        arch: "arm64" as const,
+        target: "linux-arm64" as const,
+        platform: "linux/arm64" as const,
+      },
+      image: { ref: VSCODE_IMAGE, platform: "linux/arm64", digest: "e".repeat(64) },
+      verifyEmbedded: verifyEntry,
+    }
+    await expect(
+      writeInputsPackage({
+        ...options,
+        vsix: bad.vsix,
+        cli: join(bad.dir, INPUTS_CLI_FILE),
+        driver: bad.driver,
+      }),
+    ).rejects.toThrow("embedded CLI digest")
+    expect(existsSync(target)).toBe(true)
+    expect(readdirSync(target)).toEqual([])
+
+    const good = await fixture()
+    const packaged = await writeInputsPackage({
+      ...options,
+      vsix: good.vsix,
+      cli: join(good.dir, INPUTS_CLI_FILE),
+      driver: good.driver,
+    })
+    expect(packaged.root).toBe(realpathSync(target))
+    expect(existsSync(join(target, INPUTS_MANIFEST_FILE))).toBe(true)
   })
 })
 
@@ -325,6 +385,9 @@ describe("managed-policy registered session interactions", () => {
     expect(rows.map((row) => row.id)).toContain("workbench-input")
     expect(resolveSessionInteraction("workbench-input").expected).toBe("Finished workbench-input.")
     expect(() => resolveSessionInteraction("missing")).toThrow(UsageError)
+    for (const id of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(() => resolveSessionInteraction(id)).toThrow(UsageError)
+    }
   })
 
   it("records sanitized step events with sequences and monotonic offsets", () => {
@@ -355,5 +418,34 @@ describe("managed-policy registered session interactions", () => {
     expect(lines[1]?.detail).toContain("line1 line2 ")
     expect((lines[1]?.detail as string).length).toBeLessThanOrEqual(300)
     expect(lines[2]?.detail).toBeUndefined()
+  })
+
+  it("redacts secret-like content before writing step events", () => {
+    const dir = temp()
+    const file = join(dir, SESSION_EVENTS_FILE)
+    const session: SessionInteraction = resolveSessionInteraction("workbench-input")
+    const recorder = createSessionRecorder(session, file)
+    recorder.emit({
+      kind: "step",
+      step: "launch",
+      action: "launch",
+      status: "failed",
+      detail:
+        "stderr: Authorization: Bearer abcdefghijklmnop1234; sk-live-secret; ghp_abcdefghij; password=hunter2; eyJabcdefgh.abcdefgh.abcdefgh",
+    })
+    const raw = readFileSync(file, "utf8")
+    for (const secret of [
+      "abcdefghijklmnop1234",
+      "sk-live-secret",
+      "ghp_abcdefghij",
+      "hunter2",
+      "eyJabcdefgh.abcdefgh.abcdefgh",
+    ]) {
+      expect(raw).not.toContain(secret)
+    }
+    expect(raw).toContain("[redacted]")
+    const event = JSON.parse(raw.trim()) as { detail: string }
+    expect(event.detail).toContain("[redacted]")
+    expect(event.detail).not.toContain("hunter2")
   })
 })

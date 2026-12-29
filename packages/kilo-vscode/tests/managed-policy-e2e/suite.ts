@@ -468,6 +468,16 @@ async function sendPromptWithInput(recorder: SessionRecorder, prompt: Locator, b
         await prompt.press("Backspace")
       }
       await prompt.pressSequentially(text)
+      const typed = await bounded(
+        prompt.inputValue().catch(() => ""),
+        1_000,
+        "",
+      )
+      if (typed !== text) {
+        throw new Error(
+          `Prompt input mismatch after keyboard entry: expected ${JSON.stringify(text)} but observed ${JSON.stringify(typed)}`,
+        )
+      }
       await prompt.press("Enter")
       await Bun.sleep(400)
     },
@@ -488,6 +498,26 @@ async function sendPromptWithInput(recorder: SessionRecorder, prompt: Locator, b
       await send.click({ timeout: 10_000 })
     },
     () => "send button",
+  )
+}
+
+async function waitForUserMessage(body: Locator, text: string, timeout = 20_000) {
+  const deadline = Date.now() + timeout
+  let seen: string[] = []
+  while (Date.now() < deadline) {
+    seen = await bounded(
+      body
+        .locator('[data-component="user-message"] [data-slot="user-message-text"]')
+        .allInnerTexts()
+        .catch(() => []),
+      1_000,
+      [],
+    )
+    if (seen.some((value) => value.trim() === text.trim())) return
+    await Bun.sleep(200)
+  }
+  throw new Error(
+    `Rendered user message did not match the exact prompt; expected ${JSON.stringify(text)}; observed ${JSON.stringify(seen.slice(0, 10))}`,
   )
 }
 
@@ -2476,6 +2506,13 @@ export async function runSessionInteraction(session: SessionInteraction, runtime
     await waitForModel(chatTarget.body)
     await Bun.sleep(500)
     await sendPromptWithInput(recorder, chatTarget.prompt, chatTarget.body, session.prompt)
+    await recordStep(
+      recorder,
+      "rendered-user-message",
+      "assert",
+      () => waitForUserMessage(chatTarget!.body, session.prompt),
+      () => "exact prompt visible",
+    )
     const match = new RegExp(session.expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     const after = await recordStep(
       recorder,
@@ -2522,7 +2559,10 @@ export async function runSessionInteraction(session: SessionInteraction, runtime
       status: "failed",
       detail: stopped ? "Interrupted before completion" : detail,
     })
-    if (error instanceof SetupError && !stopped) throw error
+    if (error instanceof SetupError && !stopped) {
+      if (shots.length) runtime.screenshots?.push(...shots)
+      throw error
+    }
     result = {
       id,
       title: session.title,

@@ -26,6 +26,7 @@ export const CONTAINER_DRIVER = `${CONTAINER_DRIVER_DIR}/driver.js`
 export const CONTAINER_SEED = `${CONTAINER_DRIVER_DIR}/seed-needs-organization.js`
 export const CONTAINER_MCP_FIXTURE = `${CONTAINER_DRIVER_DIR}/mcp-lifecycle-stdio.js`
 export const CONTAINER_INPUT_DRIVER = `${CONTAINER_INPUTS}/driver/driver.js`
+const CONTAINER_WORKDIR = "/"
 
 export function resolveTarget(platform?: string, arch: string = process.arch): DockerTarget {
   if (!platform?.trim()) return dockerTarget(arch)
@@ -164,6 +165,7 @@ export function containerName(run: string): string {
 
 export type ContainerPlanInput = {
   target: DockerTarget
+  image?: string
   artifacts: string
   binDir: string
   name: string
@@ -175,7 +177,7 @@ export type ContainerPlanInput = {
 
 export function containerPlan(input: ContainerPlanInput): ContainerRunOptions {
   return {
-    image: VSCODE_IMAGE,
+    image: input.image ?? VSCODE_IMAGE,
     name: input.name,
     platform: input.target.platform,
     network: "none",
@@ -189,8 +191,8 @@ export function containerPlan(input: ContainerPlanInput): ContainerRunOptions {
       { source: input.binDir, target: CONTAINER_BIN, readOnly: true },
     ],
     env: input.env,
-    workdir: CONTAINER_ARTIFACTS,
-    command: ["bun", CONTAINER_DRIVER],
+    workdir: CONTAINER_WORKDIR,
+    command: ["bun", "--no-env-file", CONTAINER_DRIVER],
     init: true,
     remove: true,
   }
@@ -229,8 +231,8 @@ export function executeContainerPlan(input: ExecuteContainerPlanInput): Containe
       { source: input.inputs, target: CONTAINER_INPUTS, readOnly: true },
     ],
     env: input.env,
-    workdir: CONTAINER_ARTIFACTS,
-    command: ["bun", input.driverEntry],
+    workdir: CONTAINER_WORKDIR,
+    command: ["bun", "--no-env-file", input.driverEntry],
     init: true,
     remove: true,
   }

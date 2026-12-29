@@ -1,4 +1,5 @@
 import { appendFileSync } from "node:fs"
+import { assertNoSecrets, redactSecrets, SecretFieldError } from "@kilocode/kilo-e2e/redact"
 import { UsageError } from "./errors"
 
 export const SESSION_EVENTS_FILE = "session-events.jsonl"
@@ -24,7 +25,7 @@ export function listSessionInteractions(): SessionInteraction[] {
 }
 
 export function resolveSessionInteraction(id: string): SessionInteraction {
-  const session = SESSION_INTERACTIONS[id]
+  const session = Object.hasOwn(SESSION_INTERACTIONS, id) ? SESSION_INTERACTIONS[id] : undefined
   if (!session) {
     throw new UsageError(
       `Unknown session interaction "${id}"; available: ${listSessionInteractions()
@@ -56,11 +57,18 @@ export type SessionRecorder = {
 }
 
 function sanitize(value: string): string {
-  return value
+  const clean = redactSecrets(value)
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 300)
+  try {
+    assertNoSecrets(clean)
+    return clean
+  } catch (error) {
+    if (error instanceof SecretFieldError) return "[redacted secret-like detail]"
+    throw error
+  }
 }
 
 export function createSessionRecorder(session: SessionInteraction, file: string): SessionRecorder {

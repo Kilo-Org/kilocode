@@ -35,6 +35,23 @@ const SECRET_VALUES = [
   /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./,
 ]
 
+const REDACT_PATTERNS = [
+  /\bbearer\s+[a-z0-9._~+/-]{8,}/gi,
+  /\bbasic\s+(?=[a-z0-9+/=]*[A-Z0-9+/=])[a-z0-9+/=]{8,}={0,2}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9]{8,}/g,
+  /\bsk-[A-Za-z0-9_-]{8,}/g,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,
+  /\bauthorization\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+  /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+]
+
+export function redactSecrets(value: string): string {
+  let output = value
+  for (const pattern of REDACT_PATTERNS) output = output.replace(pattern, "[redacted]")
+  return output
+}
+
 export class SecretFieldError extends Error {
   constructor(readonly path: string) {
     super(`secret material is not allowed in evidence (${path})`)

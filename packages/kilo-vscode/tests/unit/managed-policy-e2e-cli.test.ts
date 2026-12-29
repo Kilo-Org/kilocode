@@ -95,6 +95,9 @@ describe("VS Code managed-policy CLI parsing", () => {
     expect(() => parseArgs(["--session", "workbench-input", "BIN-01-neutral"], {})).toThrow("cannot be combined")
     expect(() => parseArgs(["--session", "workbench-input", "--native"], {})).toThrow("Docker runner")
     expect(() => parseArgs(["--session", "unknown"], {})).toThrow("Unknown session interaction")
+    for (const id of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(() => parseArgs(["--session", id], {})).toThrow("Unknown session interaction")
+    }
   })
 
   it("documents flags, environment aliases, and exit codes in help output", () => {

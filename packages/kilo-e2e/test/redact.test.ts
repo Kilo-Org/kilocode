@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { assertNoSecrets } from "../src/redact"
+import { assertNoSecrets, redactSecrets } from "../src/redact"
 
 describe("evidence secret rejection", () => {
   test("rejects secret-bearing field names at any depth", () => {
@@ -66,5 +66,31 @@ describe("evidence secret rejection", () => {
       return
     }
     throw new Error("expected secret rejection")
+  })
+})
+
+describe("evidence secret redaction", () => {
+  test("redacts embedded secret-shaped values and key assignments", () => {
+    const redacted = redactSecrets(
+      "Authorization: Bearer abcdefghijklmnop1234; sk-live-secret; ghp_abcdefghij; password=hunter2; eyJabcdefgh.abcdefgh.abcdefgh; -----BEGIN RSA PRIVATE KEY-----\nbody",
+    )
+    for (const secret of [
+      "abcdefghijklmnop1234",
+      "sk-live-secret",
+      "ghp_abcdefghij",
+      "hunter2",
+      "eyJabcdefgh.abcdefgh.abcdefgh",
+      "BEGIN RSA PRIVATE KEY",
+      "body",
+    ]) {
+      expect(redacted).not.toContain(secret)
+    }
+    expect(redacted).toContain("[redacted]")
+    expect(() => assertNoSecrets(redacted)).not.toThrow()
+  })
+
+  test("leaves non-secret prose unchanged", () => {
+    expect(redactSecrets("basic authentication required")).toBe("basic authentication required")
+    expect(redactSecrets("token count: 12")).toBe("token count: 12")
   })
 })

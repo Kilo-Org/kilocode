@@ -1,13 +1,18 @@
 import {
+  chmodSync,
   closeSync,
   cpSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
   writeFileSync,
 } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
@@ -171,21 +176,31 @@ export function assertSeparatedRoots(inputs: string, artifacts: string): void {
 
 export function preparePackageRoot(path: string): string {
   const abs = resolve(path)
-  const stat = lstatSync(abs, { throwIfNoEntry: false })
-  if (!stat) {
-    mkdirSync(abs, { recursive: true, mode: 0o700 })
-    return realpathSync(abs)
+  const parent = dirname(abs)
+  if (parent !== abs) mkdirSync(parent, { recursive: true })
+  const canonicalParent = parent === abs ? abs : realpathSync(parent)
+  const root = parent === abs ? abs : join(canonicalParent, basename(abs))
+  try {
+    mkdirSync(root, { mode: 0o700 })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new SetupError(`Could not create package output directory ${abs}: ${detail}`)
+    }
   }
+  const stat = lstatSync(root)
   if (stat.isSymbolicLink()) throw new SetupError(`Package output directory must not be a symlink: ${abs}`)
   if (!stat.isDirectory()) throw new SetupError(`Package output path is not a directory: ${abs}`)
-  if (readdirSync(abs).length) throw new SetupError(`Package output directory must be empty: ${abs}`)
+  if (readdirSync(root).length) throw new SetupError(`Package output directory must be empty: ${abs}`)
   if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
     throw new SetupError(`Package output directory is not owned by the current user: ${abs}`)
   }
   if (process.platform !== "win32" && (stat.mode & 0o022) !== 0) {
     throw new SetupError(`Package output directory must not be group- or world-writable: ${abs}`)
   }
-  return realpathSync(abs)
+  const canonical = realpathSync(root)
+  if (canonical !== root) throw new SetupError(`Package output directory resolved unexpectedly: ${abs}`)
+  return canonical
 }
 
 function entry(root: string, path: string, kind: "file" | "directory"): string {
@@ -200,6 +215,14 @@ function entry(root: string, path: string, kind: "file" | "directory"): string {
   if (kind === "file" && !stat.isFile()) throw new SetupError(`Packaged input is not a file: ${path}`)
   if (kind === "directory" && !stat.isDirectory()) throw new SetupError(`Packaged input is not a directory: ${path}`)
   return current
+}
+
+function assertExecutable(file: string): void {
+  if (process.platform === "win32") return
+  const stat = lstatSync(file)
+  if ((stat.mode & 0o111) === 0) {
+    throw new SetupError(`Packaged CLI at ${file} is not executable; restore execute permissions`)
+  }
 }
 
 function assertElf(file: string, target: DockerTarget): void {
@@ -254,6 +277,7 @@ export async function loadPackagedInputs(input: {
   const seed = entry(root, `${manifest.files.driver}/seed-needs-organization.js`, "file")
   const mcpFixture = entry(root, `${manifest.files.driver}/mcp-lifecycle-stdio.js`, "file")
 
+  assertExecutable(cli)
   assertElf(cli, manifest.target)
 
   const vsixDigest = sha256File(vsix)
@@ -300,33 +324,52 @@ export async function writeInputsPackage(input: {
   verifyEmbedded: VerifyEmbedded
 }): Promise<PackagedInputs> {
   const root = preparePackageRoot(input.dir)
-  const vsix = join(root, INPUTS_VSIX_FILE)
-  const cli = join(root, INPUTS_CLI_FILE)
-  const driver = join(root, INPUTS_DRIVER_DIR)
-  cpSync(input.vsix, vsix)
-  cpSync(input.cli, cli)
-  cpSync(input.driver, driver, { recursive: true, dereference: true })
-  const manifest: InputsManifest = {
-    schemaVersion: INPUTS_MANIFEST_VERSION,
-    kind: INPUTS_KIND,
-    commit: input.commit,
-    target: input.target,
-    vscode: {
-      version: VSCODE_VERSION,
-      commit: VSCODE_COMMIT,
-      archiveSha256: VSCODE_SHA256[input.target.arch],
-    },
-    image: { ref: input.image.ref, platform: input.image.platform },
-    files: { vsix: INPUTS_VSIX_FILE, cli: INPUTS_CLI_FILE, driver: INPUTS_DRIVER_DIR },
-    entry: EMBEDDED_CLI_ENTRY,
-    digests: {
-      vsix: sha256File(vsix),
-      embeddedCli: sha256File(cli),
-      driver: sha256Directory(driver),
-      image: input.image.digest,
-    },
+  const staging = mkdtempSync(join(dirname(root), ".kilo-vscode-policy-package-"))
+  try {
+    const vsix = join(staging, INPUTS_VSIX_FILE)
+    const cli = join(staging, INPUTS_CLI_FILE)
+    const driver = join(staging, INPUTS_DRIVER_DIR)
+    cpSync(input.vsix, vsix)
+    cpSync(input.cli, cli)
+    if (process.platform !== "win32") chmodSync(cli, lstatSync(input.cli).mode & 0o777)
+    cpSync(input.driver, driver, { recursive: true, dereference: true })
+    const manifest: InputsManifest = {
+      schemaVersion: INPUTS_MANIFEST_VERSION,
+      kind: INPUTS_KIND,
+      commit: input.commit,
+      target: input.target,
+      vscode: {
+        version: VSCODE_VERSION,
+        commit: VSCODE_COMMIT,
+        archiveSha256: VSCODE_SHA256[input.target.arch],
+      },
+      image: { ref: input.image.ref, platform: input.image.platform },
+      files: { vsix: INPUTS_VSIX_FILE, cli: INPUTS_CLI_FILE, driver: INPUTS_DRIVER_DIR },
+      entry: EMBEDDED_CLI_ENTRY,
+      digests: {
+        vsix: sha256File(vsix),
+        embeddedCli: sha256File(cli),
+        driver: sha256Directory(driver),
+        image: input.image.digest,
+      },
+    }
+    const path = join(staging, INPUTS_MANIFEST_FILE)
+    writeFileSync(path, `${JSON.stringify(parseInputsManifest(manifest), null, 2)}\n`, { mode: 0o600 })
+    await loadPackagedInputs({ dir: staging, verifyEmbedded: input.verifyEmbedded })
+    try {
+      rmdirSync(root)
+      renameSync(staging, root)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new SetupError(`Could not finalize packaged inputs at ${root}: ${detail}`)
+    }
+    try {
+      return await loadPackagedInputs({ dir: root, verifyEmbedded: input.verifyEmbedded })
+    } catch (error) {
+      rmSync(root, { recursive: true, force: true })
+      throw error
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
   }
-  const path = join(root, INPUTS_MANIFEST_FILE)
-  writeFileSync(path, `${JSON.stringify(parseInputsManifest(manifest), null, 2)}\n`, { mode: 0o600 })
-  return loadPackagedInputs({ dir: root, verifyEmbedded: input.verifyEmbedded })
 }

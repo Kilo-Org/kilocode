@@ -33,6 +33,7 @@ import {
   INPUTS_MANIFEST_FILE,
   assertSeparatedRoots,
   loadPackagedInputs,
+  preparePackageRoot,
   writeInputsPackage,
   type VerifyEmbedded,
 } from "../tests/managed-policy-e2e/inputs"
@@ -76,6 +77,7 @@ const repositoryRoot = resolve(packageRoot, "../..")
 const opencodeDir = resolve(repositoryRoot, "packages/opencode")
 const dockerDir = join(packageRoot, "tests/managed-policy-e2e/docker")
 const verifyEmbedded: VerifyEmbedded = (input) => verifyEntry(input)
+const active = new Set<Bun.Subprocess>()
 
 async function run(
   commandName: string,
@@ -89,7 +91,12 @@ async function run(
     stderr: "inherit",
     stdin: "inherit",
   })
-  return await child.exited
+  active.add(child)
+  try {
+    return await child.exited
+  } finally {
+    active.delete(child)
+  }
 }
 
 async function capture(commandName: string, args: string[], cwd?: string): Promise<string> {
@@ -349,6 +356,7 @@ async function runDocker(input: {
   const result = await runContainer(
     containerPlan({
       target,
+      image: `sha256:${identity.digest}`,
       artifacts,
       binDir,
       name,
@@ -378,15 +386,27 @@ async function runPackage(input: { options: Options; packageDir: string }): Prom
   const target = resolveTarget(input.options.platform)
   assertDockerHost()
   await requireDocker()
+  const output = preparePackageRoot(input.packageDir)
   const stage = mkdtempSync(join(tmpdir(), "kilo-vscode-policy-package-"))
+  const state = { interrupted: false }
+  const onSignal = () => {
+    if (state.interrupted) return
+    state.interrupted = true
+    rmSync(stage, { recursive: true, force: true })
+    for (const child of active) child.kill("SIGTERM")
+  }
+  process.once("SIGINT", onSignal)
+  process.once("SIGTERM", onSignal)
   try {
     const vsix = join(stage, "kilo-code-managed-policy.vsix")
     const binDir = join(packageRoot, "bin")
     const binary = join(binDir, "kilo")
     const entry = "extension/bin/kilo"
     for (const step of linuxBuildSteps({ target, opencodeDir, vscodeDir: packageRoot, vsix })) {
+      if (state.interrupted) return 130
       console.log(`[policy-e2e] ${step.name}`)
       const exit = await run(step.command, step.args, { cwd: step.cwd, env: step.env })
+      if (state.interrupted) return 130
       if (exit !== 0) throw new SetupError(`${step.name} exited ${exit}`)
     }
     if (!existsSync(vsix)) throw new SetupError(`Packaged VSIX was not produced at ${vsix}`)
@@ -398,8 +418,10 @@ async function runPackage(input: { options: Options; packageDir: string }): Prom
     console.log(`[policy-e2e] verified VSIX and ${target.target} CLI digest ${cliSha}`)
     const driverDir = join(stage, "driver")
     await bundleDriver(driverDir)
+    if (state.interrupted) return 130
     const image = imageBuildPlan({ target, dockerDir })
     const built = await ensureDockerImage(image).catch((error: unknown) => ensureImageError(error, image.image))
+    if (state.interrupted) return 130
     console.log(`[policy-e2e] docker image ${built.image}${built.built ? " built" : " cached"}`)
     const identity = await imageIdentity(
       image.image,
@@ -408,7 +430,7 @@ async function runPackage(input: { options: Options; packageDir: string }): Prom
     )
     const commit = await gitCommit()
     const packaged = await writeInputsPackage({
-      dir: input.packageDir,
+      dir: output,
       vsix,
       cli: binary,
       driver: driverDir,
@@ -433,6 +455,8 @@ async function runPackage(input: { options: Options; packageDir: string }): Prom
     )
     return 0
   } finally {
+    process.off("SIGINT", onSignal)
+    process.off("SIGTERM", onSignal)
     rmSync(stage, { recursive: true, force: true })
   }
 }
@@ -492,7 +516,7 @@ async function runDockerExecute(input: {
   const result = await runContainer(
     executeContainerPlan({
       target: inputs.target,
-      image: inputs.manifest.image.ref,
+      image: `sha256:${identity.digest}`,
       inputs: inputs.root,
       artifacts,
       name,

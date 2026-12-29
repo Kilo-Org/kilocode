@@ -208,6 +208,7 @@ describe("VS Code Docker image and container arguments", () => {
   it("mounts artifacts read-write and the CLI read-only without publishing CDP", () => {
     const args = containerArgs({
       target,
+      image: `sha256:${"e".repeat(64)}`,
       artifacts: "/tmp/artifacts",
       binDir: "/tmp/bin",
       name: "kilo-vscode-policy-test",
@@ -239,8 +240,8 @@ describe("VS Code Docker image and container arguments", () => {
     expect(args).toContain("/tmp/bin:/opt/kilo/bin:ro")
     expect(args).not.toContain("-p")
     expect(args).not.toContain("--publish")
-    expect(args[args.indexOf("-w") + 1]).toBe("/artifacts")
-    expect(args.slice(-3)).toEqual([`kilo-vscode-policy-lab:${VSCODE_VERSION}`, "bun", "/artifacts/driver/driver.js"])
+    expect(args[args.indexOf("-w") + 1]).toBe("/")
+    expect(args.slice(-4)).toEqual([`sha256:${"e".repeat(64)}`, "bun", "--no-env-file", "/artifacts/driver/driver.js"])
     expect(args[args.indexOf("--env") + 1]).toBe("KILO_E2E_TARGET=linux-arm64")
     expect(args).toContain("KILO_E2E_HOST_ARTIFACTS=/tmp/artifacts")
     expect(args).toContain("KILO_E2E_EXPECTED_VSCODE_VERSION=" + VSCODE_VERSION)
@@ -257,7 +258,7 @@ describe("VS Code Docker image and container arguments", () => {
   it("mounts packaged inputs read-only for execute mode without publishing CDP", () => {
     const args = executeContainerArgs({
       target,
-      image: VSCODE_IMAGE,
+      image: `sha256:${"e".repeat(64)}`,
       inputs: "/tmp/inputs",
       artifacts: "/tmp/artifacts",
       name: "kilo-vscode-policy-execute",
@@ -287,8 +288,8 @@ describe("VS Code Docker image and container arguments", () => {
     expect(args).toContain("/tmp/inputs:/inputs:ro")
     expect(args).not.toContain("/opt/kilo/bin:ro")
     expect(args).not.toContain("-p")
-    expect(args[args.indexOf("-w") + 1]).toBe("/artifacts")
-    expect(args.slice(-3)).toEqual([VSCODE_IMAGE, "bun", "/inputs/driver/driver.js"])
+    expect(args[args.indexOf("-w") + 1]).toBe("/")
+    expect(args.slice(-4)).toEqual([`sha256:${"e".repeat(64)}`, "bun", "--no-env-file", "/inputs/driver/driver.js"])
     expect(args).toContain("KILO_E2E_VSIX=/inputs/kilo-code-managed-policy.vsix")
     expect(args).toContain("KILO_E2E_CLI=/inputs/kilo")
     expect(args).toContain("KILO_E2E_DRIVER_DIR=/inputs/driver")
