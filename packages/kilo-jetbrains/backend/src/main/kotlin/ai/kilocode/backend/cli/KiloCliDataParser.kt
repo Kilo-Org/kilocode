@@ -1638,7 +1638,10 @@ object KiloCliDataParser {
         val path = metaObj.path()
         val diffs = metaObj.permissionDiffs(path)
         val persist = when {
-            approval != null -> approval.capabilities.always && meta["disableAlways"] != "true"
+            approval != null ->
+                approval.provenance in APPROVAL_PROVENANCES &&
+                    approval.capabilities.always &&
+                    meta["disableAlways"] != "true"
             else -> managed == null && meta["disableAlways"] != "true"
         }
         val always = obj["always"].arr()?.takeIf { persist }.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
@@ -2143,18 +2146,20 @@ private fun JsonObject?.skillCommands(): List<String> {
     return this["commands"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
 }
 
+private val APPROVAL_PROVENANCES = setOf("organization_policy", "organization_manual", "local")
+
 private fun parsePermissionApproval(raw: JsonElement?): PermissionApprovalDto? {
     if (raw == null || raw is JsonNull) return null
     val obj = raw.obj() ?: return PermissionApprovalDto()
     val caps = obj["capabilities"].obj()
     val revalidation = obj["revalidation"]?.takeUnless { it is JsonNull }?.obj()?.let {
-        PermissionApprovalRevalidationDto(it.long("revision"))
+        PermissionApprovalRevalidationDto((it["revision"] as? JsonPrimitive)?.longOrNull)
     }
     return PermissionApprovalDto(
-        provenance = obj.str("provenance") ?: "",
+        provenance = (obj["provenance"] as? JsonPrimitive)?.contentOrNull ?: "",
         capabilities = PermissionApprovalCapabilitiesDto(
-            always = caps?.bool("always") ?: false,
-            automatic = caps?.bool("automatic") ?: false,
+            always = (caps?.get("always") as? JsonPrimitive)?.booleanOrNull ?: false,
+            automatic = (caps?.get("automatic") as? JsonPrimitive)?.booleanOrNull ?: false,
         ),
         revalidation = revalidation,
     )

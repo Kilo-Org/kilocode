@@ -3714,6 +3714,16 @@ class KiloCliDataParserTest {
         assertNull(localRecovered.managed)
         assertEquals(listOf("doc:public"), localRecovered.always)
         assertEquals("doc:public", localRecovered.ruleDecisions.single().pattern)
+
+        val unknown = """{
+            "id":"perm4", "sessionID":"ses_1", "permission":"bash",
+            "approval":{"provenance":"future","capabilities":{"always":true,"automatic":true}},
+            "patterns":["rm -rf *"], "always":["rm *"],
+            "metadata":{"rules":["rm -rf *"]}
+        }"""
+        val future = KiloCliDataParser.parsePermissionRequests("[$unknown]").single()
+        assertEquals("future", future.approval?.provenance)
+        assertTrue(future.always.isEmpty() && future.rules.isEmpty() && future.ruleDecisions.isEmpty())
     }
 
     @Test
@@ -3742,6 +3752,31 @@ class KiloCliDataParserTest {
         assertEquals(false, second.approval?.capabilities?.always)
         assertEquals(false, second.approval?.capabilities?.automatic)
         assertTrue(second.always.isEmpty() && second.ruleDecisions.isEmpty())
+
+        val nested = """{
+            "id":"perm3", "sessionID":"ses_1", "permission":"bash",
+            "approval":{
+                "provenance":{},
+                "capabilities":{"always":{},"automatic":[]},
+                "revalidation":{"revision":{}}
+            },
+            "patterns":["git status"], "always":["git *"],
+            "metadata":{"rules":["git status"]}
+        }"""
+        val third = KiloCliDataParser.parsePermissionRequests("[$nested]").single()
+        assertNotNull(third.approval)
+        assertEquals("", third.approval?.provenance)
+        assertEquals(false, third.approval?.capabilities?.always)
+        assertEquals(false, third.approval?.capabilities?.automatic)
+        assertNull(third.approval?.revalidation?.revision)
+        assertTrue(third.always.isEmpty() && third.rules.isEmpty() && third.ruleDecisions.isEmpty())
+
+        val nestedEvent = globalEvent(""""type":"permission.asked", "properties":$nested""")
+        val asked = assertIs<ChatEventDto.PermissionAsked>(
+            KiloCliDataParser.parseChatEvent("permission.asked", nestedEvent),
+        )
+        assertEquals("perm3", asked.request.id)
+        assertEquals("", asked.request.approval?.provenance)
     }
 
     @Test

@@ -3,6 +3,7 @@ package ai.kilocode.client.session.views.base
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionUiStyle
+import ai.kilocode.client.session.views.tool.ApprovalFooterNote
 import ai.kilocode.client.ui.UiStyle
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
@@ -576,6 +577,27 @@ class DialogViewTest : BasePlatformTestCase() {
             val filler = west.components.toList().firstOrNull { it.preferredSize.width == UiStyle.Gap.pad() }
             assertNotNull("side actions should include trailing gap", filler)
             assertEquals(0, filler!!.preferredSize.height)
+        }
+    }
+
+    fun `test wrapped approval note stays inside narrow footer`() {
+        edt {
+            val panel = DialogView()
+            val note = ApprovalFooterNote()
+            note.updateNote("Your organization has disabled automatic approval, so this action needs your approval.")
+            panel.setActionLeft(note)
+            panel.setActions(listOf(DialogView.Action("ok", "Allow once", primary = true) {}))
+            panel.setSize(360, 200)
+            layout(panel)
+            val footer = region(panel, BorderLayout.SOUTH) as JPanel
+            val west = (footer.layout as BorderLayout).getLayoutComponent(BorderLayout.WEST) as Component
+            val east = (footer.layout as BorderLayout).getLayoutComponent(BorderLayout.EAST) as Component
+            val label = note.components.filterIsInstance<JLabel>().last()
+            assertTrue("note should wrap to multiple lines", label.height > label.getFontMetrics(label.font).height)
+            assertTrue("note text should stay inside the note bounds", label.x + label.width <= note.width)
+            assertTrue("note should stay inside footer west bounds", note.x + note.width <= west.width)
+            assertTrue("actions should stay inside footer bounds", east.x + east.width <= footer.width)
+            assertTrue("stacked note should end before actions", west.y + west.height <= east.y)
         }
     }
 

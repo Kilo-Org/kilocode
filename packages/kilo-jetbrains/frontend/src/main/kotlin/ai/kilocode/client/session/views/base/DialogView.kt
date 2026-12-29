@@ -547,10 +547,11 @@ private class FooterLayout : BorderLayout() {
         val h = (parent.height - ins.top - ins.bottom).coerceAtLeast(0)
         val wd = west.preferredSize
         val ed = east.preferredSize
+        val ew = minOf(ed.width, w)
         val gap = UiStyle.Gap.pad()
         west.setBounds(ins.left, ins.top, w, wd.height)
         val y = ins.top + if (h >= wd.height + gap + ed.height) h - ed.height else wd.height + gap
-        east.setBounds(ins.left + (w - ed.width).coerceAtLeast(0), y, ed.width, ed.height)
+        east.setBounds(ins.left + (w - ew).coerceAtLeast(0), y, ew, ed.height)
     }
 
     override fun preferredLayoutSize(parent: Container): Dimension {
