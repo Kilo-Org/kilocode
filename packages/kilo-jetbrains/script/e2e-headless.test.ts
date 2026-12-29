@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { cellRunId } from "./e2e-cell"
+import { resolve } from "node:path"
+import { cellRunId, driverCommand } from "./e2e-cell"
 import {
   STACK_SERVICES,
   UsageError,
@@ -16,6 +17,19 @@ import {
 } from "./e2e-headless-lib"
 
 const defaults = { artifacts: "/tmp/kilo-e2e-artifacts" }
+
+describe("driver command", () => {
+  test("forwards an explicit --package argument before the coordinator appends request/result", () => {
+    expect(driverCommand("/repo")).toEqual([process.execPath, "/repo/script/e2e-driver.ts"])
+    expect(driverCommand("/repo", "build/e2e/package/manifest.json")).toEqual([
+      process.execPath,
+      "/repo/script/e2e-driver.ts",
+      "--package",
+      resolve("build/e2e/package/manifest.json"),
+    ])
+    expect(driverCommand("/repo", "  ")).toEqual([process.execPath, "/repo/script/e2e-driver.ts"])
+  })
+})
 
 describe("parseArgs", () => {
   test("defaults to both lanes, session.open, and automatic stack/display handling", () => {

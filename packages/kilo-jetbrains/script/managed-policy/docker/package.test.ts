@@ -6,6 +6,7 @@ import {
   createLabPackage,
   LAB_MANIFEST,
   PackageError,
+  packageFileNames,
   packageFilePath,
   platformForTarget,
   sha256File,
@@ -13,6 +14,7 @@ import {
   targetForArch,
   targetForPlatform,
   validateLabPackage,
+  verifyDriverClasspath,
   verifyEvidence,
   verifyInstalledPackage,
   verifyPackageArch,
@@ -22,6 +24,7 @@ import {
   type LabPackageManifest,
 } from "./package"
 
+const ROOT = "kilo.jetbrains/lib/kilo.jetbrains-7.2.1.jar"
 const FRONTEND = "kilo.jetbrains/lib/modules/kilo.jetbrains.frontend.jar"
 const BACKEND = "kilo.jetbrains/lib/modules/kilo.jetbrains.backend.jar"
 const SHARED = "kilo.jetbrains/lib/modules/kilo.jetbrains.shared.jar"
@@ -38,6 +41,7 @@ function manifest(target: "linux-arm64" | "linux-x64" = "linux-arm64"): LabPacka
     },
     driver: {
       classpath: [
+        { path: ROOT, sha256: sha256Text("root") },
         { path: FRONTEND, sha256: sha256Text("frontend") },
         { path: BACKEND, sha256: sha256Text("backend") },
         { path: SHARED, sha256: sha256Text("shared") },
@@ -108,6 +112,55 @@ describe("lab package manifest", () => {
     expect(() => validateLabPackage({ ...value, plugin: { ...value.plugin, file: "../x.zip" } })).toThrow("plain filename")
   })
 
+  test("accepts build-metadata plugin versions and rejects unsafe filename versions", () => {
+    const version = "7.0.1-rc.1+8d0c4147"
+    const value = createLabPackage({
+      target: "linux-arm64",
+      plugin: { file: `kilo.jetbrains-${version}.zip`, version, sha256: sha256Text("plugin") },
+      cli: {
+        file: "kilo-7.11.3-linux-arm64.tar.gz",
+        version: "7.11.3",
+        sha256: sha256Text("cli-archive"),
+        binarySha256: sha256Text("cli-binary"),
+      },
+      driver: {
+        classpath: [
+          { path: ROOT, sha256: sha256Text("root") },
+          { path: FRONTEND, sha256: sha256Text("frontend") },
+          { path: BACKEND, sha256: sha256Text("backend") },
+        ],
+      },
+    })
+    expect(validateLabPackage(JSON.parse(JSON.stringify(value)))).toEqual(value)
+    expect(packageFileNames(version, "7.11.3", "linux-arm64")).toEqual({
+      plugin: `kilo.jetbrains-${version}.zip`,
+      cli: "kilo-7.11.3-linux-arm64.tar.gz",
+    })
+    expect(() => packageFileNames("../../escape", "7.11.3", "linux-arm64")).toThrow(PackageError)
+    expect(() => packageFileNames(version, "bad/../cli", "linux-arm64")).toThrow(PackageError)
+  })
+
+  test("requires the root plugin jar and rejects mismatched driver classpath hashes", () => {
+    const value = manifest()
+    const withoutRoot = value.driver.classpath.filter((entry) => entry.path !== ROOT)
+    expect(() =>
+      validateLabPackage({
+        ...value,
+        driver: { classpath: withoutRoot },
+        hashes: {
+          ...value.hashes,
+          driverClasspath: Object.fromEntries(withoutRoot.map((entry) => [entry.path, entry.sha256])),
+        },
+      }),
+    ).toThrow("root plugin jar")
+    expect(() => verifyDriverClasspath(value, value.driver.classpath)).not.toThrow()
+    expect(() =>
+      verifyDriverClasspath(value, value.driver.classpath.map((entry) =>
+        entry.path === ROOT ? { ...entry, sha256: sha256Text("tampered") } : entry,
+      )),
+    ).toThrow("classpath hashes do not match")
+  })
+
   test("validates package files, targets, and hashes before Docker", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-package-"))
     try {
@@ -137,6 +190,7 @@ describe("lab installed content verification", () => {
       const value = manifest()
       const plugins = join(root, "plugins")
       pluginRoot(plugins, [
+        [ROOT, "root"],
         [FRONTEND, "frontend"],
         [BACKEND, "backend"],
         [SHARED, "shared"],
@@ -182,6 +236,7 @@ describe("lab installed content verification", () => {
     try {
       const value = manifest()
       const plugins = pluginRoot(join(root, "plugins"), [
+        [ROOT, "root"],
         [FRONTEND, "frontend"],
         [BACKEND, "backend"],
         [SHARED, "shared"],

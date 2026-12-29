@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { tmpdir } from "node:os"
 import {
   consentAction,
   consentPaths,
@@ -21,11 +22,13 @@ import {
 import { VNC_CONTAINER_PORT, vncBindHost, vncHostPort, vncUrl } from "./vnc"
 import {
   createLabPackage,
+  isPackageVersion,
   LAB_MANIFEST,
   PackageError,
   packageFileNames,
   readLabPackageFile,
   targetForArch,
+  verifyDriverClasspath,
   verifyEvidence,
   verifyInstalledPackage,
   verifyPackageArch,
@@ -58,6 +61,9 @@ export class UsageError extends PackageError {
 }
 const check = (condition: unknown, message: string): asserts condition => {
   if (!condition) throw new Error(message)
+}
+const requirePackage = (condition: unknown, message: string): asserts condition => {
+  if (!condition) throw new PackageError(message)
 }
 const sha256 = async (path: string) => {
   const hash = new Bun.CryptoHasher("sha256")
@@ -237,34 +243,32 @@ async function inspectPluginArchive(zipPath: string): Promise<PluginArchive> {
   check(entries.includes(backendJar), "Missing backend module jar")
   const frontendJar = "kilo.jetbrains/lib/modules/kilo.jetbrains.frontend.jar"
   check(entries.includes(frontendJar), "Missing frontend module jar")
-  const rootTmp = join(STATE, "lab-root.jar")
-  const backendTmp = join(STATE, "lab-backend.jar")
+  const rootTmp = join(tmpdir(), `kilo-lab-root-${process.pid}.jar`)
+  const backendTmp = join(tmpdir(), `kilo-lab-backend-${process.pid}.jar`)
   try {
     writeFileSync(rootTmp, await bytes(["unzip", "-p", zipPath, rootJar!]))
     const rootXml = await must(["unzip", "-p", rootTmp, "META-INF/plugin.xml"])
     const pluginID = rootXml.match(/<id>([^<]+)<\/id>/)?.[1]
     const pluginVersion = rootXml.match(/<version>([^<]+)<\/version>/)?.[1]
     check(pluginID === "ai.kilocode.jetbrains", `Unexpected plugin id: ${pluginID}`)
-    check(pluginVersion, "Missing plugin version")
+    requirePackage(pluginVersion && isPackageVersion(pluginVersion), `Invalid plugin version: ${pluginVersion}`)
     writeFileSync(backendTmp, await bytes(["unzip", "-p", zipPath, backendJar]))
     const backendList = await must(["unzip", "-Z1", backendTmp])
     check(!backendList.split("\n").includes("kilo-cli.zip"), "Expected the unbundled pinned plugin package")
     const props = extractProperties(await must(["unzip", "-p", backendTmp, "kilo.properties"]))
     check(props["cli.pinned"] === "true", "Refusing an unpinned Kilo plugin")
     const version = props["cli.version"]
-    check(
-      version && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(version),
-      `Invalid plugin CLI version: ${version}`,
-    )
+    requirePackage(version && isPackageVersion(version), `Invalid plugin CLI version: ${version}`)
     const platform = targetForArch(process.arch).target
     const checksums = extractProperties(await must(["unzip", "-p", backendTmp, "kilo-cli-checksums.properties"]))
     const expected = checksums[platform]?.replace(/^sha256:/, "")
     check(expected, `Plugin has no packaged checksum for ${platform}`)
-    const moduleEntries = entries
-      .filter((entry) => entry.startsWith("kilo.jetbrains/lib/modules/") && entry.endsWith(".jar"))
-      .sort()
+    const jarEntries = [
+      rootJar!,
+      ...entries.filter((entry) => entry.startsWith("kilo.jetbrains/lib/modules/") && entry.endsWith(".jar")),
+    ].sort()
     const driverClasspath: LabPackageJar[] = []
-    for (const entry of moduleEntries) {
+    for (const entry of jarEntries) {
       driverClasspath.push({ path: entry, sha256: sha256BytesFrom(await bytes(["unzip", "-p", zipPath, entry])) })
     }
     return {
@@ -327,18 +331,33 @@ async function installPlugin(zipPath: string, coreArchive?: string, manifest?: L
   const layout = prepareIdeaConfig()
   if (manifest) {
     verifyPackageArch(manifest, process.arch)
-    check(manifest.plugin.sha256 === (await sha256(zipPath)), "Plugin ZIP checksum does not match the supplied package")
-    check(manifest.cli.sha256 === (await sha256(coreArchive!)), "CLI distribution checksum does not match the supplied package")
+    requirePackage(
+      manifest.plugin.sha256 === (await sha256(zipPath)),
+      "Plugin ZIP checksum does not match the supplied package",
+    )
+    requirePackage(
+      manifest.cli.sha256 === (await sha256(coreArchive!)),
+      "CLI distribution checksum does not match the supplied package",
+    )
   }
-  const inspected = await inspectPluginArchive(zipPath)
+  let inspected: PluginArchive
+  try {
+    inspected = await inspectPluginArchive(zipPath)
+  } catch (err) {
+    if (manifest && !(err instanceof PackageError)) {
+      throw new PackageError(err instanceof Error ? err.message : String(err))
+    }
+    throw err
+  }
   const { zipSha, version, platform, expected, pluginVersion } = inspected
   if (manifest) {
-    check(pluginVersion === manifest.plugin.version, `Plugin version ${pluginVersion} does not match ${manifest.plugin.version}`)
-    check(version === manifest.cli.version, `CLI version ${version} does not match ${manifest.cli.version}`)
-    check(expected === manifest.cli.sha256, "Plugin CLI checksums do not match the supplied CLI distribution")
-    const declared = inspected.driverClasspath.map((entry) => entry.path).sort()
-    const supplied = manifest.driver.classpath.map((entry) => entry.path).sort()
-    check(declared.join("\n") === supplied.join("\n"), "Plugin module classpath does not match the supplied driver classpath")
+    requirePackage(
+      pluginVersion === manifest.plugin.version,
+      `Plugin version ${pluginVersion} does not match ${manifest.plugin.version}`,
+    )
+    requirePackage(version === manifest.cli.version, `CLI version ${version} does not match ${manifest.cli.version}`)
+    requirePackage(expected === manifest.cli.sha256, "Plugin CLI checksums do not match the supplied CLI distribution")
+    verifyDriverClasspath(manifest, inspected.driverClasspath)
   }
   const { archive, archiveSha } = await acquireCore(version, platform, expected, coreArchive)
   const cliRoot = resolve(layout.system, "kilo/cli")
@@ -357,7 +376,10 @@ async function installPlugin(zipPath: string, coreArchive?: string, manifest?: L
   check(actualVersion === version, `Unexpected Core version: ${actualVersion} (expected ${version})`)
   const binarySha = await sha256(binary)
   if (manifest) {
-    check(binarySha === manifest.cli.binarySha256, `Installed CLI binary checksum ${binarySha} does not match ${manifest.cli.binarySha256}`)
+    requirePackage(
+      binarySha === manifest.cli.binarySha256,
+      `Installed CLI binary checksum ${binarySha} does not match ${manifest.cli.binarySha256}`,
+    )
   }
 
   // Replace the packaged plugin and test-only lab plugin in the persistent IDE config.
@@ -470,16 +492,15 @@ async function loadStrictPackage(manifestPath: string) {
 
 async function verifyStrictPackage(manifestPath: string) {
   const layout = prepareIdeaConfig()
-  check(existsSync(layout.evidence), "Lab is not installed; run install --package <manifest> first")
-  check(existsSync(join(layout.plugins, "policy/lib/policy.jar")), "Lab plugin is not compiled")
+  if (!existsSync(layout.evidence)) throw new UsageError("Lab is not installed; run install --package <manifest> first")
+  if (!existsSync(join(layout.plugins, "policy/lib/policy.jar"))) throw new UsageError("Lab plugin is not compiled")
   const { manifest } = await loadStrictPackage(manifestPath)
   const target = targetForArch(process.arch).target
   const cliRoot = resolve(layout.system, "kilo/cli")
   const cliTarget = resolve(cliRoot, manifest.cli.version, target)
-  check(
-    cliTarget === join(cliRoot, manifest.cli.version, target) && cliTarget.startsWith(cliRoot + "/"),
-    `Core cache target escapes state: ${cliTarget}`,
-  )
+  if (!(cliTarget === join(cliRoot, manifest.cli.version, target) && cliTarget.startsWith(cliRoot + "/"))) {
+    throw new UsageError(`Core cache target escapes state: ${cliTarget}`)
+  }
   const binary = join(cliTarget, "bin/kilo")
   let evidence: unknown
   try {
@@ -516,9 +537,19 @@ async function packageCommand(options: Record<string, string>) {
   const coreInput = options["core-archive"] ?? process.env.KILO_CORE_ARCHIVE
   const out = resolve(options.out ?? "/output")
   mkdirSync(out, { recursive: true })
-  const inspected = await inspectPluginArchive(zipPath)
+  let inspected: PluginArchive
+  try {
+    inspected = await inspectPluginArchive(zipPath)
+  } catch (err) {
+    if (err instanceof PackageError) throw err
+    throw new PackageError(err instanceof Error ? err.message : String(err))
+  }
   const target = targetForArch(process.arch)
-  check(inspected.platform === target.target, `Plugin target ${inspected.platform} does not match host ${target.target}`)
+  requirePackage(
+    inspected.platform === target.target,
+    `Plugin target ${inspected.platform} does not match host ${target.target}`,
+  )
+  const names = packageFileNames(inspected.pluginVersion, inspected.version, target.target)
   const { archive } = await acquireCore(inspected.version, inspected.platform, inspected.expected, coreInput)
   const tmp = join(STATE, "package-cli")
   rmSync(tmp, { recursive: true, force: true })
@@ -526,11 +557,13 @@ async function packageCommand(options: Record<string, string>) {
   try {
     await must(["tar", "-xzf", archive, "-C", join(tmp, "bin")])
     const binary = join(tmp, "bin/kilo")
-    check(existsSync(binary), "Core archive did not contain bin/kilo")
+    requirePackage(existsSync(binary), "Core archive did not contain bin/kilo")
     const actualVersion = (await must([binary, "--version"], { cwd: tmp })).trim()
-    check(actualVersion === inspected.version, `Unexpected Core version: ${actualVersion} (expected ${inspected.version})`)
+    requirePackage(
+      actualVersion === inspected.version,
+      `Unexpected Core version: ${actualVersion} (expected ${inspected.version})`,
+    )
     const binarySha = await sha256(binary)
-    const names = packageFileNames(inspected.pluginVersion, inspected.version, target.target)
     const pluginOut = join(out, names.plugin)
     const cliOut = join(out, names.cli)
     copyFileSync(zipPath, pluginOut)

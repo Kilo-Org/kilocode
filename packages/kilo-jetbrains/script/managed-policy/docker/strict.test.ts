@@ -7,6 +7,7 @@ import { createLabPackage, LAB_MANIFEST, sha256Text } from "./package"
 import { containerCommand, execute, parseArgs, resolveConfig, runMounts, UsageError } from "./run"
 
 const COMMIT = "a".repeat(40)
+const ROOT = "kilo.jetbrains/lib/kilo.jetbrains-7.2.1.jar"
 const FRONTEND = "kilo.jetbrains/lib/modules/kilo.jetbrains.frontend.jar"
 const BACKEND = "kilo.jetbrains/lib/modules/kilo.jetbrains.backend.jar"
 
@@ -41,6 +42,7 @@ function manifest(target: "linux-arm64" | "linux-x64" = "linux-arm64") {
     },
     driver: {
       classpath: [
+        { path: ROOT, sha256: sha256Text("root") },
         { path: FRONTEND, sha256: sha256Text("frontend") },
         { path: BACKEND, sha256: sha256Text("backend") },
       ],

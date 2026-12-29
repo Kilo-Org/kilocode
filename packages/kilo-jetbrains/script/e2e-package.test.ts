@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -83,6 +83,34 @@ test("validates both split-mode sides and consistent hashes in the e2e manifest"
   expect(() => validateE2EPackage({ ...value, schemaVersion: 2 })).toThrow("schemaVersion")
 })
 
+test("accepts absolute Windows driver classpath paths but rejects relative separators and traversal", () => {
+  const win = "C:\\kilo\\driver.jar"
+  const value = manifest()
+  const windows = {
+    ...value,
+    driver: { ...value.driver, classpath: [{ path: win, sha256: digest("driver") }] },
+    hashes: {
+      ...value.hashes,
+      driverClasspath: { [win]: digest("driver") },
+    },
+  }
+  expect(validateE2EPackage(JSON.parse(JSON.stringify(windows)))).toEqual(windows)
+  expect(() =>
+    validateE2EPackage({
+      ...windows,
+      driver: { ...windows.driver, classpath: [{ path: "relative\\driver.jar", sha256: digest("driver") }] },
+      hashes: { ...windows.hashes, driverClasspath: { "relative\\driver.jar": digest("driver") } },
+    }),
+  ).toThrow("path is invalid")
+  expect(() =>
+    validateE2EPackage({
+      ...windows,
+      driver: { ...windows.driver, classpath: [{ path: "C:\\kilo\\..\\escape.jar", sha256: digest("driver") }] },
+      hashes: { ...windows.hashes, driverClasspath: { "C:\\kilo\\..\\escape.jar": digest("driver") } },
+    }),
+  ).toThrow("path is invalid")
+})
+
 test("rejects wrong target, corrupt artifacts and mismatched classpath before execution", async () => {
   const root = mkdtempSync(join(tmpdir(), "kilo-e2e-package-"))
   try {
@@ -116,11 +144,50 @@ test("hashes files and directories deterministically", async () => {
     writeFileSync(join(dir, "a", "x.txt"), "x")
     writeFileSync(join(dir, "b.txt"), "b")
     const first = await sha256Path(dir)
-    const second = await sha256Path(dir)
-    expect(first).toBe(second)
+    expect(first).toBe("39a2b65a804ec822017a0ef3c4cde1c8157447bcca4cd68f784013d3a2b4e749")
     expect(first).toBe(await sha256Path(dir))
+    writeFileSync(join(dir, "a", "x.txt"), "changed")
+    const changed = await sha256Path(dir)
+    expect(changed).not.toBe(first)
+    writeFileSync(join(dir, "c.txt"), "c")
+    expect(await sha256Path(dir)).not.toBe(changed)
     expect(await sha256File(join(dir, "b.txt"))).toBe(digest("b"))
     await expect(sha256Path(join(dir, "missing"))).rejects.toThrow()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("strict package rejection writes a failed driver result and exits zero", () => {
+  const root = mkdtempSync(join(tmpdir(), "kilo-e2e-driver-"))
+  try {
+    const req = join(root, "request.json")
+    const res = join(root, "result.json")
+    writeFileSync(
+      req,
+      JSON.stringify({ runId: "run-1", scenario: { id: "session.open", lane: "local", timeoutMs: 60_000 } }),
+    )
+    const proc = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "e2e-driver.ts"),
+        "--request",
+        req,
+        "--result",
+        res,
+        "--package",
+        join(root, "missing.json"),
+      ],
+      { cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe" },
+    )
+    expect(proc.exitCode).toBe(0)
+    const result = JSON.parse(readFileSync(res, "utf8")) as {
+      outcome: string
+      assertions: { name: string; detail: string }[]
+    }
+    expect(result.outcome).toBe("failed")
+    expect(result.assertions[0]?.name).toBe("driver.package")
+    expect(result.assertions[0]?.detail).toContain("strict package rejected")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

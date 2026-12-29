@@ -69,18 +69,23 @@ function filename(value: unknown, label: string) {
   return file
 }
 
+function isAbsolutePath(path: string) {
+  return path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\")
+}
+
 function map(value: unknown, label: string, validatePath: (path: string) => void, allowAbsolute = false) {
   if (!record(value)) throw new E2EPackageError(`Package manifest ${label} must be an object`)
   const entries = Object.entries(value)
   if (entries.length === 0) throw new E2EPackageError(`Package manifest ${label} must not be empty`)
   const result: Record<string, string> = {}
   for (const [path, digest] of entries) {
+    const absolute = isAbsolutePath(path)
+    const hasBackslash = path.includes("\\")
     if (
       !path ||
-      (!allowAbsolute && path.startsWith("/")) ||
-      path.includes("\\") ||
-      path.split("/").includes("..") ||
-      path.split("\\").includes("..")
+      path.split(/[\\/]/).includes("..") ||
+      (!allowAbsolute && (path.startsWith("/") || hasBackslash)) ||
+      (allowAbsolute && hasBackslash && !absolute)
     ) {
       throw new E2EPackageError(`Package manifest ${label} path is invalid: ${path}`)
     }

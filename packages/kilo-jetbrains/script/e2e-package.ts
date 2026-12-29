@@ -41,6 +41,7 @@ try {
 if (args.help) {
   console.log("Usage: bun script/e2e-package.ts [--out <dir>]")
   console.log("Builds and exports the split-mode JetBrains e2e package (plugin ZIP, CLI archive, driver classpath, target, hashes).")
+  console.log("The manifest driver.classpath references this checkout's Gradle-cache/build-output paths; keep them available or reuse the same host/paths.")
   process.exit(0)
 }
 

@@ -177,7 +177,10 @@ if (packagePath) {
   try {
     pkg = await verifyE2EPackage(resolve(packagePath))
   } catch (err) {
-    fail(`strict package rejected: ${err instanceof Error ? err.message : String(err)}`)
+    const message = `strict package rejected: ${err instanceof Error ? err.message : String(err)}`
+    console.error(`[jetbrains-e2e] ${message}`)
+    writeFallback(payload, result, message, "driver.package")
+    process.exit(0)
   }
   const java =
     process.env.KILO_E2E_JAVA ||

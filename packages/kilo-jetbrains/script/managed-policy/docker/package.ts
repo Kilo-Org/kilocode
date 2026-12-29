@@ -55,11 +55,12 @@ export class PackageError extends Error {
   }
 }
 
-const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
+const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 const SHA256 = /^[0-9a-f]{64}$/
-const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
 const FRONTEND_JAR = "kilo.jetbrains/lib/modules/kilo.jetbrains.frontend.jar"
 const BACKEND_JAR = "kilo.jetbrains/lib/modules/kilo.jetbrains.backend.jar"
+const ROOT_JAR = /^kilo\.jetbrains\/lib\/kilo\.jetbrains-.+\.jar$/
 
 export function targetForPlatform(platform: LabPlatform): LabTarget {
   if (platform === "linux/arm64") return "linux-arm64"
@@ -81,7 +82,18 @@ export function targetForArch(arch: string): { target: LabTarget; platform: LabP
   throw new PackageError(`Unsupported architecture for the JetBrains policy lab: ${arch}`)
 }
 
+export function isPackageVersion(value: unknown): value is string {
+  return typeof value === "string" && VERSION.test(value)
+}
+
 export function packageFileNames(pluginVersion: string, cliVersion: string, target: LabTarget) {
+  if (!isPackageVersion(pluginVersion)) {
+    throw new PackageError(`Invalid plugin version for package filename: ${pluginVersion}`)
+  }
+  if (!isPackageVersion(cliVersion)) {
+    throw new PackageError(`Invalid CLI version for package filename: ${cliVersion}`)
+  }
+  platformForTarget(target)
   return {
     plugin: `kilo.jetbrains-${pluginVersion}.zip`,
     cli: `kilo-${cliVersion}-${target}.tar.gz`,
@@ -121,7 +133,7 @@ function requiredString(value: unknown, label: string) {
 
 function requiredVersion(value: unknown, label: string) {
   const text = requiredString(value, label)
-  if (!VERSION.test(text)) throw new PackageError(`Invalid ${label} version in package manifest: ${text}`)
+  if (!isPackageVersion(text)) throw new PackageError(`Invalid ${label} version in package manifest: ${text}`)
   return text
 }
 
@@ -183,6 +195,9 @@ export function validateLabPackage(input: unknown): LabPackageManifest {
   }
   if (!seen.has(BACKEND_JAR)) {
     throw new PackageError(`Package manifest driver classpath is missing the backend split-mode side: ${BACKEND_JAR}`)
+  }
+  if (!classpath.some((entry) => ROOT_JAR.test(entry.path))) {
+    throw new PackageError("Package manifest driver classpath is missing the root plugin jar")
   }
 
   const expectedHashes: Record<string, string> = Object.fromEntries(classpath.map((entry) => [entry.path, entry.sha256]))
@@ -291,6 +306,17 @@ export function verifyPackageArch(manifest: LabPackageManifest, arch: string) {
     throw new PackageError(`Package target ${manifest.target} does not match host architecture ${actual.target}`)
   }
   return actual
+}
+
+export function verifyDriverClasspath(manifest: LabPackageManifest, actual: LabPackageJar[]) {
+  const declared = new Map(actual.map((entry) => [entry.path, entry.sha256]))
+  const supplied = new Map(manifest.driver.classpath.map((entry) => [entry.path, entry.sha256]))
+  if (
+    declared.size !== supplied.size ||
+    [...supplied].some(([path, digest]) => declared.get(path) !== digest)
+  ) {
+    throw new PackageError("Plugin module classpath hashes do not match the supplied driver classpath")
+  }
 }
 
 export async function verifyPluginContent(

@@ -1,6 +1,7 @@
 package ai.kilocode.e2e
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -27,6 +28,8 @@ object ArtifactVerifier {
     private val json = Json { ignoreUnknownKeys = true }
     private const val FRONTEND = "lib/modules/kilo.jetbrains.frontend.jar"
     private const val BACKEND = "lib/modules/kilo.jetbrains.backend.jar"
+    private val MODULE_PATH = Regex("^lib/(?:[A-Za-z0-9_+-][A-Za-z0-9._+-]*/)*[A-Za-z0-9_+][A-Za-z0-9._+-]*\\.jar$")
+    private val SHA256 = Regex("^[0-9a-f]{64}$")
 
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
@@ -79,6 +82,22 @@ object ArtifactVerifier {
         return dir.resolve(name).normalize()
     }
 
+    private fun moduleHashes(value: JsonObject, label: String): Map<String, String> {
+        val hashes = value.mapValues { entry ->
+            entry.value.jsonPrimitive.contentOrNull
+                ?: error("Package manifest $label hash is missing for ${entry.key}")
+        }
+        for ((path, digest) in hashes) {
+            val segments = path.split("/")
+            require(
+                MODULE_PATH.matches(path) &&
+                    segments.none { it.isEmpty() || it == "." || it == ".." },
+            ) { "Package manifest $label path is invalid: $path" }
+            require(SHA256.matches(digest)) { "Package manifest $label hash is invalid for $path" }
+        }
+        return hashes
+    }
+
     fun load(path: Path): Package {
         require(Files.isRegularFile(path)) { "Package manifest is missing: $path" }
         val root = json.parseToJsonElement(Files.readString(path)).jsonObject
@@ -103,15 +122,17 @@ object ArtifactVerifier {
         require(hashes["cliDistribution"]?.jsonPrimitive?.contentOrNull == cliSha) {
             "Package manifest CLI hashes disagree"
         }
-        val modules = plugin["modules"]?.jsonObject?.mapValues { entry ->
-            entry.value.jsonPrimitive.contentOrNull ?: error("Package manifest module hash is missing for ${entry.key}")
-        } ?: error("Package manifest is missing plugin.modules")
+        val modules = moduleHashes(
+            plugin["modules"]?.jsonObject ?: error("Package manifest is missing plugin.modules"),
+            "plugin.modules",
+        )
         require(modules.containsKey(FRONTEND) && modules.containsKey(BACKEND)) {
             "Package manifest plugin modules are missing a split-mode side ($FRONTEND, $BACKEND)"
         }
-        val declared = hashes["pluginModules"]?.jsonObject?.mapValues { entry ->
-            entry.value.jsonPrimitive.contentOrNull ?: error("Package manifest module hash is missing for ${entry.key}")
-        } ?: error("Package manifest is missing hashes.pluginModules")
+        val declared = moduleHashes(
+            hashes["pluginModules"]?.jsonObject ?: error("Package manifest is missing hashes.pluginModules"),
+            "hashes.pluginModules",
+        )
         require(declared == modules) { "Package manifest plugin module hashes disagree" }
         return Package(path, target, platform, ideVersion, pluginPath, pluginSha, cliPath, cliSha, modules)
     }
@@ -165,8 +186,14 @@ object ArtifactVerifier {
 
     fun verifyInstalled(pkg: Package, pluginRoot: Path) {
         require(Files.isDirectory(pluginRoot)) { "Installed plugin directory is missing: $pluginRoot" }
+        val root = pluginRoot.toAbsolutePath().normalize()
         for ((relative, expected) in pkg.modules) {
-            val file = pluginRoot.resolve(relative)
+            require(
+                MODULE_PATH.matches(relative) &&
+                    relative.split("/").none { it.isEmpty() || it == "." || it == ".." },
+            ) { "Package manifest plugin module path is invalid: $relative" }
+            val file = root.resolve(relative).normalize()
+            require(file.startsWith(root)) { "Installed plugin path escapes the plugin root: $relative" }
             require(Files.isRegularFile(file)) { "Installed plugin is missing $relative" }
             val actual = sha256File(file)
             require(actual == expected) {

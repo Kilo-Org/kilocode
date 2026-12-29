@@ -13,6 +13,7 @@
 
 import { manifest, run, RunError } from "../../kilo-e2e/src/index"
 import { join, resolve } from "node:path"
+import { driverCommand } from "./e2e-cell"
 
 const root = resolve(import.meta.dir, "..")
 const artifactsDir = join(root, "build", "e2e")
@@ -30,7 +31,7 @@ try {
     },
     driver: {
       id: "jetbrains-starter",
-      command: [process.execPath, join(root, "script/e2e-driver.ts")],
+      command: driverCommand(root),
     },
     artifactsDir,
     runId,

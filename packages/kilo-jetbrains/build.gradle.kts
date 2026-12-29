@@ -426,13 +426,15 @@ val uiTest by intellijPlatformTesting.testIdeUi.registering {
                 val dir = manifest.parentFile
                 val plugin = dir.resolve(((parsed["plugin"] as Map<String, Any?>)["file"] as String))
                 val cli = dir.resolve(((parsed["cli"] as Map<String, Any?>)["file"] as String))
+                val ideVersion = (parsed["ideVersion"] as? String)?.takeIf { it.isNotBlank() }
+                    ?: throw GradleException("uiTest -Pkilo.e2e.package manifest is missing ideVersion")
                 listOf(
                     "-Dkilo.e2e.request=${e2eRequest.orNull.orEmpty()}",
                     "-Dkilo.e2e.result=${e2eResult.orNull.orEmpty()}",
                     "-Dkilo.e2e.pluginArchive=${plugin.absolutePath}",
                     "-Dkilo.e2e.cliArchive=${cli.absolutePath}",
                     "-Dkilo.e2e.cliMode=${if (pinned) "released" else "repo"}",
-                    "-Dkilo.e2e.ideVersion=${libs.versions.intellij.platform.get()}",
+                    "-Dkilo.e2e.ideVersion=$ideVersion",
                     "-Dkilo.e2e.package=${manifest.absolutePath}",
                 )
             } else {
@@ -486,10 +488,21 @@ tasks.register<Test>("uiTestUnit") {
     }
 }
 
+val exportE2eRequested = gradle.startParameter.taskNames.any {
+    it == "exportE2ePackage" || it.endsWith(":exportE2ePackage")
+}
+if (exportE2eRequested) {
+    if (!e2e) throw GradleException("exportE2ePackage requires -Pkilo.e2e=true")
+    if (pinned) throw GradleException("exportE2ePackage requires -Pkilo.cli.pinned=false for the repo CLI package")
+    if (!e2ePackage.orNull.isNullOrBlank()) {
+        throw GradleException("exportE2ePackage cannot be combined with -Pkilo.e2e.package")
+    }
+}
+
 tasks.register("exportE2ePackage") {
     group = "verification"
     description = "Export split-mode plugin ZIP, CLI archive, driver classpath, target and hashes"
-    dependsOn("buildPlugin", ":backend:buildRepoCli", "compileUiTestKotlin")
+    dependsOn("buildPlugin", ":backend:buildRepoCli", ":backend:stageRepoCli", "compileUiTestKotlin")
     outputs.upToDateWhen { false }
     doLast {
         val configuredOut = providers.gradleProperty("kilo.e2e.out").orNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -509,7 +522,10 @@ tasks.register("exportE2ePackage") {
         val classpath = uiE2e.runtimeClasspath.files
             .filter { it.exists() }
             .sortedBy { it.absolutePath }
-            .map { mapOf("path" to it.absolutePath, "sha256" to sha256Path(it)) }
+            .map {
+                val path = it.absolutePath.replace('\\', '/')
+                mapOf("path" to path, "sha256" to sha256Path(it))
+            }
         val (target, platform) = hostTarget()
         val manifest = mapOf(
             "schemaVersion" to 1,
