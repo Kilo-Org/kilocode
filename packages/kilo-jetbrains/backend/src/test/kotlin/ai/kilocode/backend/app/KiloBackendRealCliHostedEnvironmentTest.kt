@@ -368,9 +368,9 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 val brief = api.visibility(orgSession, "/hosted")
                 assertEquals(SessionVisibilityStatusDto.VISIBLE, brief.status)
                 assertNotNull(brief.expiresAt)
-                assertTrue(brief.expiresAt!! > briefNow && brief.expiresAt!! <= briefNow + 2_500)
+                assertTrue(brief.expiresAt!! > briefNow && brief.expiresAt!! <= briefNow + 4_000)
                 standIn.setPolicy("fail")
-                Thread.sleep(1_500)
+                Thread.sleep((brief.expiresAt!! - System.currentTimeMillis() + 1_500).coerceAtLeast(0))
                 assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, api.visibility(orgSession, "/hosted").status)
                 standIn.setPolicy("permissive")
                 reloadPolicy(cli.port, password, workspace)
@@ -636,6 +636,8 @@ class KiloBackendRealCliHostedEnvironmentTest {
             Thread(runnable, "kilo-e2e-env-standin").apply { isDaemon = true }
         }
         private val tokens = ConcurrentHashMap<String, Claim>()
+        private val streams = ConcurrentHashMap.newKeySet<HttpExchange>()
+        @Volatile private var stopped = false
         val cloudCalls = CopyOnWriteArrayList<CloudCall>()
         val mints = CopyOnWriteArrayList<String>()
         val hostedSessionReads = CopyOnWriteArrayList<String>()
@@ -651,6 +653,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
         }
 
         fun start() {
+            stopped = false
             val created = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             created.executor = pool
             created.createContext("/", ::handle)
@@ -660,6 +663,9 @@ class KiloBackendRealCliHostedEnvironmentTest {
         }
 
         fun stop() {
+            stopped = true
+            streams.forEach { runCatching { it.close() } }
+            streams.clear()
             server?.stop(0)
             server = null
             pool.shutdownNow()
@@ -729,7 +735,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 } else {
                     "{}"
                 }
-                val maxAge = if (mode == "brief") 1 else 60
+                val maxAge = if (mode == "brief") 3 else 60
                 return json(
                     exchange, 200,
                     """{"schema_version":2,"organization_id":"$organization","revision":${policyGeneration + 1},""" +
@@ -782,6 +788,9 @@ class KiloBackendRealCliHostedEnvironmentTest {
             if (method == "GET" && path == "/kilo/session/status") {
                 if (claim == null) return json(exchange, 401, """{"error":"unauthorized"}""")
                 return json(exchange, 200, """{"${Environment.SESSION}":{"type":"idle"}}""")
+            }
+            if (method == "GET" && (path == "/kilo/event" || path == "/kilo/cloud-agent/event")) {
+                return stream(exchange, path)
             }
             if (!path.startsWith("/trpc/")) return json(exchange, 404, """{"error":"not_found"}""")
             if (claim == null) return json(exchange, 401, """{"error":"unauthorized"}""")
@@ -883,6 +892,31 @@ class KiloBackendRealCliHostedEnvironmentTest {
         private fun header(exchange: HttpExchange, name: String): String? =
             exchange.requestHeaders.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
 
+        private fun stream(exchange: HttpExchange, path: String) {
+            exchange.responseHeaders.add("content-type", "text/event-stream")
+            exchange.responseHeaders.add("cache-control", "no-cache, no-transform")
+            exchange.sendResponseHeaders(200, 0)
+            streams.add(exchange)
+            try {
+                val out = exchange.responseBody
+                out.write(": $path open\n\n".toByteArray())
+                if (path == "/kilo/event") out.write("data: ${Environment.FENCE}\n\n".toByteArray())
+                out.flush()
+                while (!stopped) {
+                    Thread.sleep(200)
+                    out.write(": $path keep-alive\n\n".toByteArray())
+                    out.flush()
+                }
+            } catch (err: java.io.IOException) {
+                if (!stopped) hostedSessionReads.add("sse closed: ${err.javaClass.simpleName}")
+            } catch (err: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                streams.remove(exchange)
+                runCatching { exchange.close() }
+            }
+        }
+
         private fun json(exchange: HttpExchange, status: Int, body: String, headers: Map<String, String> = emptyMap()) {
             headers.forEach { exchange.responseHeaders.add(it.key, it.value) }
             exchange.responseHeaders.add("content-type", "application/json")
@@ -954,6 +988,8 @@ class KiloBackendRealCliHostedEnvironmentTest {
         const val WORKSPACE = "worktree_55555555-5555-4555-8555-555555555555"
         const val SESSION = "ses_00000000000000000000000001"
         const val PERSONAL_SESSION = "ses_00000000000000000000000002"
+        const val FENCE =
+            """{"payload":{"type":"kilo.native.fence","properties":{"fence":3,"generation":2,"snapshotComplete":true}}}"""
     }
 
     private fun HostedWorkspaceEnvironmentSelectionDto.revision(): JsonObject = Json.parseToJsonElement(

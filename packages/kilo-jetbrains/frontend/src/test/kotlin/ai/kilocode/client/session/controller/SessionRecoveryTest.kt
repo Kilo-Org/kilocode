@@ -155,10 +155,12 @@ class SessionRecoveryTest : SessionControllerTestBase() {
         assertEquals(15L, edt<Long?> { permitted.model.header.context?.tokens })
 
         rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        val before = rpc.visibilityCalls.size
         val restricted = controller(id)
         collect(restricted)
         flush()
 
+        assertTrue(rpc.visibilityCalls.drop(before).any { it.first == id })
         assertNull(edt<Double?> { restricted.model.header.cost })
         assertEquals(15L, edt<Long?> { restricted.model.header.context?.tokens })
     }

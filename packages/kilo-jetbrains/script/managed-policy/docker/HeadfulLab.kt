@@ -13,6 +13,7 @@ import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.app.Workspace
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.plugin.KiloPluginSettings
+import ai.kilocode.client.session.SessionHost
 import ai.kilocode.client.session.SessionManager
 import ai.kilocode.client.session.SessionSidePanelManager
 import ai.kilocode.client.session.SessionUi
@@ -511,6 +512,12 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 return emptyMap()
             }
             "sessionOpen" -> {
+                edt {
+                    val cached = manager() ?: return@edt
+                    val dispose = SessionHost::class.java.getDeclaredMethod("disposeSession", String::class.java)
+                    dispose.isAccessible = true
+                    dispose.invoke(cached, value)
+                }
                 open(sessions.get(value, dir))
                 return emptyMap()
             }
@@ -903,7 +910,6 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                     ?.let { event(it).also(it::update).presentation }
                 val headerPanel = views.filterIsInstance<SessionHeaderPanel>().firstOrNull()
                 val costLabel = headerPanel?.let { field(it, "cost") as? JLabel }
-                val tokensPanel = headerPanel?.let { field(it, "tokens") as? JComponent }
                 val headerBody = headerPanel?.let { field(it, "body") as? Component }
                 return mapOf(
                     "org" to service<KiloAppService>().state.value.profile?.currentOrgId.orEmpty(),
@@ -912,8 +918,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                     "state" to transcript?.stateName().orEmpty(),
                     "text" to transcript?.messageText("assistant").orEmpty(),
                     "header" to headerPanel?.text().orEmpty(),
-                    "headerExpanded" to (headerBody?.parent === headerPanel).toString(),
-                    "tokens" to tokensPanel?.text().orEmpty(),
+                    "headerExpanded" to (headerPanel != null && headerBody?.parent === headerPanel).toString(),
                     "cost" to costLabel?.text.orEmpty(),
                     "costVisible" to costLabel?.isVisible.toString(),
                     "costTip" to costLabel?.toolTipText.orEmpty(),
