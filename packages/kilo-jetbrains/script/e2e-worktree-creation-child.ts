@@ -67,6 +67,20 @@ function killTree(pid: number, signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
   return tree
 }
 
+const helpers: Array<{ name: string; proc: ReturnType<typeof Bun.spawn> }> = []
+
+async function stop(proc: ReturnType<typeof Bun.spawn>, graceMs: number, name: string) {
+  if (proc.exitCode != null) return
+  killTree(proc.pid)
+  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(graceMs).then(() => false)])
+  if (exited || proc.exitCode != null) return
+  killTree(proc.pid, "SIGKILL")
+  const killed = await Promise.race([proc.exited.then(() => true), Bun.sleep(2_000).then(() => false)])
+  if (!killed && proc.exitCode == null) {
+    console.warn(`[worktree-child] ${name} (${proc.pid}) did not exit after SIGKILL`)
+  }
+}
+
 function cmd(args: string[], cwd: string, env?: Record<string, string>) {
   const proc = Bun.spawnSync(args, { cwd, env, stdout: "pipe", stderr: "pipe" })
   return {
@@ -461,7 +475,7 @@ async function startDesktop() {
     XDG_RUNTIME_DIR: runDir,
     DBUS_SESSION_BUS_ADDRESS: bus,
   }
-  Bun.spawn(
+  const vnc = Bun.spawn(
     [
       "Xtigervnc",
       display,
@@ -483,18 +497,21 @@ async function startDesktop() {
     ],
     { env, stdout: "ignore", stderr: "ignore" },
   )
+  helpers.push({ name: "Xtigervnc", proc: vnc })
   const deadline = Date.now() + 20_000
   while (Date.now() < deadline) {
     if (run(["xdpyinfo", "-display", display], { env, timeout: 5000 }).code === 0) break
     await Bun.sleep(100)
   }
   if (Date.now() >= deadline) throw new Error("Virtual display did not start")
-  Bun.spawn(["dbus-daemon", "--session", "--nofork", "--nopidfile", `--address=${bus}`], {
+  const busProc = Bun.spawn(["dbus-daemon", "--session", "--nofork", "--nopidfile", `--address=${bus}`], {
     env,
     stdout: "ignore",
     stderr: "ignore",
   })
-  Bun.spawn(["openbox", "--sm-disable"], { env, stdout: "ignore", stderr: "ignore" })
+  helpers.push({ name: "dbus-daemon", proc: busProc })
+  const wm = Bun.spawn(["openbox", "--sm-disable"], { env, stdout: "ignore", stderr: "ignore" })
+  helpers.push({ name: "openbox", proc: wm })
   await Bun.sleep(300)
   return env
 }
@@ -889,10 +906,19 @@ try {
   childExit = 1
 } finally {
   try {
-    if (ide?.pid) killTree(ide.pid)
+    if (ide) await stop(ide, TERM_GRACE, "IDE")
   } catch (err) {
-    console.warn(`[worktree-child] IDE kill failed: ${err}`)
+    console.warn(`[worktree-child] IDE stop failed: ${err instanceof Error ? err.message : String(err)}`)
   }
-  server.stop(true)
+  for (const helper of helpers.reverse()) {
+    try {
+      await stop(helper.proc, 3_000, helper.name)
+    } catch (err) {
+      console.warn(`[worktree-child] ${helper.name} stop failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  await server.stop(true).catch((err) => {
+    console.warn(`[worktree-child] fixture server stop failed: ${err instanceof Error ? err.message : String(err)}`)
+  })
   process.exit(childExit)
 }

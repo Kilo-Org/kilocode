@@ -1098,7 +1098,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             val path = view.getPathForRow(index) ?: return@mapNotNull null
             val leaf = path.lastPathComponent
             val key = entryKey(leaf) ?: return@mapNotNull null
-            val title = runCatching { invokeMethod(leaf, "getTitle") as? String }.getOrNull().orEmpty()
+            val title = leaf.toString()
             "${path.pathCount - 1}|${view.isExpanded(path)}|$key|$title"
         }
         val rows = worktreeRows(panel).joinToString("\n") { "${it.path}|${it.id}|${it.branch}|${it.main}" }

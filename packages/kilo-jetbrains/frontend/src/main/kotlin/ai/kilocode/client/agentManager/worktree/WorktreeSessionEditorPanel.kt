@@ -128,6 +128,7 @@ internal class WorktreeSessionEditorPanel @RequiresEdt constructor(
     }
 
     override fun onShown() {
+        manager.retryStartIfNeeded()
         project?.service<WorktreeStatusService>()?.refreshStats()
         project?.service<WorktreeStatusService>()?.refreshPr()
     }

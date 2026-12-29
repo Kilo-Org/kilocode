@@ -113,6 +113,7 @@ open class WorktreeSessionEditorManager(
     private var adopted = false
     private var adopting = false
     private var startedOnce = false
+    private var starting = false
     private val refresh: () -> Unit = {
         if (startedOnce && baseResolved && currentUi()?.replaceable() != false) restoreSessions(true)
     }
@@ -140,8 +141,9 @@ open class WorktreeSessionEditorManager(
     }
 
     @RequiresEdt
-    fun start() {
+    open fun start() {
         startedOnce = true
+        if (starting) return
         if (baseResolved) {
             startSessions()
             return
@@ -150,6 +152,7 @@ open class WorktreeSessionEditorManager(
         // when it lands, and that is what this call would have done itself.
         if (resolving) return
         resolving = true
+        starting = true
         cs.launch {
             val resolved = runCatching { resolveBase(worktree.directory) }.getOrDefault(false)
             edt({ !Disposer.isDisposed(this@WorktreeSessionEditorManager) }) {
@@ -161,11 +164,27 @@ open class WorktreeSessionEditorManager(
         }
     }
 
+    /**
+     * Retries a startup that failed while the editor was still in the background. A live session
+     * means startup succeeded (or the user already opened another one), and an in-flight reload,
+     * lookup, or creation is left alone.
+     */
+    @RequiresEdt
+    open fun retryStartIfNeeded() {
+        if (!startedOnce || starting || pending) return
+        if (currentUi()?.id != null) return
+        start()
+    }
+
     @RequiresEdt
     private fun startSessions() {
+        starting = true
         val ui = currentUi()
         val id = ui?.id
-        val restore: (Boolean) -> Unit = { listed -> if (accepts(ui, id)) restoreSessions(listed) }
+        val restore: (Boolean) -> Unit = { listed ->
+            starting = false
+            if (accepts(ui, id)) restoreSessions(listed)
+        }
         list.reload(failed = { restore(false) }) { restore(true) }
     }
 
@@ -183,7 +202,9 @@ open class WorktreeSessionEditorManager(
         val ui = currentUi()
         val id = ui?.id
         // Root-only lists can omit a live session. Verify it before trusting the persisted binding.
+        starting = true
         list.get(saved) { result ->
+            starting = false
             if (!accepts(ui, id)) return@get
             val dto = result.getOrElse {
                 if (currentUi() == null) showBlank()

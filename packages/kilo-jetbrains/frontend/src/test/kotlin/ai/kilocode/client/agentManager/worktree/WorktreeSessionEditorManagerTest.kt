@@ -897,6 +897,46 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         assertEquals("initial prompt", rpc.prompts.single().third.parts.first().text)
     }
 
+    fun `test failed hidden startup retries when the editor is shown`() {
+        queue()
+        rpc.listThrows = IllegalStateException("list unavailable")
+        val manager = manager()
+        edt { manager.start() }
+        flush()
+        assertTrue(rpc.prompts.isEmpty())
+
+        rpc.listThrows = null
+        edt { manager.retryStartIfNeeded() }
+        waitUntil { rpc.prompts.size == 1 }
+        assertEquals("initial prompt", rpc.prompts.single().third.parts.first().text)
+    }
+
+    fun `test failed first session creation retries on show`() {
+        queue()
+        rpc.createThrows = IllegalStateException("create unavailable")
+        val manager = manager()
+        edt { manager.start() }
+        flush()
+        assertTrue(rpc.prompts.isEmpty())
+
+        rpc.createThrows = null
+        edt { manager.retryStartIfNeeded() }
+        waitUntil { rpc.prompts.size == 1 }
+    }
+
+    fun `test retry start ignores a live session`() {
+        rpc.listed += session("ses_1", 1.0)
+        val manager = manager()
+        edt { manager.start() }
+        flush()
+        val lists = rpc.lists.size
+
+        edt { manager.retryStartIfNeeded() }
+        flush()
+
+        assertEquals(lists, rpc.lists.size)
+    }
+
     fun `test editor opening failure retains prompt for reopen`() {
         queue()
         var fail = true
