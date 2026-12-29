@@ -118,7 +118,7 @@ export type PolicyShell = {
   commands: readonly string[]
   uncertain: boolean
   name?: string
-} & ({ kind: "bash" | "zsh" | "unsupported" } | { kind: "powershell"; edition: Edition })
+} & ({ kind: "bash" | "dash" | "ksh" | "sh" | "zsh" | "unsupported" } | { kind: "powershell"; edition: Edition })
 export type PolicyDenial =
   | { reason: "rule" | "fallback"; subject: "command" | "tool" }
   | { reason: "shell"; subject: "shell" }

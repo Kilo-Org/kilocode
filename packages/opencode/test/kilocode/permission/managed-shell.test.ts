@@ -7,6 +7,7 @@ import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { mkdir, symlink } from "node:fs/promises"
+import { existsSync } from "node:fs"
 import path from "node:path"
 import { Agent } from "@/agent/agent"
 import { Config } from "@/config/config"
@@ -25,7 +26,9 @@ import { testEffect } from "../../lib/effect"
 const shells = {
   bash: { kind: "bash", name: "bash" },
   zsh: { kind: "zsh", name: "zsh" },
-  sh: { kind: "unsupported", name: "sh" },
+  sh: { kind: "sh", name: "sh" },
+  dash: { kind: "dash", name: "dash" },
+  ksh: { kind: "ksh", name: "ksh" },
   pwsh: { kind: "powershell", name: "pwsh", edition: process.platform === "win32" ? "windows" : "unix" },
   powershell: {
     kind: "powershell",
@@ -68,7 +71,66 @@ const cases = [
     uncertain: true,
   },
   { shell: "pwsh", script: "SAJB task", commands: ["SAJB task"], uncertain: true },
-  { shell: "sh", script: "printf ready", commands: [], uncertain: true },
+  { shell: "sh", script: "printf ready", commands: ["printf ready"], uncertain: false },
+  { shell: "dash", script: "printf ready | grep ready", commands: ["printf ready", "grep ready"], uncertain: false },
+  { shell: "ksh", script: "print -r -- ok | grep ok", commands: ["print -r -- ok", "grep ok"], uncertain: false },
+  { shell: "dash", script: "((echo nested))", commands: [], uncertain: true },
+  { shell: "ksh", script: "((value = 1)); print -r -- ok", commands: ["print -r -- ok"], uncertain: true },
+  { shell: "dash", script: "echo ok <<< nested", commands: ["echo ok"], uncertain: true },
+  {
+    shell: "dash",
+    script: "cat <(echo nested)",
+    commands: ["echo nested", "cat <(echo nested)"],
+    uncertain: true,
+  },
+  {
+    shell: "ksh",
+    script: "typeset -i count=1; print $count",
+    commands: ["typeset -i count=1", "print $count"],
+    uncertain: true,
+  },
+  { shell: "ksh", script: "print ok |& cat", commands: ["print ok", "cat"], uncertain: true },
+  {
+    shell: "dash",
+    script: "time -p git diff --stat",
+    commands: ["time -p git diff --stat", "git diff --stat"],
+    uncertain: true,
+  },
+  {
+    shell: "ksh",
+    script: "env LANG=C git diff --stat",
+    commands: ["env LANG=C git diff --stat", "git diff --stat"],
+    uncertain: true,
+  },
+  {
+    shell: "sh",
+    script: "command -p git diff --stat",
+    commands: ["command -p git diff --stat", "git diff --stat"],
+    uncertain: true,
+  },
+  {
+    shell: "bash",
+    script: "time -p git diff --stat",
+    commands: ["time -p git diff --stat", "git diff --stat"],
+    uncertain: true,
+  },
+  {
+    shell: "bash",
+    script: "env LANG=C git diff --stat",
+    commands: ["env LANG=C git diff --stat", "git diff --stat"],
+    uncertain: true,
+  },
+  {
+    shell: "bash",
+    script: "coproc git diff --stat",
+    commands: ["coproc git diff --stat", "git diff --stat"],
+    uncertain: true,
+  },
+  { shell: "dash", script: "export VALUE=ok", commands: ["export VALUE=ok"], uncertain: true },
+  { shell: "ksh", script: "unset VALUE", commands: ["unset VALUE"], uncertain: true },
+  { shell: "sh", script: "sh -c 'echo ok'", commands: ["sh -c 'echo ok'"], uncertain: true },
+  { shell: "bash", script: "bash -c 'echo ok'", commands: ["bash -c 'echo ok'"], uncertain: true },
+  { shell: "dash", script: "set -e; echo ok", commands: ["set -e", "echo ok"], uncertain: true },
   {
     shell: "zsh",
     script: "git status && print -r -- ok | grep ok",
@@ -92,12 +154,26 @@ test.each([...cases])(
 
 test.each([
   ["bash", "printf ready > ../note.txt"],
+  ["dash", "printf ready > ../note.txt"],
+  ["ksh", "print ready > ../note.txt"],
+  ["sh", "printf ready > ../note.txt"],
   ["pwsh", "Write-Output ready > ../note.txt"],
   ["/bin/zsh", "print ready >! ../note.txt"],
 ])("retains a static file destination independently: %s", async (shell, script) => {
   const scan = await Effect.runPromise(classifyShell(script, shell))
   expect([...scan.paths]).toEqual(["../note.txt"])
   expect(scan.managedShell.uncertain).toBe(true)
+})
+
+test.each([
+  ["dash", "cat ../outside.txt", false, ["../outside.txt"]],
+  ["ksh", "env LANG=C cat ../outside.txt", true, ["../outside.txt"]],
+  ["sh", "command cat '../a b'", true, ["../a b"]],
+  ["bash", "coproc cat '../a b'", true, ["../a b"]],
+] as const)("keeps wrapped %s file operands for external-directory checks", async (shell, script, uncertain, paths) => {
+  const scan = await Effect.runPromise(classifyShell(script, shell))
+  expect(scan.managedShell.uncertain).toBe(uncertain)
+  expect([...scan.paths]).toEqual([...paths])
 })
 
 test.each([
@@ -151,6 +227,13 @@ function context(asks: Request[], events: string[]) {
 const bash = Bun.which("bash") ?? Shell.gitbash()
 const pwsh = Bun.which("pwsh") ?? Bun.which("powershell") ?? undefined
 const zsh = process.platform === "darwin" ? "/bin/zsh" : (Bun.which("zsh") ?? undefined)
+const unixShell = (name: string) =>
+  process.platform === "win32"
+    ? undefined
+    : (Bun.which(name) ?? (existsSync(`/bin/${name}`) ? `/bin/${name}` : undefined))
+const sh = unixShell("sh")
+const dash = unixShell("dash")
+const ksh = unixShell("ksh")
 
 it.instance("keeps directory checks and the PowerShell interpreter in managed skill batches", () =>
   Effect.gen(function* () {
@@ -252,7 +335,10 @@ for (const name of process.platform === "win32" ? ["pwsh", "powershell"] : ["pws
 
 for (const [shell, kind, script] of [
   [bash, "bash", "printf approved > marker.txt"],
+  [dash, "dash", "printf approved > marker.txt"],
+  [ksh, "ksh", "printf approved > marker.txt"],
   [pwsh, "powershell", "Write-Output approved > marker.txt"],
+  [sh, "sh", "printf approved > marker.txt"],
   [zsh, "zsh", "print -r -- ${(L):-APPROVED} >! marker.txt"],
 ] as const) {
   const run = shell ? it.instance : it.instance.skip

@@ -5,7 +5,7 @@ import type { Node } from "web-tree-sitter"
 
 const UNIX = new Set(["program", "list", "pipeline", "redirected_statement"])
 const PS = new Set(["program", "statement_list", "empty_statement", "pipeline", "pipeline_chain"])
-const PRECOMMAND = new Set(["-", "builtin", "command", "env", "exec", "nocorrect", "noglob", "time"])
+const PRECOMMAND = new Set(["-", "builtin", "command", "coproc", "env", "exec", "nocorrect", "noglob", "time"])
 const ENV_OPERAND = /^-(?:[i0v]*[aCuP]|-(?:argv0|chdir|unset))$/
 const ENV_SPLIT = /^(?:-[i0v]*S(.+)?|--split-string(?:=(.*))?)$/s
 const ESCAPES: Record<string, string> = { f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", _: " " }
@@ -90,7 +90,11 @@ function split(input: string) {
 
 export function interpreter(shell: string) {
   const name = Shell.name(shell)
-  if (!Shell.ps(shell)) return { kind: name === "bash" || name === "zsh" ? name : "unsupported", name } as const
+  if (!Shell.ps(shell)) {
+    const kind =
+      name === "bash" || name === "dash" || name === "ksh" || name === "sh" || name === "zsh" ? name : "unsupported"
+    return { kind, name } as const
+  }
   return {
     kind: "powershell",
     name,
@@ -188,7 +192,6 @@ export function classify(
   function record(name: string, args: Word[]) {
     commands.add([name, ...args.map((arg) => arg.text)].join(" "))
     if ((zsh && name.includes("/")) || /^(?:[./]+[\\/]|[A-Za-z]:[\\/]|[\\/])/.test(name)) paths.add(name)
-    if (!zsh) return
     if (DYNAMIC.has(name) || INTERPRETER.test(name)) uncertain = true
 
     // Precommands are ordinary words in this grammar. Keep the target's denial
@@ -240,7 +243,7 @@ export function classify(
       target = posix.basename(next)
     }
 
-    // Background launches do not run the foreground file argument scan.
+    // Wrapped file arguments still contribute to external-directory checks.
     if (!files.has(target)) return
     for (const arg of args.slice(i)) {
       const file = arg.value
@@ -316,7 +319,7 @@ export function classify(
   function visit(node: Node) {
     if (node.type === "comment") return
     if (node.type === "command") return command(node)
-    if (zsh && (node.type === "declaration_command" || node.type === "unset_command")) {
+    if (!ps && (node.type === "declaration_command" || node.type === "unset_command")) {
       const words = node.children.map((child) => child && (literal(child, runtime.kind) ?? child.text))
       commands.add(words.join(" "))
     }

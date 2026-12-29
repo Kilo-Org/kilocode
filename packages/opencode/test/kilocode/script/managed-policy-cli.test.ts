@@ -32,7 +32,7 @@ describe("CLI/TUI managed-policy argument parsing", () => {
     ).toEqual({
       help: false,
       list: false,
-      zsh: true,
+      shell: "zsh",
       noBuild: true,
       artifacts: "out",
       platform: "linux/amd64",
@@ -44,13 +44,16 @@ describe("CLI/TUI managed-policy argument parsing", () => {
     expect(parseArgs(["--list", "--artifacts=artifacts", "--platform=linux/arm64", "CFG"])).toEqual({
       help: false,
       list: true,
-      zsh: false,
+      shell: "bash",
       noBuild: false,
       artifacts: "artifacts",
       platform: "linux/arm64",
       selectors: ["CFG"],
     })
-    expect(parseArgs(["-h"])).toEqual({ help: true, list: false, zsh: false, noBuild: false, selectors: [] })
+    expect(parseArgs(["-h"])).toEqual({ help: true, list: false, shell: "bash", noBuild: false, selectors: [] })
+    for (const shell of ["sh", "dash", "ksh"] as const) {
+      expect(parseArgs([`--${shell}`, "--list"])).toMatchObject({ shell, list: true })
+    }
   })
 
   test("rejects unknown options and missing flag values", () => {
@@ -98,32 +101,35 @@ describe("CLI/TUI managed-policy argument parsing", () => {
   })
 
   test("uses shared catalog and selector semantics for list and run selections", () => {
-    expect(chosenSelectors({ selectors: [], zsh: false })).toEqual([])
-    expect(chosenSelectors({ selectors: ["SHELL,BIN-04-"], zsh: false })).toEqual(["SHELL", "BIN-04-"])
-    expect(chosenSelectors({ selectors: [], zsh: true })).toEqual([...ZSH_SCENARIO_SELECTORS])
+    expect(chosenSelectors({ selectors: [], shell: "bash" })).toEqual([])
+    expect(chosenSelectors({ selectors: ["SHELL,BIN-04-"], shell: "bash" })).toEqual(["SHELL", "BIN-04-"])
+    for (const shell of ["zsh", "sh", "dash", "ksh"] as const) {
+      expect(chosenSelectors({ selectors: [], shell })).toEqual([...ZSH_SCENARIO_SELECTORS])
+      const selection = resolveSelection({ selectors: [], shell })
+      expect(selection).toHaveLength(11)
+      expect(selection.map((row) => row.id)).toEqual(
+        listManagedPolicyScenarios(ZSH_SCENARIO_SELECTORS).map((row) => row.id),
+      )
+      expect(resolveSelection({ selectors: ["SHELL"], shell }).every((row) => row.group === "SHELL")).toBe(true)
+      expect(() => chosenSelectors({ selectors: ["SHELL", "  "], shell })).toThrow("empty token")
+      expect(() => resolveSelection({ selectors: [""], shell })).toThrow(UsageError)
+      expect(() => chosenSelectors({ selectors: ["SHELL,,BIN"], shell })).toThrow(UsageError)
+    }
 
-    const all = resolveSelection({ selectors: [], zsh: false })
+    const all = resolveSelection({ selectors: [], shell: "bash" })
     expect(all).toHaveLength(106)
 
-    const zsh = resolveSelection({ selectors: [], zsh: true })
-    expect(zsh).toHaveLength(11)
-    expect(zsh.map((row) => row.id)).toEqual(listManagedPolicyScenarios(ZSH_SCENARIO_SELECTORS).map((row) => row.id))
-
-    expect(resolveSelection({ selectors: ["BIN-01-neutral"], zsh: false }).map((row) => row.id)).toEqual([
+    expect(resolveSelection({ selectors: ["BIN-01-neutral"], shell: "bash" }).map((row) => row.id)).toEqual([
       "BIN-01-neutral",
     ])
-    const cfg = resolveSelection({ selectors: ["CFG"], zsh: false })
+    const cfg = resolveSelection({ selectors: ["CFG"], shell: "bash" })
     expect(cfg).toHaveLength(18)
     expect(cfg.every((row) => row.group === "CFG")).toBe(true)
-    expect(resolveSelection({ selectors: ["BIN-04-"], zsh: false }).map((row) => row.id)).toEqual(["BIN-04-ask"])
-    expect(resolveSelection({ selectors: ["SHELL"], zsh: true }).every((row) => row.group === "SHELL")).toBe(true)
+    expect(resolveSelection({ selectors: ["BIN-04-"], shell: "bash" }).map((row) => row.id)).toEqual(["BIN-04-ask"])
 
-    expect(() => resolveSelection({ selectors: ["nope"], zsh: false })).toThrow(UsageError)
-    expect(() => resolveSelection({ selectors: ["BIN-04"], zsh: false })).toThrow("Unknown scenario selector")
-    expect(() => chosenSelectors({ selectors: ["SHELL,,BIN"], zsh: false })).toThrow(UsageError)
-    expect(() => chosenSelectors({ selectors: [""], zsh: false })).toThrow(UsageError)
-    expect(() => chosenSelectors({ selectors: ["SHELL", "  "], zsh: true })).toThrow("empty token")
-    expect(() => resolveSelection({ selectors: [""], zsh: true })).toThrow(UsageError)
+    expect(() => resolveSelection({ selectors: ["nope"], shell: "bash" })).toThrow(UsageError)
+    expect(() => resolveSelection({ selectors: ["BIN-04"], shell: "bash" })).toThrow("Unknown scenario selector")
+    expect(() => chosenSelectors({ selectors: [""], shell: "bash" })).toThrow(UsageError)
   })
 
   test("advertises the root command, flags, and exit codes in usage", () => {
@@ -133,6 +139,9 @@ describe("CLI/TUI managed-policy argument parsing", () => {
       "bun script/kilocode/managed-policy/run.ts",
       "--list",
       "--zsh",
+      "--sh",
+      "--dash",
+      "--ksh",
       "--no-build",
       "--artifacts",
       "--platform",
@@ -179,7 +188,7 @@ describe("CLI/TUI shared Docker container options", () => {
     target: { arch: "arm64" as const, target: "linux-arm64" as const, platform: "linux/arm64" as const },
     image: "kilo-tui-policy-lab:local",
     name: "kilo-tui-policy-demo",
-    zsh: false,
+    shell: "bash" as const,
     selectors: ["BIN-01-neutral", "CFG-01-byok"],
     binarySha: "a".repeat(64),
     commit: "b".repeat(40),
@@ -230,8 +239,10 @@ describe("CLI/TUI shared Docker container options", () => {
     )
     expect(rootless).not.toContain("--user")
 
-    const zsh = containerOptions({ ...base(), zsh: true, commit: null })
-    expect(zsh.env?.KILO_MODE).toBe("zsh")
-    expect(zsh.env?.KILO_COMMIT).toBeUndefined()
+    for (const shell of ["zsh", "sh", "dash", "ksh"] as const) {
+      const mode = containerOptions({ ...base(), shell, commit: null })
+      expect(mode.env?.KILO_MODE).toBe(shell)
+      expect(mode.env?.KILO_COMMIT).toBeUndefined()
+    }
   })
 })

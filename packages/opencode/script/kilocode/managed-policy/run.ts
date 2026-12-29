@@ -21,7 +21,7 @@ import {
   managedPolicyExitCode,
   type ManagedPolicyReport,
 } from "@kilocode/kilo-e2e/managed-policy/report"
-import { fallbackTuiCases, finalizeTuiReport, scanTuiArtifacts, type TuiReportInput } from "./report"
+import { fallbackTuiCases, finalizeTuiReport, scanTuiArtifacts, type ShellMode, type TuiReportInput } from "./report"
 
 const dir = import.meta.dir
 const packageRoot = resolve(dir, "../../..")
@@ -46,7 +46,7 @@ class SetupError extends Error {
 export type Options = {
   help: boolean
   list: boolean
-  zsh: boolean
+  shell: ShellMode
   noBuild: boolean
   artifacts?: string
   platform?: string
@@ -59,8 +59,9 @@ export function usage() {
     "       bun script/kilocode/managed-policy/run.ts [options] [-- selectors...]",
     "",
     "Options:",
-    "  --list             List matching scenario IDs and exit (106 Bash cases by default; 11 with --zsh)",
-    "  --zsh              Run the 11-case zsh group when no selectors are given (SHELL, BIN-04-, CFG-16-, RL-01-)",
+    "  --list             List matching scenario IDs and exit (106 Bash cases by default; 11 with a shell option)",
+    "  --zsh, --sh, --dash, --ksh  Run the 11-case shell group with that interpreter when no selectors are given",
+    "                     (SHELL, BIN-04-, CFG-16-, RL-01-)",
     "  --no-build         Reuse the existing dist/@kilocode/cli-<target>/bin/kilo",
     "  --artifacts <dir>  Store run artifacts under <dir>/policy-<id> (default: packages/opencode/.artifacts)",
     "  --platform <value> Linux target: linux/arm64|linux/amd64 (also linux-arm64|linux-x64, arm64|x64)",
@@ -77,7 +78,7 @@ export function usage() {
 }
 
 export function parseArgs(argv: string[]): Options {
-  const options: Options = { help: false, list: false, zsh: false, noBuild: false, selectors: [] }
+  const options: Options = { help: false, list: false, shell: "bash", noBuild: false, selectors: [] }
   let passthrough = false
   for (let index = 0; index < argv.length; index++) {
     const arg = argv.at(index)
@@ -98,8 +99,8 @@ export function parseArgs(argv: string[]): Options {
       options.list = true
       continue
     }
-    if (arg === "--zsh") {
-      options.zsh = true
+    if (arg === "--zsh" || arg === "--sh" || arg === "--dash" || arg === "--ksh") {
+      options.shell = arg.slice(2) as ShellMode
       continue
     }
     if (arg === "--no-build") {
@@ -140,7 +141,7 @@ export function platformTarget(value: string | undefined): DockerTarget {
   throw new UsageError(`Unsupported --platform value "${value}". Use linux/arm64 or linux/amd64.`)
 }
 
-export function chosenSelectors(options: Pick<Options, "selectors" | "zsh">): string[] {
+export function chosenSelectors(options: Pick<Options, "selectors" | "shell">): string[] {
   if (options.selectors.some((selector) => !selector.trim())) {
     throw new UsageError("Scenario selector contains an empty token")
   }
@@ -151,10 +152,10 @@ export function chosenSelectors(options: Pick<Options, "selectors" | "zsh">): st
     throw new UsageError(error instanceof Error ? error.message : String(error))
   }
   if (tokens.length) return tokens
-  return options.zsh ? [...ZSH_SCENARIO_SELECTORS] : []
+  return options.shell === "bash" ? [] : [...ZSH_SCENARIO_SELECTORS]
 }
 
-export function resolveSelection(options: Pick<Options, "selectors" | "zsh">): ManagedPolicyCatalogEntry[] {
+export function resolveSelection(options: Pick<Options, "selectors" | "shell">): ManagedPolicyCatalogEntry[] {
   const tokens = chosenSelectors(options)
   try {
     return listManagedPolicyScenarios(tokens)
@@ -169,7 +170,7 @@ export type ContainerOptionsInput = {
   target: DockerTarget
   image: string
   name: string
-  zsh: boolean
+  shell: ShellMode
   selectors: readonly string[]
   binarySha: string
   commit?: string | null
@@ -196,7 +197,7 @@ export function containerOptions(input: ContainerOptionsInput): ContainerRunOpti
       KILO_SEED: "/artifacts/driver/seed.js",
       KILO_ARTIFACTS: "/artifacts",
       KILO_HOST_ARTIFACTS: input.artifactDir,
-      KILO_MODE: input.zsh ? "zsh" : "bash",
+      KILO_MODE: input.shell,
       KILO_SELECTORS: input.selectors.join(","),
       KILO_STDIO_MCP_FIXTURE: "/artifacts/driver/mcp-lifecycle-stdio.js",
       KILO_BINARY_SHA: input.binarySha,
@@ -276,7 +277,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return MANAGED_POLICY_EXIT_CODES.passed
   }
   const target = platformTarget(options.platform)
-  const zsh = options.zsh
+  const shell = options.shell
   const artifactsRoot = options.artifacts ? resolve(process.cwd(), options.artifacts) : defaultArtifactsRoot
   const dockerContext = join(dir, "docker")
   const image = labImage(dockerContext)
@@ -352,7 +353,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       target,
       image,
       name: containerName,
-      zsh,
+      shell,
       selectors: chosen,
       binarySha: sha,
       commit,
@@ -361,7 +362,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       gid,
     })
     console.log(
-      `[policy-tui] running ${zsh ? "zsh" : "bash"} matrix in container ${containerName} (${chosen.length ? chosen.join(",") : "all cases"})`,
+      `[policy-tui] running ${shell} matrix in container ${containerName} (${chosen.length ? chosen.join(",") : "all cases"})`,
     )
     const startedAt = new Date().toISOString()
     const result = await runContainer(runOptions)
@@ -374,7 +375,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const artifacts = scanTuiArtifacts(artifactDir)
     const fallback: TuiReportInput = {
       run: {
-        mode: zsh ? "zsh" : "bash",
+        mode: shell,
         selectors: chosen,
         startedAt,
         finishedAt: new Date().toISOString(),

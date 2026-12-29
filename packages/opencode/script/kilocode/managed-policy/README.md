@@ -9,7 +9,7 @@ This lab is standalone. It runs locally and in CI-like Linux/macOS Docker enviro
 - Cross-builds a local Core v1 CLI binary for the container platform (`linux-arm64` on Apple Silicon, `linux-x64` on x64, or the `--platform` target) with `packages/opencode/script/build.ts --target=<target>`. `--target` is a small Kilo addition that filters the existing build matrix to one target.
 - Bundles the container driver and the stdio MCP fixture with Bun, then uses the shared `@kilocode/kilo-e2e/docker` host runner helper (`requireDocker`, `ensureDockerImage`, `containerRunArgs`, `runContainer`) to cache/build the image, mount the CLI read-only and artifacts writable, handle rootful UID/GID versus rootless/userns user mapping, forward signals, clean up, and propagate exit codes.
 - Starts one Debian-based Docker container with Xvfb (1440×900), Openbox, xterm (DejaVu Sans Mono 11, fullscreen), tmux (159×46), xdotool and scrot.
-- Runs the shared `@kilocode/kilo-e2e` managed-policy fixture and 106-case Bash + 11-case zsh scenario catalogue inside the container against the real TUI binary. Each session uses an isolated synthetic home/workspace, loopback OAuth/profile/policy/model/MCP endpoints, a fake browser opener and no production credentials or network.
+- Runs the shared `@kilocode/kilo-e2e` managed-policy fixture and 106-case Bash + 11-case shell-selection scenario catalogue inside the container against the real TUI binary. Each session uses an isolated synthetic home/workspace, loopback OAuth/profile/policy/model/MCP endpoints, a fake browser opener and no production credentials or network.
 - Drives the TUI through tmux keys, asserts on tmux screen text, and captures the full display with `scrot` for every case.
 - Writes one validated normalized `report.json` via the shared report contract (`schemaVersion`, `client`, `commit`, `platform`, provenance versions/SHA-256 digests, selector, counts, normalized cases, artifacts, cleanup) while retaining the legacy top-level `run`, `counts`, `cases[].result`, screenshot/observation fields, and artifact layout current readers use.
 
@@ -23,8 +23,11 @@ From the repository root:
 # List the shared 106-case Bash catalog without Docker or a build
 bun run e2e:cli -- --list
 
-# List the 11-case zsh group
+# List the 11-case shell group for each supported interpreter
 bun run e2e:cli -- --list --zsh
+bun run e2e:cli -- --list --sh
+bun run e2e:cli -- --list --dash
+bun run e2e:cli -- --list --ksh
 
 # Build the Linux-target CLI and run targeted Bash cases headlessly
 env -u DISPLAY bun run e2e:cli -- BIN-01-neutral CFG-01-byok
@@ -32,8 +35,11 @@ env -u DISPLAY bun run e2e:cli -- BIN-01-neutral CFG-01-byok
 # Reuse the built Linux-target CLI
 env -u DISPLAY bun run e2e:cli -- --no-build -- CFG-01-byok
 
-# The 11-case zsh group (defaults to selectors SHELL, BIN-04-, CFG-16-, RL-01-)
+# The 11-case shell group (defaults to selectors SHELL, BIN-04-, CFG-16-, RL-01-)
 env -u DISPLAY bun run e2e:cli -- --no-build --zsh
+env -u DISPLAY bun run e2e:cli -- --no-build --sh
+env -u DISPLAY bun run e2e:cli -- --no-build --dash
+env -u DISPLAY bun run e2e:cli -- --no-build --ksh
 
 # Store artifacts under a custom root (<dir>/policy-<id>)
 bun run e2e:cli -- --artifacts /tmp/policy-artifacts -- BIN-01-neutral
@@ -52,8 +58,8 @@ bun script/kilocode/managed-policy/run.ts --no-build --zsh
 
 Options:
 
-- `--list`: print matching scenario IDs in catalog order and exit without Docker or a CLI build. Defaults to the 106-case Bash catalog; with `--zsh` (and no selectors) it prints the 11-case zsh group.
-- `--zsh`: run in zsh mode. With no selectors it runs `SHELL`, `BIN-04-`, `CFG-16-`, `RL-01-` (11 cases) with `SHELL=/bin/zsh` for the TUI session.
+- `--list`: print matching scenario IDs in catalog order and exit without Docker or a CLI build. Defaults to the 106-case Bash catalog; with `--zsh`, `--sh`, `--dash` or `--ksh` (and no selectors) it prints the 11-case shell group.
+- `--zsh`, `--sh`, `--dash`, `--ksh`: run the TUI session with that shell (`/bin/zsh`, `/bin/sh`, `/bin/dash`, `/bin/ksh`). With no selectors each runs `SHELL`, `BIN-04-`, `CFG-16-`, `RL-01-` (11 cases).
 - `--no-build`: reuse `packages/opencode/dist/@kilocode/cli-<target>/bin/kilo`.
 - `--artifacts <dir>`: store this run's output under `<dir>/policy-<id>/` instead of the default `packages/opencode/.artifacts/policy-<id>/`.
 - `--platform <value>`: override the Linux build/Docker target (`linux/arm64` or `linux/amd64`; `linux-arm64`, `linux-x64`, `amd64`, `arm64`, `x64` aliases accepted).
@@ -74,7 +80,7 @@ The runner uses the shared exit codes: `0` passed or not-applicable, `1` failed/
 - **TUI surface mapping.** VS Code/JetBrains UI actions map to the real TUI surfaces: `/connect` for BYOK restrictions, `/auto-approve` and command-palette `permission.mode` for auto-approve restrictions, `/profile` for organization/profile states, `/teams` for org-switch browser challenges, `/reload` for policy reload, `/cost-alert` for CFG-06's cost alert row, `/about` for the telemetry surface check. TUI has no Settings Auto-Approve or About/Telemetry pages; CFG-08 is recorded `not_applicable` with the `/about` dialog screenshot.
 - **Readiness and assertions.** The driver waits for TUI home/ready screens and autocomplete to settle before pressing Enter, slices centered 60-column dialogs and the right-hand toast region out of tmux captures so overlay/background text never corrupts assertions, and normalizes whitespace so wrapped copy still matches.
 - **Synthetic auth.** Enrollment uses the local CLI against the loopback fixture (`account login --device`, `account select-organization <id> --device`). The needs-organization case runs a bundled copy of the same `interactivePolicy: false` local-account enrollment used by the VS Code runner.
-- **Container image.** `docker/Dockerfile` is based on `oven/bun:1.4.4-slim` and installs Xvfb, Openbox, xterm, tmux, xdotool, scrot, ImageMagick, git, Symbola/Unifont/DejaVu/Noto emoji fonts, bash and zsh. It does not need VNC, a desktop session, macOS host tooling or production credentials. The TUI scenarios use only loopback fixture endpoints; building the image and the local CLI binary still needs package/image/artifact downloads (apt packages, the base image, Bun and optional Bun/npm packages), and the host build skips bundled Bubblewrap so Zig is not required. The shared Docker helper caches the image per Docker platform, and `run.ts` keys the image tag by a digest of the `docker/` build context so Dockerfile/context changes rebuild instead of reusing a stale image. It passes the host UID/GID with `--user` on rootful daemons so bind-mounted artifacts are host-owned; on rootless or userns-remap daemons it omits `--user` and relies on the daemon's UID mapping, so artifact ownership follows that daemon's mapping.
+- **Container image.** `docker/Dockerfile` is based on `oven/bun:1.4.4-slim` and installs Xvfb, Openbox, xterm, tmux, xdotool, scrot, ImageMagick, git, Symbola/Unifont/DejaVu/Noto emoji fonts, bash, dash, ksh and zsh. It does not need VNC, a desktop session, macOS host tooling or production credentials. The TUI scenarios use only loopback fixture endpoints; building the image and the local CLI binary still needs package/image/artifact downloads (apt packages, the base image, Bun and optional Bun/npm packages), and the host build skips bundled Bubblewrap so Zig is not required. The shared Docker helper caches the image per Docker platform, and `run.ts` keys the image tag by a digest of the `docker/` build context so Dockerfile/context changes rebuild instead of reusing a stale image. It passes the host UID/GID with `--user` on rootful daemons so bind-mounted artifacts are host-owned; on rootless or userns-remap daemons it omits `--user` and relies on the daemon's UID mapping, so artifact ownership follows that daemon's mapping.
 - **Optional debugging.** The automated driver always runs headless without a host `DISPLAY` and the image installs no VNC server or noVNC; `run.ts` does not publish an X11/VNC port. For live inspection, run the container manually with additional X11/VNC tooling and publish or forward the display yourself, or inspect the per-case screenshots and screen logs written under the artifacts directory.
 - **No first-run agreement/licence.** The TUI has no IDE agreement dialog. `KILO_TELEMETRY_LEVEL=off`, autoupdate is disabled, and every session starts from a fresh synthetic home. If a real environment needs a first-run or sign-in prompt, handle it outside this lab before running the matrix.
 - **Semantic search note.** The shared fixture includes `@kilocode/kilo-indexing` but no embeddings endpoint. The driver enables `indexing.enabled: true` only for the semantic-search deny case so the tool is advertised and the permission check runs before execution; the sidebar reports embedding initialization failure (HTTP 401) after tool advertisement. Other chat sessions keep indexing disabled as in the baseline.
