@@ -192,6 +192,7 @@ export function classify(
   function record(name: string, args: Word[]) {
     commands.add([name, ...args.map((arg) => arg.text)].join(" "))
     if ((zsh && name.includes("/")) || /^(?:[./]+[\\/]|[A-Za-z]:[\\/]|[\\/])/.test(name)) paths.add(name)
+    if (ps) return
     if (DYNAMIC.has(name) || INTERPRETER.test(name)) uncertain = true
 
     // Precommands are ordinary words in this grammar. Keep the target's denial

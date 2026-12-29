@@ -599,6 +599,32 @@ describe("managed shell policy authorization", () => {
     ).toMatchObject({ ask: true })
   })
 
+  test("keeps PowerShell interpreter and precommand names out of Unix decomposition uncertainty", async () => {
+    const command = "pwsh -NoProfile -File build.ps1"
+    const { managedShell } = await scan(command, "pwsh")
+    expect(managedShell).toMatchObject({
+      kind: "powershell",
+      commands: [command],
+      uncertain: false,
+    })
+    const request = { permission: "bash", patterns: [command], managedShell }
+    expect(
+      await authorize(request, [allow([{ pattern: "pwsh *", action: "allow" }], "deny", ["powershell"])]),
+    ).toMatchObject({ ask: false, enforced: true })
+    expect(
+      await authorize(request, [allow([{ pattern: "pwsh *", action: "deny" }], "allow", ["powershell"])]),
+    ).toMatchObject({ refused: "denied" })
+
+    const wrapped = "env LANG=C pwsh -File build.ps1"
+    const scanWrapped = await scan(wrapped, "pwsh")
+    expect(scanWrapped.managedShell).toMatchObject({ commands: [wrapped], uncertain: false })
+    expect(
+      await authorize({ permission: "bash", patterns: [wrapped], managedShell: scanWrapped.managedShell }, [
+        allow([{ pattern: "env *", action: "allow" }], "deny", ["powershell"]),
+      ]),
+    ).toMatchObject({ ask: false, enforced: true })
+  })
+
   test("keeps customer All OS ask fallback plus Git and Windows Get-Content layers independent", async () => {
     const bash = (command: string) => ({ kind: "bash" as const, commands: [command], uncertain: false })
     const ps = (command: string) => ({
