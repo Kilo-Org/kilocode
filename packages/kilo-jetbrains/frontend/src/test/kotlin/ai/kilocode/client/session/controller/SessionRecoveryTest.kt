@@ -15,6 +15,7 @@ import ai.kilocode.rpc.dto.MessageWithPartsDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 import ai.kilocode.rpc.dto.PermissionRequestDto
+import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.PromptDto
 import ai.kilocode.rpc.dto.PromptPartDto
 import ai.kilocode.rpc.dto.QuestionInfoDto
@@ -25,6 +26,7 @@ import ai.kilocode.rpc.dto.SessionActivityKindDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionVisibilityDto
 import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
+import ai.kilocode.rpc.dto.TokensDto
 import com.intellij.openapi.util.Disposer
 import kotlinx.coroutines.CompletableDeferred
 
@@ -99,6 +101,87 @@ class SessionRecoveryTest : SessionControllerTestBase() {
 
         emit(ChatEventDto.Resnapshot(id, "start"))
         emit(ChatEventDto.Resnapshot(id, "complete"))
+        flush()
+
+        assertTrue(rpc.visibilityCalls.size > calls)
+    }
+
+    fun `test restored local session applies visibility decision and keeps tokens`() {
+        val id = "ses_restored"
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, config = ConfigDto(model = "kilo/gpt-5"))
+        projectRpc.state.value = workspaceReady()
+        rpc.session = session(id, title = "Restored")
+        rpc.history += MessageWithPartsDto(
+            msg("a1", id, "assistant").copy(cost = 0.42, tokens = TokensDto(200, 100, 0, 0, 0)),
+            emptyList(),
+        )
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+
+        val m = controller(id)
+        collect(m)
+        flush()
+
+        assertTrue(rpc.visibilityCalls.any { it.first == id })
+        assertNull(edt<Double?> { m.model.header.cost })
+        assertEquals(300L, edt<Long?> { m.model.header.context?.tokens })
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, expiresAt = 5_000)
+        appRpc.state.value = appRpc.state.value.copy(policy = appRpc.state.value.policy.copy(revision = 9))
+        flush()
+
+        assertEquals(0.42, edt<Double?> { m.model.header.cost })
+        assertEquals(300L, edt<Long?> { m.model.header.context?.tokens })
+    }
+
+    fun `test restored hosted session shows permitted nonzero cost and hides restriction`() {
+        val id = "hosted:kilo-cloud:worktree_one:ses_one"
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, config = ConfigDto(model = "kilo/gpt-5"))
+        projectRpc.state.value = workspaceReady()
+        rpc.session = session(id, title = "Hosted restored")
+        rpc.histories[id] = mutableListOf(
+            MessageWithPartsDto(
+                msg("a1", id, "assistant").copy(cost = 1.25, tokens = TokensDto(10, 5, 0, 0, 0)),
+                emptyList(),
+            ),
+        )
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, expiresAt = 5_000)
+
+        val permitted = controller(id)
+        collect(permitted)
+        flush()
+
+        assertTrue(rpc.visibilityCalls.any { it.first == id })
+        assertEquals(1.25, edt<Double?> { permitted.model.header.cost })
+        assertEquals(15L, edt<Long?> { permitted.model.header.context?.tokens })
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        val before = rpc.visibilityCalls.size
+        val restricted = controller(id)
+        collect(restricted)
+        flush()
+
+        assertTrue(rpc.visibilityCalls.drop(before).any { it.first == id })
+        assertNull(edt<Double?> { restricted.model.header.cost })
+        assertEquals(15L, edt<Long?> { restricted.model.header.context?.tokens })
+    }
+
+    fun `test hosted session visibility refreshes when viewer scope changes`() {
+        val id = "hosted:kilo-cloud:worktree_one:ses_one"
+        projectRpc.state.value = workspaceReady()
+        appRpc.state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            profile = ProfileDto(email = "viewer@example.com", currentOrgId = "org_a"),
+        )
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+        val m = controller(id)
+        collect(m)
+        flush()
+        val calls = rpc.visibilityCalls.size
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        appRpc.state.value = appRpc.state.value.copy(
+            profile = ProfileDto(email = "viewer@example.com", currentOrgId = "org_b"),
+        )
         flush()
 
         assertTrue(rpc.visibilityCalls.size > calls)

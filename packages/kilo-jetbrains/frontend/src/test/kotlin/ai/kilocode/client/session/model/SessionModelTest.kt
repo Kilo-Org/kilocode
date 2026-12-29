@@ -1227,6 +1227,15 @@ class SessionModelTest : BasePlatformTestCase() {
         assertEquals(300L, model.header.context?.tokens)
     }
 
+    fun `test header never shows zero dollar cost when visible`() {
+        model.setDollarsVisible(true)
+        model.model = "kilo/gpt-5"
+        model.upsertMessage(msg("a1", "assistant", cost = 0.0, tokens = TokensDto(200, 100, 0, 0, 0)))
+
+        assertNull(model.header.cost)
+        assertEquals(300L, model.header.context?.tokens)
+    }
+
     fun `test header snapshot uses last assistant tokens and model limit`() {
         model.models = listOf(ModelItem(
             id = "gpt-5",

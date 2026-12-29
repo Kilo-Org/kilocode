@@ -230,6 +230,8 @@ class SessionController(
     // DISCONNECTED -> READY on their initial connection, which history recovery already covers.
     private var lastAppStatus: KiloAppStatusDto? = null
     private var seenReady = false
+    private var lastScope: Pair<String?, String?>? = null
+    private var seenScope = false
     // Whether a READY workspace has been seen, and the previous workspace status. A later
     // non-READY -> READY edge means the CLI reconnected, so recents that failed or went stale during
     // the gap must be refetched even though they already reached a terminal state.
@@ -1490,6 +1492,10 @@ class SessionController(
                         recoverOnReconnect()
                     }
                     if (state.status == KiloAppStatusDto.READY) seenReady = true
+                    val scope = state.profile?.let { it.email to it.currentOrgId }
+                    val switched = seenScope && lastScope != scope
+                    lastScope = scope
+                    seenScope = true
                     val refreshed = model.app.policy != state.policy
                     model.app = state
                     model.version = app.version
@@ -1499,7 +1505,7 @@ class SessionController(
                     }
                     syncModelSelection()
                     syncConnectionState(refreshed)
-                    if (refreshed || prevStatus != state.status) refreshVisibility()
+                    if (refreshed || prevStatus != state.status || switched) refreshVisibility()
                     refreshAccountOverlay()
                 }
             }

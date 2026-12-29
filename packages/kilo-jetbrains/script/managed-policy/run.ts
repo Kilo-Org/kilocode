@@ -2,7 +2,16 @@
 // Requires the local unbundled buildPlugin ZIP, IntelliJ and verified pin cache. No downloads or Gradle.
 // Example: bun script/managed-policy/run.ts CFG BIN-04- RELOAD
 // Example: bun script/managed-policy/run.ts --zsh SHELL
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { join, resolve } from "node:path"
 import { get } from "node:http"
 import {
@@ -298,31 +307,130 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
     return page.title
   }
   if (id.includes("dollars") || id.includes("cost")) {
-    fixture.setScript([{ kind: "text", text: done, usage: { input: 2_000_000, output: 1_500_000 } }])
+    const usage = { input: 2_000_000, output: 1_500_000 }
+    fixture.setScript([{ kind: "text", text: done, usage }])
     await submit()
-    const ui = await wait("priced turn", terminal, 45_000)
+    let ui = await wait("priced turn", terminal, 45_000)
     const session = ui.session
-    if (page?.expect.cost === "hidden") {
-      check(ui.header, "No session header")
-      check(!dollars.test(ui.header), "Session header still shows dollar cost under hide_session_dollar_values")
-      await shot(id)
-      await refresh(initial)
-      await wait("restored positive control", (ui) => ui.session === session && dollars.test(ui.header))
-    } else {
-      check(dollars.test(ui.header), "No visible price control")
-      if (!page) {
-        await shot(`${id}-before`)
-        await refresh({ ...initial, configuration: { hide_session_dollar_values: true } })
-        await wait("cost hidden by reload", (ui) => ui.session === session && !!ui.header && !dollars.test(ui.header))
-        await shot(`${id}-hidden`)
-        await refresh(initial)
-        await wait("cost restored", (ui) => ui.session === session && dollars.test(ui.header))
-        await shot(`${id}-restored`)
-      } else {
-        await shot(id)
-      }
+    const priced = (state: State) =>
+      dollars.test(state.header) &&
+      state.costVisible === "true" &&
+      !!state.cost &&
+      state.costTip.endsWith("spent in this session")
+    const hidden = (state: State) =>
+      !!state.header &&
+      !dollars.test(state.header) &&
+      !state.cost &&
+      state.costVisible === "false" &&
+      !state.costTip &&
+      !state.costAccessible
+    const tokens = (state: State) => state.headerExpanded === "true" && /Tokens/.test(state.header)
+    const waitCost = (what: string, test: (state: State) => boolean, id = session, timeout = 20_000) =>
+      wait(what, (state) => state.session === id && test(state), timeout)
+    const settledCost = async (what: string, test: (state: State) => boolean, id = session, timeout = 20_000) => {
+      await waitCost(what, test, id, timeout)
+      await Bun.sleep(1_000)
+      return waitCost(`${what} settled`, test, id, timeout)
     }
-    return "session header cost with positive control"
+    await cmd("expandHeader")
+    ui = await wait("header expanded", (state) => state.headerExpanded === "true")
+
+    if (page?.expect.cost === "hidden") {
+      const first = await settledCost("hidden restricted header", hidden)
+      check(tokens(first), "Token counts must stay visible when session cost is hidden")
+      await shot(id)
+
+      await cmd("sessionOpen", session)
+      const restored = await settledCost("restored restricted header", (state) => hidden(state) && tokens(state))
+      check(tokens(restored), "Restored session lost token counts")
+      await shot(`${id}-restored`)
+
+      await switchPersonal(fixture, cmd, wait)
+      await cmd("sessionOpen", session)
+      const scoped = await settledCost(
+        "organization session under personal scope",
+        (state) => hidden(state) && tokens(state),
+      )
+      check(tokens(scoped), "Organization session lost token counts after scope switch")
+      await shot(`${id}-scope-personal-org`)
+
+      await cmd("open")
+      fixture.setScript([{ kind: "text", text: done, usage }])
+      await submit()
+      const personal = await wait(
+        "personal priced turn",
+        (state) => terminal(state) && state.session !== session,
+        45_000,
+      )
+      check(priced(personal), "Personal session must keep a nonzero permitted cost")
+      check(tokens(personal), "Personal session lost token counts")
+      check(personal.costAccessible === personal.costTip, "Personal session tooltip/accessibility mismatch")
+      await shot(`${id}-personal`)
+      const personalSession = personal.session
+
+      await switchOrganization(fixture, cmd, wait, "Managed Policy E2E", organizationID)
+      await cmd("sessionOpen", personalSession)
+      const personalScoped = await waitCost(
+        "personal session under organization scope",
+        (state) => priced(state) && tokens(state),
+        personalSession,
+      )
+      check(tokens(personalScoped), "Personal session lost token counts after organization scope switch")
+      await shot(`${id}-scope-personal`)
+
+      await cmd("sessionOpen", session)
+      await settledCost(
+        "organization session hidden after returning to organization",
+        (state) => hidden(state) && tokens(state),
+      )
+      await shot(`${id}-scope-org`)
+
+      await refresh(initial)
+      const permitted = await waitCost("restored positive control", (state) => priced(state) && tokens(state))
+      check(permitted.costAccessible === permitted.costTip, "Visible cost tooltip/accessibility mismatch")
+      await shot(`${id}-permitted`)
+      return "restricted hidden, restored, personal, scope-switch and positive controls"
+    }
+
+    check(priced(ui), "No visible price control")
+    check(ui.costAccessible === ui.costTip, "Visible cost tooltip/accessibility mismatch")
+    check(tokens(ui), "Visible token counts missing")
+    if (!page) {
+      await shot(`${id}-before`)
+      await refresh({ ...initial, configuration: { hide_session_dollar_values: true } })
+      const reloaded = await settledCost("cost hidden by reload", (state) => hidden(state) && tokens(state))
+      check(tokens(reloaded), "Token counts must stay visible when reload hides cost")
+      await shot(`${id}-hidden`)
+      await refresh(initial)
+      await waitCost("cost restored", (state) => priced(state) && tokens(state))
+      await shot(`${id}-restored`)
+      return "session header cost with positive control"
+    }
+    await shot(id)
+
+    await refresh({ kind: "disabled" })
+    const disabled = await waitCost("flag-off visible control", (state) => priced(state) && tokens(state))
+    check(tokens(disabled), "Flag-off policy lost token counts")
+    check(disabled.costAccessible === disabled.costTip, "Flag-off tooltip/accessibility mismatch")
+    await shot(`${id}-flag-off`)
+    await refresh(initial)
+    await waitCost("neutral control restored", (state) => priced(state) && tokens(state))
+
+    await refresh({ ...initial, maxAgeSeconds: 1 })
+    await waitCost("short-lived permitted control", (state) => priced(state) && tokens(state))
+    fixture.setPolicy({ kind: "unavailable" })
+    const expired = await settledCost(
+      "expired policy hides cost",
+      (state) => hidden(state) && tokens(state),
+      session,
+      15_000,
+    )
+    check(tokens(expired), "Expired policy lost token counts")
+    await shot(`${id}-expired`)
+    await refresh(initial)
+    await waitCost("recovered positive control", (state) => priced(state) && tokens(state))
+    await shot(`${id}-recovered`)
+    return "neutral, flag-off, expired-policy and recovery controls"
   }
   if (id.includes("unrestricted")) {
     await wait("enabled auto-approve", (ui) => ui.enabled === "true")
@@ -450,7 +558,6 @@ async function switchAccount(
     const location = fixture.authorizeBrowser(await Bun.file(fixture.browserLog).text(), page.orgSwitch!)
     const url = new URL(location)
     check(url.protocol === "http:" && url.hostname === "127.0.0.1", "Non-loopback browser challenge refused")
-    // No redirects, proxy configuration or browser process. Only Core's ephemeral callback listener.
     const result = Promise.withResolvers<number>()
     get(url, { agent: false, signal: AbortSignal.timeout(5000) }, (response) => {
       response.resume()
@@ -475,6 +582,61 @@ async function switchAccount(
   }
   await shot(`${page.id}-result`)
   return `browser ${page.orgSwitch}: notification and profile`
+}
+
+async function switchPersonal(
+  fixture: ManagedPolicyFixture,
+  cmd: Command,
+  wait: (what: string, test: (ui: State) => boolean, timeout?: number) => Promise<State>,
+) {
+  await cmd("settings", "profile")
+  await wait("personal account option", (ui) => ui.options.includes("Personal Account"))
+  await cmd("switch", "Personal Account")
+  await wait(
+    "personal account",
+    (ui) => !ui.org && ui.account === "Personal Account" && ui.policy === "personal" && !ui.notification,
+  )
+  await cmd("chat")
+}
+
+async function switchOrganization(
+  fixture: ManagedPolicyFixture,
+  cmd: Command,
+  wait: (what: string, test: (ui: State) => boolean, timeout?: number) => Promise<State>,
+  name: string,
+  org: string,
+) {
+  await cmd("settings", "profile")
+  await wait("organization option", (ui) => ui.options.includes(name))
+  const previous = existsSync(fixture.browserLog) ? readFileSync(fixture.browserLog, "utf8") : null
+  await cmd("switch", name)
+  const deadline = Date.now() + 12_000
+  let state = await cmd("inspect")
+  while (Date.now() < deadline && state.org !== org && !state.notification) {
+    await Bun.sleep(100)
+    state = await cmd("inspect")
+  }
+  if (state.notification) {
+    await wait(
+      "browser challenge log",
+      (ui) =>
+        !!ui.notification &&
+        existsSync(fixture.browserLog) &&
+        (previous === null || readFileSync(fixture.browserLog, "utf8") !== previous),
+      12_000,
+    )
+    const location = fixture.authorizeBrowser(readFileSync(fixture.browserLog, "utf8"), "approve")
+    const url = new URL(location)
+    check(url.protocol === "http:" && url.hostname === "127.0.0.1", "Non-loopback browser challenge refused")
+    const result = Promise.withResolvers<number>()
+    get(url, { agent: false, signal: AbortSignal.timeout(5000) }, (response) => {
+      response.resume()
+      result.resolve(response.statusCode ?? 0)
+    }).on("error", result.reject)
+    check((await result.promise) === 200, "Loopback browser callback rejected")
+  }
+  await wait("organization result", (ui) => !ui.notification && ui.org === org)
+  await cmd("chat")
 }
 
 const explain = (err: unknown) =>
