@@ -59,7 +59,7 @@ describe("model access controls documentation", () => {
     expect(requestRouting).not.toContain("regardless of the **Inference region** and **Allow OpenRouter** settings")
   })
 
-  it("documents policy, requirement, region, and headquarters filters, columns, and Enabled controls", () => {
+  it("documents filter names, options, tab scoping, and table columns", () => {
     const page = read()
 
     const modelsStart = page.indexOf("### Models Tab")
@@ -71,13 +71,42 @@ describe("model access controls documentation", () => {
     const models = page.slice(modelsStart, providersStart)
     const providers = page.slice(providersStart, autoStart)
 
-    expect(models).toContain("an **Enabled** column")
-    expect(models).toContain("**Policy**")
-    expect(models).toContain("**Requirement**")
-    expect(models).toContain("**Region**")
-    expect(providers).toContain("an **Enabled** column")
-    expect(providers).toContain("**Region**")
-    expect(providers).toContain("**Headquarters**")
+    expect(models).toContain("**Allowed** — a checkbox to allow or block the model.")
+    expect(models).toContain("**Model** — the model name and ID")
+    expect(models).toContain("**OpenRouter required** or **BYOK required**")
+    expect(models).toContain("**Regions** — inference-region flags")
+    expect(models).toContain("**Providers** — the number of providers offering the model.")
+    expect(models).toContain("**Enabled** — the number of enabled providers offering the model")
+    expect(models).toContain("**Show enabled only**, **No training**, **ZDR**, **Requires**, and **Region**")
+    expect(models).toContain("**All**, **OpenRouter**, **BYOK**, **OpenRouter or BYOK**, or **None**")
+    expect(models).toContain("**Not available** (**Not in United States**, **Not in European Union**, **Not in Australia**, **Not in Japan**)")
+    expect(models).toContain("**Clear filters**")
+    expect(models).not.toContain("**Policy**")
+    expect(models).not.toContain("**Requirement**")
+
+    expect(providers).toContain("**Allowed** — a checkbox to allow or block the provider.")
+    expect(providers).toContain("**Provider** — the provider name and slug")
+    expect(providers).toContain("**Headquarters** — the provider's headquarters country.")
+    expect(providers).toContain("**Models** — the number of models the provider offers.")
+    expect(providers).toContain("**Enabled** — the number of enabled models offered by the provider.")
+    expect(providers).toContain("**Show enabled only**, **No training**, **ZDR**, **Requires**, and **Headquarters**")
+    expect(providers).toContain("Filter by **Headquarters** using the multi-select list, which defaults to **All**")
+    expect(providers).toContain("**Clear filters**")
+    expect(providers).not.toContain("**Region**")
+    expect(providers).not.toContain("**Regions**")
+
+    expect(page).toContain("| **Requires** | Models & Providers |")
+    expect(page).toContain("| **No training** | Models & Providers |")
+    expect(page).toContain("| **ZDR** | Models & Providers |")
+    expect(page).toContain("| **Region** | Models |")
+    expect(page).toContain("| **Headquarters** | Providers |")
+    expect(page).toContain("| **Clear filters** | Models & Providers |")
+    expect(page).not.toContain("| **Policy** |")
+    expect(page).not.toContain("| **Requirement** |")
+
+    expect(page).toContain(
+      "appears on the **Models** listing table and inside both details dialogs when gateway settings are available; it is not shown on the **Providers** listing table.",
+    )
     expect(page).toContain(
       "A provider's details dialog lists that provider's models with an **Enabled** checkbox for each.",
     )
