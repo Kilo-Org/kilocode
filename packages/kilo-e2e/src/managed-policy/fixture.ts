@@ -149,13 +149,20 @@ function cloudExport(session: CloudSessionFixture) {
   const updated = Date.parse(session.updatedAt ?? defaultCloudUpdatedAt)
   const cloudModel = { providerID: "kilo", modelID: "kilo-auto/free" }
   const cloudPath = { cwd: "/workspace", root: "/workspace" }
-  const messages = session.messages.map((message, index) => {
+  const used = new Set(session.messages.map((entry) => entry.id))
+  let rootID = `msg_root_${session.id.replaceAll(/[^A-Za-z0-9_]/g, "_")}`
+  while (used.has(rootID)) rootID += "_"
+  const root: CloudSessionMessageFixture = { id: rootID, role: "user", text: "", time: created }
+  const entries = session.messages.some((entry) => entry.role === "user")
+    ? session.messages
+    : [root, ...session.messages]
+  const messages = entries.map((message, index) => {
     const time = message.time ?? created + index * 1000
     const parentID =
       message.parentID ??
-      session.messages.slice(0, index).findLast((entry) => entry.role === "user")?.id ??
-      session.messages.find((entry) => entry.role === "user")?.id ??
-      "msg_parent"
+      entries.slice(0, index).findLast((entry) => entry.role === "user")?.id ??
+      entries.find((entry) => entry.role === "user")?.id ??
+      rootID
     const tokens = {
       input: message.tokens?.input ?? 0,
       output: message.tokens?.output ?? 0,
@@ -202,7 +209,10 @@ function cloudExport(session: CloudSessionFixture) {
       ],
     }
   })
-  return { info: { id: session.id, title: session.title, time: { created, updated } }, messages }
+  return {
+    info: { id: session.id, slug: session.id, title: session.title, version: "1", time: { created, updated } },
+    messages,
+  }
 }
 
 function cloudTenant(session: CloudSessionFixture) {

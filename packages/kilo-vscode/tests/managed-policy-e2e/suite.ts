@@ -2266,6 +2266,7 @@ type HistoryProbeMessage = {
   sessionID?: string
   status?: string
   target?: string
+  expiresAt?: number
 }
 
 type HistoryProbe = {
@@ -2599,7 +2600,12 @@ async function installHistoryProbe(target: ChatTarget) {
     const listener = (event: MessageEvent) => {
       const data = event.data as {
         type?: string
-        data?: { currentOrgId?: string | null; current_org_id?: string | null; status?: string }
+        data?: {
+          currentOrgId?: string | null
+          current_org_id?: string | null
+          status?: string
+          expiresAt?: number
+        }
         local?: boolean
         blocked?: boolean
         source?: string
@@ -2642,6 +2648,10 @@ async function installHistoryProbe(target: ChatTarget) {
           sessionID: data.sessionID,
           status,
           target: data.source && data.sessionID ? `${data.source}:${data.sessionID}` : undefined,
+          expiresAt:
+            typeof data.data?.expiresAt === "number" && Number.isFinite(data.data.expiresAt)
+              ? data.data.expiresAt
+              : undefined,
         })
         if (next === "hidden") {
           schedule(recordHidden, 0)
@@ -2755,16 +2765,21 @@ async function waitForDollarDecision(
 
 async function findCorePids(home: string) {
   const markers = [`KILO_TEST_HOME=${home}`, `HOME=${home}`]
+  const matches = (argv: string[], env: string[]) => {
+    const base = argv.at(0)?.split(/[\\/]/).at(-1) ?? ""
+    if (!/^kilo(?:\.exe)?$/i.test(base)) return false
+    if (!argv.slice(1).includes("serve")) return false
+    return markers.some((marker) => env.includes(marker))
+  }
   if (process.platform === "linux") {
     const pids: number[] = []
     for (const entry of readdirSync("/proc")) {
       if (!/^\d+$/.test(entry)) continue
       try {
-        const cmd = readFileSync(`/proc/${entry}/cmdline`, "utf8")
-        if (!/kilo/.test(cmd) || !/serve/.test(cmd)) continue
-        const env = readFileSync(`/proc/${entry}/environ`, "utf8")
-        if (!markers.some((marker) => env.split("\0").includes(marker))) continue
-        pids.push(Number(entry))
+        const cmd = readFileSync(`/proc/${entry}/cmdline`, "utf8").split("\0").filter(Boolean)
+        if (!cmd.length) continue
+        const env = readFileSync(`/proc/${entry}/environ`, "utf8").split("\0").filter(Boolean)
+        if (matches(cmd, env)) pids.push(Number(entry))
       } catch {
         continue
       }
@@ -2772,16 +2787,23 @@ async function findCorePids(home: string) {
     return pids
   }
   if (process.platform === "darwin") {
-    const ps = await command("ps", ["-E", "-axo", "pid=,command="], { allowFailure: true })
+    const ps = await command("ps", ["-E", "-ww", "-axo", "pid=,command="], { allowFailure: true })
     if (ps.exit !== 0) return []
-    return ps.stdout.split("\n").flatMap((line) => {
+    return ps.stdout.flatMap((line) => {
       const trimmed = line.trim()
       const space = trimmed.indexOf(" ")
       if (space < 1) return []
       const pid = Number(trimmed.slice(0, space))
-      const rest = trimmed.slice(space + 1)
-      if (!Number.isFinite(pid) || !/kilo/.test(rest) || !/serve/.test(rest)) return []
-      return markers.some((marker) => rest.includes(marker)) ? [pid] : []
+      if (!Number.isFinite(pid)) return []
+      const tokens = trimmed
+        .slice(space + 1)
+        .split(/\s+/)
+        .filter(Boolean)
+      const envStart = tokens.findIndex((token) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(token))
+      if (envStart < 1) return []
+      const argv = tokens.slice(0, envStart)
+      const env = tokens.slice(envStart)
+      return matches(argv, env) ? [pid] : []
     })
   }
   return []
@@ -2901,8 +2923,32 @@ async function switchOrganization(
   throw new Error(`Timed out switching organization to ${name}; profile:\n${text.slice(0, 1500)}`)
 }
 
-async function deniedCloudImport(page: Page, target: ChatTarget, id: string) {
+async function clearTargetToasts(target: ChatTarget) {
+  const buttons = target.body.locator('[data-slot="toast-close-button"]')
+  const count = await bounded(
+    buttons.count().catch(() => 0),
+    300,
+    0,
+  )
+  for (let index = 0; index < count; index++) {
+    const button = buttons.nth(index)
+    if (
+      await bounded(
+        button.isVisible().catch(() => false),
+        300,
+        false,
+      )
+    ) {
+      await button.click({ timeout: 500 }).catch(() => undefined)
+    }
+  }
+  await Bun.sleep(250)
+}
+
+async function deniedCloudImport(page: Page, target: ChatTarget, fixture: ManagedPolicyFixture, id: string) {
   await openCloudTab(page, target)
+  await clearTargetToasts(target)
+  const before = fixture.cloudCalls().length
   const button = target.body.locator(".history-import-btn").first()
   await button.waitFor({ state: "visible", timeout: 10_000 })
   await button.click()
@@ -2910,13 +2956,25 @@ async function deniedCloudImport(page: Page, target: ChatTarget, id: string) {
   await input.waitFor({ state: "visible", timeout: 10_000 })
   await input.fill(id)
   await input.press("Enter")
-  await waitForValue(
-    () => bodyText(target.body),
-    (text) => /Failed to import cloud session|does not have permission/i.test(text),
-    15_000,
-    "denied cloud import failure",
-  )
-  return await bodyText(target.body)
+  const toast = target.body
+    .locator('[data-component="toast"]')
+    .filter({ hasText: /Failed to import cloud session|does not have permission/i })
+    .first()
+  await toast.waitFor({ state: "visible", timeout: 15_000 })
+  const calls = fixture.cloudCalls().slice(before)
+  if (!calls.some((call) => call.procedure === "cliSessionsV2.getSessionMessages" && call.sessionID === id)) {
+    throw new Error(
+      `Denied Cloud import ${id} did not issue a new scoped getSessionMessages request: ${JSON.stringify(calls)}`,
+    )
+  }
+  return {
+    text: await bounded(
+      toast.innerText().catch(() => ""),
+      1_200,
+      "",
+    ),
+    calls,
+  }
 }
 
 async function openUsageDetail(target: ChatTarget) {
@@ -3259,22 +3317,22 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
       observed.push("positive personal control: personal cloud history shows $7.25 and tokens")
       await shoot("-personal-permitted")
 
-      await openCloudTab(current.page, target)
-      const personalDeniedText = await deniedCloudImport(current.page, target, historySessions.org)
-      const personalDeniedCall = fixture
-        .cloudCalls()
-        .find(
-          (call) =>
-            call.procedure === "cliSessionsV2.getSessionMessages" &&
-            call.sessionID === historySessions.org &&
-            call.organization === null &&
-            call.status === 403,
-        )
-      if (!personalDeniedCall || !/Failed to import cloud session|does not have permission/i.test(personalDeniedText)) {
+      const personalDenied = await deniedCloudImport(current.page, target, fixture, historySessions.org)
+      const personalDeniedCall = personalDenied.calls.find(
+        (call) =>
+          call.procedure === "cliSessionsV2.getSessionMessages" &&
+          call.sessionID === historySessions.org &&
+          call.organization === null &&
+          call.status === 403,
+      )
+      if (
+        !personalDeniedCall ||
+        !/Failed to import cloud session|does not have permission/i.test(personalDenied.text)
+      ) {
         throw new Error("Direct organization-session import under Personal Account was not explicitly denied")
       }
       observed.push(
-        `personal denied direct read: import refused with status=${personalDeniedCall.status} under personal scope and permission toast`,
+        `personal denied direct read: fresh import refused with status=${personalDeniedCall.status} under personal scope and fresh permission toast`,
       )
 
       await probeMark(target, "switch-org-return")
@@ -3290,13 +3348,11 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
         historySessions.personal,
       )
       if (!personalListedInOrg) throw new Error("Personal session missing from organization-visible list")
-      await openCloudTab(current.page, target)
-      const deniedText = await deniedCloudImport(current.page, target, historySessions.denied)
-      const deniedMatch = deniedText.match(
+      const deniedResult = await deniedCloudImport(current.page, target, fixture, historySessions.denied)
+      const deniedMatch = deniedResult.text.match(
         /Failed to import cloud session|does not have permission to access these cloud sessions/gi,
       )
-      const calls = fixture.cloudCalls()
-      const deniedCall = calls.find(
+      const deniedCall = deniedResult.calls.find(
         (call) =>
           call.sessionID === historySessions.denied &&
           call.procedure === "cliSessionsV2.getSessionMessages" &&
@@ -3304,11 +3360,13 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
           call.status === 403,
       )
       if (!deniedCall) {
-        throw new Error(`Denied cloud read did not hit the scoped tRPC refusal: ${JSON.stringify(calls.slice(-6))}`)
+        throw new Error(
+          `Denied cloud read did not hit the scoped tRPC refusal: ${JSON.stringify(deniedResult.calls.slice(-6))}`,
+        )
       }
       if (/^\$\s?\d/m.test(await headerCost(target))) throw new Error("Denied import displayed a dollar amount")
       observed.push(
-        `denied read: import refused with ${JSON.stringify(deniedMatch)}, status=${deniedCall.status}, no dollar amount, historyCall=${JSON.stringify(deniedCall)}`,
+        `denied read: fresh import refused with ${JSON.stringify(deniedMatch)}, status=${deniedCall.status}, no dollar amount, historyCall=${JSON.stringify(deniedCall)}`,
       )
       await shoot("-denied")
 
@@ -3458,7 +3516,7 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
       observed.push("organization switch back: first org history $42.50 restored")
 
       await probeMark(target, "policy-expiry")
-      const expiryRevision = fixture.setPolicy(documentPolicy(false, 5))
+      const expiryRevision = fixture.setPolicy(documentPolicy(false, 8))
       await reloadPolicy(target, fixture, expiryRevision)
       const expiryInvalidation = await awaitInvalidation(target)
       const expiryMark = expiryInvalidation.marks.at(-1)?.at ?? 0
@@ -3469,11 +3527,22 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
         status: "visible",
         timeout: 20_000,
       })
-      await Bun.sleep(1_000)
-      if (!/\$42\.50/.test(await headerCost(target))) {
-        throw new Error("Short-lived policy amount disappeared before the max-age boundary")
+      const expiresAt = freshDecision.loaded.expiresAt
+      if (expiresAt === undefined || !Number.isFinite(expiresAt)) {
+        throw new Error("Fresh expiry decision did not include a finite expiresAt")
+      }
+      const remaining = expiresAt - Date.now()
+      if (remaining <= 2_500 || remaining > 8_500) {
+        throw new Error(`Unexpected policy expiry window: ${Math.round(remaining)}ms`)
       }
       fixture.setPolicy({ kind: "unavailable" })
+      const holdMs = Math.max(1_000, remaining - 1_000)
+      await Bun.sleep(holdMs)
+      if (!/\$42\.50/.test(await headerCost(target))) {
+        throw new Error(
+          `Short-lived policy amount hid prematurely after ${Math.round(holdMs)}ms of a ${Math.round(remaining)}ms window`,
+        )
+      }
       const expiredDecision = await waitForDollarDecision(target, {
         since: expiryMark,
         source: "cloud",
@@ -3485,7 +3554,7 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
       await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "expired policy keeps tokens")
       if (/\$\s?\d/.test(await headerCost(target))) throw new Error("Expired policy still rendered a dollar amount")
       observed.push(
-        `policy expiry: fresh decision=${freshDecision.loaded.status} kept the amount through the initial window, then decision=${expiredDecision.loaded.status} hid it after max age while tokens remained visible`,
+        `policy expiry: fresh decision=${freshDecision.loaded.status} stayed visible for ${Math.round(holdMs)}ms of the ${Math.round(remaining)}ms expiry window, then decision=${expiredDecision.loaded.status} hid it after max age while tokens remained visible`,
       )
       await shoot("-expired")
 
@@ -3682,13 +3751,32 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
       observed.push(`Agent Manager cloud history "${managerRow.replace(/\s+/g, " ").trim()}" shows $42.50 and tokens`)
       await shoot("-agent-manager-permitted")
 
+      await installHistoryProbe(manager)
+      await probeMark(manager, "agent-manager-restricted")
       const managerRestricted = fixture.setPolicy(documentPolicy(true, 300))
       await reloadPolicy(restoredTarget, fixture, managerRestricted)
       await waitForHeader(manager, (text) => !/\$\s?\d/.test(text), 25_000, "Agent Manager restricted amount hidden")
       await waitForTokens(manager, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "Agent Manager restricted tokens")
+      const managerInvalidation = await awaitInvalidation(manager)
+      const managerMark = managerInvalidation.marks.at(-1)?.at ?? 0
+      const managerDecision = await waitForDollarDecision(manager, {
+        since: managerMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "restricted",
+        timeout: 20_000,
+      })
+      const managerGuard = staleFlash(
+        await readHistoryProbe(manager),
+        managerMark,
+        "Agent Manager restricted policy",
+        true,
+      )
       if (/\$\s?\d/.test(await headerCost(manager)))
         throw new Error("Agent Manager restricted policy rendered a dollar amount")
-      observed.push("Agent Manager restricted policy: amount hidden while tokens remain")
+      observed.push(
+        `Agent Manager restricted policy: decision=${managerDecision.loaded.status}, amount hidden while tokens remain, invalidated=${managerGuard.invalidated}, staleFlash=false`,
+      )
       await shoot("-agent-manager-restricted")
     } else {
       throw new Error(`Unknown cloud history scenario: ${scenario.id}`)

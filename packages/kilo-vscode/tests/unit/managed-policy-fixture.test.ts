@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { decodeCloudSessionExport, prepareSessionImport } from "@kilocode/kilo-gateway"
 import {
   organizationID,
   secondOrganizationID,
@@ -142,8 +143,12 @@ describe("managed policy fixture cloud history", () => {
         result: {
           data: {
             json: {
+              info: { slug?: string; version?: string }
               messages: Array<{
                 info: {
+                  id?: string
+                  role?: string
+                  sessionID?: string
                   agent?: string
                   model?: unknown
                   parentID?: string
@@ -159,6 +164,8 @@ describe("managed policy fixture cloud history", () => {
           }
         }
       }
+      expect(exported.result.data.json.info.slug).toBe("ses_org_history")
+      expect(exported.result.data.json.info.version).toBe("1")
       const messages = exported.result.data.json.messages
       expect(messages.at(0)?.info.agent).toBe("build")
       expect(messages.at(0)?.info.model).toEqual({ providerID: "kilo", modelID: "kilo-auto/free" })
@@ -176,8 +183,40 @@ describe("managed policy fixture cloud history", () => {
         reasoning: 0,
         cache: { read: 1000, write: 200 },
       })
-      expect(fixture.cloudExports()).toHaveLength(1)
-      expect(fixture.cloudExports().at(0)?.sessionID).toBe("ses_org_history")
+      let sequence = 0
+      const deps = {
+        Instance: { directory: "/workspace", project: { id: "prj_fixture" } },
+        Identifier: {
+          ascending: (prefix: "session" | "message" | "part") =>
+            `${prefix === "message" ? "msg" : prefix === "part" ? "prt" : "ses"}_${++sequence}`,
+          descending: (prefix: "session" | "message" | "part") =>
+            `${prefix === "message" ? "msg" : prefix === "part" ? "prt" : "ses"}_${++sequence}`,
+        },
+      }
+      const decoded = decodeCloudSessionExport(exported.result.data.json, "ses_org_history")
+      const prepared = prepareSessionImport(decoded, deps)
+      expect(prepared.info.slug).toBe("ses_org_history")
+      expect(prepared.info.version).toBe("1")
+      expect(prepared.info.title).toBe("Organization history")
+      expect(prepared.messages).toHaveLength(2)
+
+      const personalRaw = await trpc(fixture, personalToken.access_token, "cliSessionsV2.getSessionMessages", {
+        session_id: "ses_personal_history",
+      })
+      expect(personalRaw.status).toBe(200)
+      const personalExported = (await personalRaw.json()) as { result: { data: { json: unknown } } }
+      const personalDecoded = decodeCloudSessionExport(personalExported.result.data.json, "ses_personal_history")
+      const personalPrepared = prepareSessionImport(personalDecoded, deps)
+      expect(personalDecoded.messages).toHaveLength(2)
+      expect(personalDecoded.messages.at(0)?.info.role).toBe("user")
+      expect(personalDecoded.messages.at(1)?.info.parentID).toBe(personalDecoded.messages.at(0)?.info.id)
+      expect(personalPrepared.info.slug).toBe("ses_personal_history")
+      expect(typeof personalPrepared.info.version).toBe("string")
+      expect(fixture.cloudExports()).toHaveLength(2)
+      expect(fixture.cloudExports().map((entry) => entry.sessionID)).toEqual([
+        "ses_org_history",
+        "ses_personal_history",
+      ])
 
       const diff = await trpc(fixture, orgToken.access_token, "cliSessionsV2.getSessionDiff", {
         session_id: "ses_org_history",
