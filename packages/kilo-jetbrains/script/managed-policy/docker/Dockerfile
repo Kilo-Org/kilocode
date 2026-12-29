@@ -91,6 +91,7 @@ COPY entrypoint.sh /lab/entrypoint.sh
 COPY consent.ts /lab/consent.ts
 COPY vnc.ts /lab/vnc.ts
 COPY lab.ts /lab/lab.ts
+COPY package.ts /lab/package.ts
 COPY HeadfulLab.kt /lab/HeadfulLab.kt
 COPY plugin.xml /lab/plugin.xml
 RUN chmod +x /lab/entrypoint.sh && chown -R ideuser:ideuser /lab

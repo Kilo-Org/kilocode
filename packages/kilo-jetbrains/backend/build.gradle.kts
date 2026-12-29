@@ -24,6 +24,7 @@ val generatedCli = layout.buildDirectory.dir("generated/kilo-cli-res")
 val generatedChecksums = layout.buildDirectory.dir("generated/kilo-cli-checksums")
 val pinned = providers.gradleProperty("kilo.cli.pinned").map { it.trim().toBoolean() }.orElse(true)
 val repoCli = pinned.map { !it }
+val suppliedE2e = providers.gradleProperty("kilo.e2e.package").map { it.trim().isNotEmpty() }.orElse(false)
 val bundled = providers.gradleProperty("kilo.cli.bundled").map { it.trim().toBoolean() }.orElse(false)
 val downloadsCli = repoCli.zip(bundled) { repo, bundle -> !repo && !bundle }
 val repoRootDir = rootProject.layout.projectDirectory.dir("../opencode")
@@ -182,7 +183,7 @@ val fixGeneratedApi = tasks.register<FixGeneratedApiTask>("fixGeneratedApi") {
 tasks.named("compileKotlin") {
     dependsOn(fixGeneratedApi, writeKiloProperties)
     if (downloadsCli.get()) dependsOn(writeCliChecksums)
-    if (repoCli.get()) dependsOn(stageRepoCli)
+    if (repoCli.get() && !suppliedE2e.get()) dependsOn(stageRepoCli)
     if (bundled.get()) dependsOn(stageBundledCli)
     inputs.dir(generatedApi)
 }
@@ -190,7 +191,7 @@ tasks.named("compileKotlin") {
 tasks.named("processResources") {
     dependsOn(writeKiloProperties)
     if (downloadsCli.get()) dependsOn(writeCliChecksums)
-    if (repoCli.get()) dependsOn(stageRepoCli)
+    if (repoCli.get() && !suppliedE2e.get()) dependsOn(stageRepoCli)
     if (bundled.get()) dependsOn(stageBundledCli)
 }
 

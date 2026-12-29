@@ -7,8 +7,12 @@ import org.jetbrains.intellij.platform.gradle.tasks.aware.SplitModeAware.PluginI
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.process.CommandLineArgumentProvider
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import java.io.File
+import java.security.MessageDigest
 import java.time.LocalDate
+import java.util.zip.ZipFile
 import javax.inject.Inject
 
 // The Gradle plugin classpath gets vulnerable jackson, guava, handlebars and jsoup from the IntelliJ
@@ -102,6 +106,60 @@ fun gitTag(): String? {
         commandLine("git", "tag", "--points-at", "HEAD")
     }.standardOutput.asText.get()
     return text.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("jetbrains/v") }
+}
+
+fun hostTarget(): Pair<String, String> {
+    val os = System.getProperty("os.name").lowercase()
+    val name = when {
+        os.contains("mac") || os.contains("darwin") -> "darwin"
+        os.contains("linux") -> "linux"
+        os.contains("windows") -> "windows"
+        else -> throw GradleException("Unsupported OS: ${System.getProperty("os.name")}")
+    }
+    val arch = when (System.getProperty("os.arch").lowercase()) {
+        "aarch64", "arm64" -> "arm64"
+        "x86_64", "amd64" -> "x64"
+        else -> throw GradleException("Unsupported architecture: ${System.getProperty("os.arch")}")
+    }
+    return "${name}-${arch}" to "${name}/${arch}"
+}
+
+fun sha256(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+fun sha256Path(file: File): String {
+    if (file.isFile) return sha256(file.readBytes())
+    if (!file.isDirectory) throw GradleException("Driver classpath entry is not a file or directory: ${file.absolutePath}")
+    val files = file.walkTopDown()
+        .filter { it.isFile }
+        .map { it.relativeTo(file).invariantSeparatorsPath }
+        .sorted()
+        .toList()
+    val digest = MessageDigest.getInstance("SHA-256")
+    for (relative in files) {
+        digest.update(relative.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(file.resolve(relative).readBytes())
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+fun pluginModuleHashes(zip: File): Map<String, String> {
+    val hashes = sortedMapOf<String, String>()
+    ZipFile(zip).use { archive ->
+        for (entry in archive.entries()) {
+            if (entry.isDirectory) continue
+            if (!entry.name.startsWith("kilo.jetbrains/lib/") || !entry.name.endsWith(".jar")) continue
+            if (entry.name.contains("searchableOptions")) continue
+            val relative = entry.name.removePrefix("kilo.jetbrains/")
+            val bytes = archive.getInputStream(entry).use { it.readBytes() }
+            hashes[relative] = sha256(bytes)
+        }
+    }
+    for (side in listOf("lib/modules/kilo.jetbrains.frontend.jar", "lib/modules/kilo.jetbrains.backend.jar")) {
+        if (!hashes.containsKey(side)) throw GradleException("Plugin ZIP is missing split-mode side $side")
+    }
+    return hashes
 }
 
 val release = providers.gradleProperty("production").map { it.toBoolean() }.orElse(false).get()
@@ -280,7 +338,7 @@ dependencies {
 
     "uiTestImplementation"(kotlin("stdlib"))
     "uiTestImplementation"(libs.junit.jupiter)
-    "uiTestRuntimeOnly"(libs.junit.platform.launcher)
+    "uiTestImplementation"(libs.junit.platform.launcher)
     "uiTestImplementation"(libs.kodein.di)
     "uiTestImplementation"(libs.kotlinx.coroutines)
     "uiTestImplementation"(libs.kotlinx.serialization.json)
@@ -333,6 +391,7 @@ intellijPlatform {
 
 val e2eRequest = providers.gradleProperty("kilo.e2e.request")
 val e2eResult = providers.gradleProperty("kilo.e2e.result")
+val e2ePackage = providers.gradleProperty("kilo.e2e.package")
 val backendCliArchive = project(":backend").layout.buildDirectory.file("generated/kilo-cli-res/kilo-cli.zip")
 
 val uiTest by intellijPlatformTesting.testIdeUi.registering {
@@ -359,14 +418,33 @@ val uiTest by intellijPlatformTesting.testIdeUi.registering {
         systemProperty("java.awt.headless", "false")
         systemProperty("kilo.e2e.pinned", pinned.toString())
         jvmArgumentProviders += CommandLineArgumentProvider {
-            listOf(
-                "-Dkilo.e2e.request=${e2eRequest.orNull.orEmpty()}",
-                "-Dkilo.e2e.result=${e2eResult.orNull.orEmpty()}",
-                "-Dkilo.e2e.pluginArchive=${archiveFile.get().asFile.absolutePath}",
-                "-Dkilo.e2e.cliArchive=${backendCliArchive.get().asFile.absolutePath}",
-                "-Dkilo.e2e.cliMode=${if (pinned) "released" else "repo"}",
-                "-Dkilo.e2e.ideVersion=${libs.versions.intellij.platform.get()}",
-            )
+            val pkgPath = e2ePackage.orNull?.trim()?.takeIf { it.isNotEmpty() }
+            if (pkgPath != null) {
+                val manifest = File(pkgPath)
+                @Suppress("UNCHECKED_CAST")
+                val parsed = JsonSlurper().parse(manifest) as Map<String, Any?>
+                val dir = manifest.parentFile
+                val plugin = dir.resolve(((parsed["plugin"] as Map<String, Any?>)["file"] as String))
+                val cli = dir.resolve(((parsed["cli"] as Map<String, Any?>)["file"] as String))
+                listOf(
+                    "-Dkilo.e2e.request=${e2eRequest.orNull.orEmpty()}",
+                    "-Dkilo.e2e.result=${e2eResult.orNull.orEmpty()}",
+                    "-Dkilo.e2e.pluginArchive=${plugin.absolutePath}",
+                    "-Dkilo.e2e.cliArchive=${cli.absolutePath}",
+                    "-Dkilo.e2e.cliMode=${if (pinned) "released" else "repo"}",
+                    "-Dkilo.e2e.ideVersion=${libs.versions.intellij.platform.get()}",
+                    "-Dkilo.e2e.package=${manifest.absolutePath}",
+                )
+            } else {
+                listOf(
+                    "-Dkilo.e2e.request=${e2eRequest.orNull.orEmpty()}",
+                    "-Dkilo.e2e.result=${e2eResult.orNull.orEmpty()}",
+                    "-Dkilo.e2e.pluginArchive=${archiveFile.get().asFile.absolutePath}",
+                    "-Dkilo.e2e.cliArchive=${backendCliArchive.get().asFile.absolutePath}",
+                    "-Dkilo.e2e.cliMode=${if (pinned) "released" else "repo"}",
+                    "-Dkilo.e2e.ideVersion=${libs.versions.intellij.platform.get()}",
+                )
+            }
         }
         doFirst {
             if (!e2e) throw GradleException(
@@ -378,11 +456,15 @@ val uiTest by intellijPlatformTesting.testIdeUi.registering {
             )
             if (e2eRequest.orNull.isNullOrBlank()) throw GradleException("uiTest requires -Pkilo.e2e.request=<path>.")
             if (e2eResult.orNull.isNullOrBlank()) throw GradleException("uiTest requires -Pkilo.e2e.result=<path>.")
+            val pkgPath = e2ePackage.orNull?.trim()?.takeIf { it.isNotEmpty() }
+            if (pkgPath != null && !File(pkgPath).isFile) {
+                throw GradleException("uiTest -Pkilo.e2e.package manifest does not exist: $pkgPath")
+            }
         }
     }
 }
 
-if (!pinned) {
+if (!pinned && e2ePackage.orNull.isNullOrBlank()) {
     tasks.named("uiTest") {
         dependsOn(":backend:buildRepoCli")
     }
@@ -394,10 +476,66 @@ tasks.register<Test>("uiTestUnit") {
     testClassesDirs = files(uiE2e.output.classesDirs, layout.buildDirectory.dir("classes/kotlin/uiTest"))
     classpath = uiE2e.runtimeClasspath
     useJUnitPlatform()
-    filter { includeTestsMatching("ai.kilocode.e2e.ProtocolTest") }
+    filter {
+        includeTestsMatching("ai.kilocode.e2e.ProtocolTest")
+        includeTestsMatching("ai.kilocode.e2e.ArtifactVerifierTest")
+    }
     testLogging {
         events("passed", "failed", "skipped")
         exceptionFormat = TestExceptionFormat.FULL
+    }
+}
+
+tasks.register("exportE2ePackage") {
+    group = "verification"
+    description = "Export split-mode plugin ZIP, CLI archive, driver classpath, target and hashes"
+    dependsOn("buildPlugin", ":backend:buildRepoCli", "compileUiTestKotlin")
+    outputs.upToDateWhen { false }
+    doLast {
+        val configuredOut = providers.gradleProperty("kilo.e2e.out").orNull?.trim()?.takeIf { it.isNotEmpty() }
+        val out = if (configuredOut != null) file(configuredOut) else layout.buildDirectory.dir("e2e/package").get().asFile
+        out.mkdirs()
+        val pluginZip = layout.buildDirectory.file("distributions/kilo.jetbrains-${ver}.zip").get().asFile
+        if (!pluginZip.isFile) throw GradleException("Missing built plugin ZIP: ${pluginZip.absolutePath}")
+        val cliArchive = backendCliArchive.get().asFile
+        if (!cliArchive.isFile) throw GradleException("Missing built CLI archive: ${cliArchive.absolutePath}")
+        val pluginDest = File(out, "kilo.jetbrains-${ver}.zip")
+        val cliDest = File(out, "kilo-cli.zip")
+        pluginZip.copyTo(pluginDest, overwrite = true)
+        cliArchive.copyTo(cliDest, overwrite = true)
+        val pluginSha = sha256Path(pluginDest)
+        val cliSha = sha256Path(cliDest)
+        val modules = pluginModuleHashes(pluginDest)
+        val classpath = uiE2e.runtimeClasspath.files
+            .filter { it.exists() }
+            .sortedBy { it.absolutePath }
+            .map { mapOf("path" to it.absolutePath, "sha256" to sha256Path(it)) }
+        val (target, platform) = hostTarget()
+        val manifest = mapOf(
+            "schemaVersion" to 1,
+            "target" to target,
+            "platform" to platform,
+            "ideVersion" to libs.versions.intellij.platform.get(),
+            "plugin" to mapOf(
+                "file" to pluginDest.name,
+                "version" to ver,
+                "sha256" to pluginSha,
+                "modules" to modules,
+            ),
+            "cli" to mapOf("file" to cliDest.name, "sha256" to cliSha),
+            "driver" to mapOf(
+                "mainClass" to "ai.kilocode.e2e.DriverMain",
+                "classpath" to classpath,
+            ),
+            "hashes" to mapOf(
+                "pluginZip" to pluginSha,
+                "cliDistribution" to cliSha,
+                "pluginModules" to modules,
+                "driverClasspath" to classpath.associate { (it["path"] as String) to (it["sha256"] as String) },
+            ),
+        )
+        File(out, "manifest.json").writeText(JsonOutput.prettyPrint(JsonOutput.toJson(manifest)) + "\n")
+        logger.lifecycle("Exported JetBrains e2e package to ${out.absolutePath}")
     }
 }
 

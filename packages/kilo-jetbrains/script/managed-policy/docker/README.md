@@ -15,11 +15,12 @@ This lab is standalone. It runs locally and in CI-like Linux/macOS Docker enviro
 | `entrypoint.sh` | Container entrypoint that execs `bun /lab/lab.ts "$@"`. |
 | `consent.ts` | First-run consent helpers: window/action allowlist, declarative seed rendering, `/state/consent.json` validation/invalidation, and session propagation. |
 | `vnc.ts` | Shared loopback VNC port parsing and noVNC URL helper (`127.0.0.1:<port>/vnc.html`, default 6080) for the host wrapper and container logs. |
-| `lab.ts` | Container orchestrator: `install`, `consent`, `desktop`, `matrix`, `evidence`. Starts Xvnc/Openbox/dbus/websockify, installs the plugin ZIP and Core cache, and cleans stale IDE locks. |
+| `package.ts` | Lab package manifest, target/platform mapping, SHA-256 helpers, split-mode driver classpath validation, and installed-content/stale-evidence verification. |
+| `lab.ts` | Container orchestrator: `install`, `package`, `verify`, `consent`, `desktop`, `matrix`, `evidence`. Starts Xvnc/Openbox/dbus/websockify, installs the plugin ZIP and Core cache, verifies strict package contents, and cleans stale IDE locks. |
 | `HeadfulLab.kt` + `plugin.xml` | Test-only IntelliJ plugin compiled at install time against the packaged Kilo modules. It exposes `127.0.0.1:6335` (`/ping`, `/cmd`) and drives the real tool window and the standard modal Settings dialog. |
 | `matrix.ts` | Matrix driver executed inside the container against `/work`. It starts one headful IDE per session group, runs the same shared scenario logic as the macOS headless runner, captures screenshots with `scrot`, and writes a normalized `report.json`. |
 | `report.ts` | Pure builder that converts the matrix evidence and legacy rows into the shared `ManagedPolicyReport` contract (client `jetbrains`, provenance versions/digests, normalized counts, artifact paths, cleanup). |
-| `run.ts` | Host wrapper CLI built on the shared `@kilocode/kilo-e2e/docker` runner (platform, UID/rootless, mounts, loopback ports, builds, cleanup and exit propagation). Exposes the root `e2e:jetbrains` command plus `install`, `consent`, `desktop`, `matrix`, `evidence`, `shell`, and `build`. |
+| `run.ts` | Host wrapper CLI built on the shared `@kilocode/kilo-e2e/docker` runner (platform, UID/rootless, mounts, loopback ports, builds, cleanup and exit propagation). Exposes the root `e2e:jetbrains` command plus `package`, `install`, `consent`, `desktop`, `matrix`, `evidence`, `shell`, and `build`. |
 | `compose.yaml` | Compose equivalent for CI or manual `docker compose` use. |
 
 ## Pinned inputs
@@ -93,6 +94,21 @@ bun run e2e:jetbrains -- desktop --vnc-port 6080
 Open `http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=off` in a browser, wait until the IntelliJ project window for `/state/project` is visible, then stop the container (`docker stop` or Ctrl+C). The accepted state is persisted in the `kilo-policy-lab-state` Docker volume: Java preferences under `/state/home/.java` (`-Duser.home=/state/home`), IDE config/system/log under `/state/config`, `/state/system` and `/state/log`, and `consentOptions` under `/state/home/.local/share/JetBrains`. `desktop` does not write `/state/consent.json`; after manual completion, run `consent --auto` (or use `matrix --accept-consent`) to record the allowlisted marker before plain matrix runs. If the volume is fresh (for example in CI), the matrix stops at the first-run dialog with exit code `3` unless `--accept-consent` is passed.
 
 To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state`, then rerun `bun run e2e:jetbrains -- --accept-consent` (or `install` then `consent --auto`/`desktop`) for the one-time setup (this recreates `/state/evidence.json`, the installed plugin/lab JARs and the Core cache).
+
+## Opt-in package export and strict execution
+
+The default commands above are unchanged: they keep building/installing on demand and preserve consent and matrix behavior. For a clean-host or CI handoff, export the package once, then execute it with build steps disabled:
+
+```sh
+# Opt-in build/export: copies the plugin ZIP and CLI distribution into the output directory and writes manifest.json
+bun script/managed-policy/docker/run.ts package --out .artifacts/packages/linux-arm64 --kilo-zip build/distributions/kilo.jetbrains-<version>.zip
+
+# Strict execute: consumes only the exported package, never builds the plugin/downloads Core, installs a fresh volume once, and verifies before UI actions
+bun script/managed-policy/docker/run.ts matrix --package .artifacts/packages/linux-arm64 --no-build --accept-consent -- BIN-01-neutral
+bun script/managed-policy/docker/run.ts consent --package .artifacts/packages/linux-arm64 --accept-consent
+```
+
+`manifest.json` contains `target`, `platform`, `plugin` (file/version/sha256), `cli` (file/version/sha256/binarySha256), `driver.classpath` (the plugin module JARs including both `kilo.jetbrains.frontend.jar` and `kilo.jetbrains.backend.jar` with hashes), and `hashes`. The strict `--package <dir>` path validates the manifest target and artifact hashes on the host before Docker starts, requires the existing image/platform (`--no-build` semantics), performs no plugin build or Core download, installs only on a fresh volume, and always runs `verify` before UI actions. `verify` re-hashes the actual installed plugin module JARs for both split-mode sides, the installed CLI binary and completion marker, driver presence, and `/state/evidence.json`; wrong architecture, corrupt plugin ZIPs, mismatched CLI distributions, and stale install evidence exit `2` before consent/desktop/matrix UI actions. `--package` cannot be combined with `--build`, `--kilo-zip`, or `--core-archive`.
 
 ## Commands
 

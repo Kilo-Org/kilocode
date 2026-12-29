@@ -19,12 +19,30 @@ import {
 import { MANAGED_POLICY_EXIT_CODES } from "../../../../kilo-e2e/src/managed-policy/report"
 import { listManagedPolicyScenarios, ZSH_SCENARIO_SELECTORS } from "../../../../kilo-e2e/src/managed-policy/scenarios"
 import { parseVncPort, VNC_CONTAINER_PORT, vncUrl } from "./vnc"
+import {
+  LAB_MANIFEST,
+  PackageError,
+  readLabPackageFile,
+  verifyPackageFiles,
+  verifyPackageTarget,
+  type LabPlatform,
+} from "./package"
 
 const dir = import.meta.dir
 const repoRoot = resolve(dir, "../../../../..")
-const commands = ["build", "install", "consent", "desktop", "matrix", "evidence", "shell", "help"] as const
+const commands = ["build", "package", "install", "consent", "desktop", "matrix", "evidence", "shell", "help"] as const
 const flags = ["accept-consent", "auto", "list", "zsh", "no-build", "build"] as const
-const values = ["artifacts", "platform", "vnc-port", "timeout", "license-file", "kilo-zip", "core-archive"] as const
+const values = [
+  "artifacts",
+  "platform",
+  "vnc-port",
+  "timeout",
+  "license-file",
+  "kilo-zip",
+  "core-archive",
+  "out",
+  "package",
+] as const
 
 export type Command = (typeof commands)[number]
 
@@ -51,6 +69,8 @@ export type WrapperOptions = {
   licenseFile?: string
   kiloZip?: string
   coreArchive?: string
+  out?: string
+  package?: string
 }
 
 export type ConfigInput = {
@@ -105,7 +125,8 @@ export type ExecuteDeps = {
 }
 
 const allowed: Record<Command, readonly string[]> = {
-  install: ["kilo-zip", "core-archive", "no-build", "build", "platform"],
+  package: ["kilo-zip", "core-archive", "no-build", "build", "platform", "out"],
+  install: ["kilo-zip", "core-archive", "no-build", "build", "platform", "package"],
   consent: [
     "accept-consent",
     "auto",
@@ -117,8 +138,9 @@ const allowed: Record<Command, readonly string[]> = {
     "vnc-port",
     "kilo-zip",
     "core-archive",
+    "package",
   ],
-  desktop: ["timeout", "no-build", "build", "platform", "vnc-port", "kilo-zip", "core-archive"],
+  desktop: ["timeout", "no-build", "build", "platform", "vnc-port", "kilo-zip", "core-archive", "package"],
   matrix: [
     "accept-consent",
     "list",
@@ -132,8 +154,9 @@ const allowed: Record<Command, readonly string[]> = {
     "artifacts",
     "kilo-zip",
     "core-archive",
+    "package",
   ],
-  evidence: ["no-build", "build", "platform"],
+  evidence: ["no-build", "build", "platform", "package"],
   shell: ["no-build", "build", "platform", "vnc-port", "artifacts"],
   build: ["platform"],
   help: [],
@@ -216,6 +239,8 @@ export function parseArgs(argv: string[]): WrapperOptions {
       if (key === "license-file") options.licenseFile = value
       if (key === "kilo-zip") options.kiloZip = value
       if (key === "core-archive") options.coreArchive = value
+      if (key === "out") options.out = value
+      if (key === "package") options.package = value
       continue
     }
     throw new UsageError(`Unknown option ${arg}`)
@@ -233,6 +258,12 @@ export function parseArgs(argv: string[]): WrapperOptions {
   if (options.vncPort !== undefined) validatePort(options.vncPort)
   if (options.timeout !== undefined && (!/^\d+$/.test(options.timeout) || Number(options.timeout) <= 0)) {
     throw new UsageError(`Invalid --timeout value: ${options.timeout}`)
+  }
+  if (options.package) {
+    if (options.build) throw new UsageError("--package is a strict execute path; --build is not allowed")
+    if (options.kiloZip || options.coreArchive) {
+      throw new UsageError("--package supplies its own artifacts; do not pass --kilo-zip or --core-archive")
+    }
   }
   return options
 }
@@ -301,14 +332,17 @@ export function baseMounts(config: WrapperConfig): DockerMount[] {
 
 export function runMounts(
   config: WrapperConfig,
-  extra: { zip?: string; core?: string; license?: string } = {},
+  extra: { zip?: string; core?: string; license?: string; package?: string } = {},
 ): DockerMount[] {
   const zip: DockerMount[] = extra.zip ? [{ source: extra.zip, target: "/input/kilo.zip", readOnly: true }] : []
   const core: DockerMount[] = extra.core ? [{ source: extra.core, target: "/input/core.tar.gz", readOnly: true }] : []
   const license: DockerMount[] = extra.license
     ? [{ source: extra.license, target: "/input/license.key", readOnly: true }]
     : []
-  return [...baseMounts(config), ...zip, ...core, ...license]
+  const pkg: DockerMount[] = extra.package
+    ? [{ source: extra.package, target: "/input/package", readOnly: true }]
+    : []
+  return [...baseMounts(config), ...zip, ...core, ...license, ...pkg]
 }
 
 export function containerEnv(
@@ -331,8 +365,12 @@ export function publishesVnc(command: Command) {
   return command === "consent" || command === "desktop" || command === "matrix" || command === "shell"
 }
 
+const PACKAGE_ARG = "/input/package/manifest.json"
+
 export function containerCommand(options: WrapperOptions): string[] {
+  const pkg = options.package ? ["--package", PACKAGE_ARG] : []
   if (options.command === "install") {
+    if (options.package) return ["install", "--package", PACKAGE_ARG]
     return [
       "install",
       "--kilo-zip",
@@ -345,9 +383,11 @@ export function containerCommand(options: WrapperOptions): string[] {
       "consent",
       ...(options.acceptConsent || options.auto ? ["--accept-consent"] : []),
       ...(options.timeout ? ["--timeout", options.timeout] : []),
+      ...pkg,
     ]
   }
-  if (options.command === "desktop") return ["desktop", ...(options.timeout ? ["--timeout", options.timeout] : [])]
+  if (options.command === "desktop")
+    return ["desktop", ...(options.timeout ? ["--timeout", options.timeout] : []), ...pkg]
   if (options.command === "matrix") {
     const selectors = wrapperSelectors(options)
     return [
@@ -355,10 +395,11 @@ export function containerCommand(options: WrapperOptions): string[] {
       ...(options.zsh ? ["--zsh"] : []),
       ...(options.acceptConsent ? ["--accept-consent"] : []),
       ...(options.timeout ? ["--timeout", options.timeout] : []),
+      ...pkg,
       ...(selectors.length > 0 ? ["--", ...selectors] : []),
     ]
   }
-  if (options.command === "evidence") return ["evidence"]
+  if (options.command === "evidence") return ["evidence", ...pkg]
   return []
 }
 
@@ -485,7 +526,7 @@ async function ensureImage(options: WrapperOptions, config: WrapperConfig, runti
 }
 
 export function errorCode(err: unknown) {
-  if (err instanceof UsageError) return MANAGED_POLICY_EXIT_CODES.usage
+  if (err instanceof UsageError || err instanceof PackageError) return MANAGED_POLICY_EXIT_CODES.usage
   if (err instanceof DockerError) {
     return err.code === "plan" ? MANAGED_POLICY_EXIT_CODES.usage : MANAGED_POLICY_EXIT_CODES.failed
   }
@@ -494,7 +535,15 @@ export function errorCode(err: unknown) {
 
 const explain = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
-function installSpec(options: WrapperOptions, config: WrapperConfig, name: string, zip: string, core?: string) {
+function installSpec(options: WrapperOptions, config: WrapperConfig, name: string, zip?: string, core?: string, pkg?: string) {
+  if (pkg) {
+    return {
+      name,
+      command: ["install", "--package", PACKAGE_ARG],
+      mounts: runMounts(config, { package: pkg }),
+      env: containerEnv(options, config),
+    }
+  }
   const spec: ContainerSpec = {
     name,
     command: ["install", "--kilo-zip", "/input/kilo.zip", ...(core ? ["--core-archive", "/input/core.tar.gz"] : [])],
@@ -510,6 +559,7 @@ export function helpText() {
     "       bun script/managed-policy/docker/run.ts <command> [options]",
     "",
     "Commands (default: matrix):",
+    "  package [--out DIR] [--kilo-zip PATH] [--core-archive PATH]    Export plugin ZIP, CLI distribution, driver classpath, target and hashes",
     "  install [--kilo-zip PATH] [--core-archive PATH] [--no-build]  Install/verify the plugin, lab plugin and Core cache",
     "  consent [--auto|--accept-consent] [--timeout SECONDS]        Seed/validate first-run consent through noVNC",
     "  desktop [--timeout SECONDS]                                  Start noVNC + persistent IDE for first-run dialogs",
@@ -531,6 +581,8 @@ export function helpText() {
     "  --license-file <path>       Mount a host licence file read-only at /input/license.key (never logged)",
     "  --kilo-zip <path>           Use an explicit JetBrains plugin ZIP",
     "  --core-archive <path>       Use an explicit Linux Core archive",
+    "  --out <dir>                 Package export directory (default: <artifacts>/packages/<platform>)",
+    "  --package <dir>             Strict execute path: consume an exported package without building/downloading",
     "",
     "Environment: KILO_LAB_IMAGE, KILO_LAB_STATE_VOLUME, KILO_LAB_ARTIFACTS_DIR, KILO_LAB_PLATFORM,",
     "             KILO_LAB_VNC_FALLBACK_TIMEOUT, KILO_LAB_LICENSE_FILE",
@@ -553,33 +605,100 @@ export async function execute(options: WrapperOptions, config: WrapperConfig, de
       return 0
     }
     if (options.command === "matrix") checkedList(options)
+    const strict = Boolean(options.package)
+    const packageDir = options.package ? resolve(config.cwd, options.package) : undefined
+    if (strict && packageDir) {
+      const manifest = readLabPackageFile(join(packageDir, LAB_MANIFEST))
+      verifyPackageTarget(manifest, config.platform as LabPlatform)
+      await verifyPackageFiles(manifest, packageDir)
+    }
     const license =
       options.command === "consent" || options.command === "matrix" ? resolveLicense(options, config) : undefined
     const core = resolveCore(options, config)
     const probe = await requireDocker(runtime)
     const active: WrapperConfig = { ...config, securityOptions: probe.securityOptions }
-    const image = await ensureImage(options, active, runtime, options.command === "build")
+    const image = await ensureImage(
+      strict ? { ...options, noBuild: true, build: false } : options,
+      active,
+      runtime,
+      options.command === "build",
+    )
     if (image.built) log(`Built Docker image ${active.image} (${active.platform})`)
     if (options.command === "build") return 0
+    if (options.command === "package") {
+      const out = options.out
+        ? resolve(config.cwd, options.out)
+        : join(active.artifacts, "packages", active.platform.replace("/", "-"))
+      mkdirSync(out, { recursive: true })
+      const zip = await resolvePluginZip(options, active, { build })
+      const mounts: DockerMount[] = [
+        { source: out, target: "/output" },
+        { source: zip, target: "/input/kilo.zip", readOnly: true },
+        ...(core ? [{ source: core, target: "/input/core.tar.gz", readOnly: true }] : []),
+      ]
+      const spec: ContainerSpec = {
+        name: name("package"),
+        command: [
+          "package",
+          "--kilo-zip",
+          "/input/kilo.zip",
+          "--out",
+          "/output",
+          ...(core ? ["--core-archive", "/input/core.tar.gz"] : []),
+        ],
+        mounts,
+        env: containerEnv(options, active),
+      }
+      const result = await runContainer(containerOptions(active, spec), runtime)
+      if (result.cleanup.status === "failed")
+        error(`Cleanup failed: ${result.cleanup.detail ?? "container cleanup failed"}`)
+      if (result.code === 0) log(`Package manifest: ${join(out, LAB_MANIFEST)}`)
+      return result.code
+    }
     mkdirSync(active.artifacts, { recursive: true })
     mkdirSync(join(active.root, "packages/kilo-jetbrains/.artifacts"), { recursive: true })
-    const installs =
-      options.command === "install" ||
-      options.command === "consent" ||
-      options.command === "desktop" ||
-      options.command === "matrix" ||
-      (options.build && (options.command === "evidence" || options.command === "shell"))
-    if (installs) {
-      const explicit = Boolean(options.kiloZip || options.coreArchive)
-      const needed = options.command === "install" || explicit || options.build || !(await hasEvidence(active, runtime))
-      if (needed) {
-        const zip = await resolvePluginZip(options, active, { build })
-        const spec = installSpec(options, active, name("install"), zip, core)
+    if (strict && packageDir) {
+      const install = async () => {
+        const spec = installSpec(options, active, name("install"), undefined, undefined, packageDir)
         const result = await runContainer(containerOptions(active, spec), runtime)
         if (result.cleanup.status === "failed")
           error(`Cleanup failed: ${result.cleanup.detail ?? "container cleanup failed"}`)
-        if (result.code !== 0) return result.code
-        if (options.command === "install") return 0
+        return result.code
+      }
+      if (options.command === "install") return await install()
+      if (!(await hasEvidence(active, runtime))) {
+        const failed = await install()
+        if (failed !== 0) return failed
+      }
+      const verify: ContainerSpec = {
+        name: name("verify" as Command),
+        command: ["verify", "--package", PACKAGE_ARG],
+        mounts: runMounts(active, { package: packageDir }),
+        env: containerEnv(options, active),
+      }
+      const checked = await runContainer(containerOptions(active, verify), runtime)
+      if (checked.cleanup.status === "failed")
+        error(`Cleanup failed: ${checked.cleanup.detail ?? "container cleanup failed"}`)
+      if (checked.code !== 0) return checked.code
+    } else {
+      const installs =
+        options.command === "install" ||
+        options.command === "consent" ||
+        options.command === "desktop" ||
+        options.command === "matrix" ||
+        (options.build && (options.command === "evidence" || options.command === "shell"))
+      if (installs) {
+        const explicit = Boolean(options.kiloZip || options.coreArchive)
+        const needed = options.command === "install" || explicit || options.build || !(await hasEvidence(active, runtime))
+        if (needed) {
+          const zip = await resolvePluginZip(options, active, { build })
+          const spec = installSpec(options, active, name("install"), zip, core)
+          const result = await runContainer(containerOptions(active, spec), runtime)
+          if (result.cleanup.status === "failed")
+            error(`Cleanup failed: ${result.cleanup.detail ?? "container cleanup failed"}`)
+          if (result.code !== 0) return result.code
+          if (options.command === "install") return 0
+        }
       }
     }
     if (publishesVnc(options.command)) log(`VNC: ${vncUrl(active.vncPort)}`)
@@ -588,7 +707,7 @@ export async function execute(options: WrapperOptions, config: WrapperConfig, de
     const spec: ContainerSpec = {
       name: name(options.command),
       command: options.command === "shell" ? ["-l"] : containerCommand(options),
-      mounts: runMounts(active, { license }),
+      mounts: runMounts(active, { license, package: packageDir }),
       env: containerEnv(options, active, { license: Boolean(license) }),
       ports: publishesVnc(options.command) ? [{ host: active.vncPort, container: VNC_CONTAINER_PORT }] : undefined,
       entrypoint: options.command === "shell" ? "bash" : undefined,

@@ -21,6 +21,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { verifyE2EPackage } from "./e2e-package-lib"
 
 const root = resolve(import.meta.dir, "..")
 const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew"
@@ -38,7 +39,9 @@ function parse(argv: string[]) {
   const values: Record<string, string> = {}
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg !== "--request" && arg !== "--result") throw new Error(`unknown argument: ${arg}`)
+    if (arg !== "--request" && arg !== "--result" && arg !== "--package") {
+      throw new Error(`unknown argument: ${arg}`)
+    }
     const value = argv[++i]
     if (!value) throw new Error(`missing value for ${arg}`)
     values[arg.slice(2)] = value
@@ -136,7 +139,9 @@ try {
 
 const request = args.request
 const result = args.result
-if (!request || !result) fail("usage: bun script/e2e-driver.ts --request <path> --result <path>")
+if (!request || !result) {
+  fail("usage: bun script/e2e-driver.ts --request <path> --result <path> [--package <manifest>]")
+}
 if (!existsSync(request)) fail(`request file does not exist: ${request}`)
 if (!existsSync(dirname(result))) fail(`result directory does not exist: ${dirname(result)}`)
 
@@ -164,17 +169,52 @@ if (payload.descriptorPath && existsSync(payload.descriptorPath)) {
   }
 }
 
-const command = [
-  gradlew,
-  "uiTest",
-  "--no-daemon",
-  "--no-configuration-cache",
-  "--console=plain",
-  "-Pkilo.e2e=true",
-  "-Pkilo.cli.pinned=false",
-  `-Pkilo.e2e.request=${request}`,
-  `-Pkilo.e2e.result=${result}`,
-]
+const packagePath = args.package ?? process.env.KILO_E2E_PACKAGE?.trim()
+let command: string[]
+let label = "uiTest"
+if (packagePath) {
+  let pkg: Awaited<ReturnType<typeof verifyE2EPackage>>
+  try {
+    pkg = await verifyE2EPackage(resolve(packagePath))
+  } catch (err) {
+    fail(`strict package rejected: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const java =
+    process.env.KILO_E2E_JAVA ||
+    (process.env.JAVA_HOME
+      ? join(process.env.JAVA_HOME, "bin", process.platform === "win32" ? "java.exe" : "java")
+      : "java")
+  const delimiter = process.platform === "win32" ? ";" : ":"
+  label = "strict uiTest"
+  command = [
+    java,
+    "-Djava.awt.headless=false",
+    "-Xmx4g",
+    `-Dkilo.e2e.request=${request}`,
+    `-Dkilo.e2e.result=${result}`,
+    `-Dkilo.e2e.pluginArchive=${pkg.plugin}`,
+    `-Dkilo.e2e.cliArchive=${pkg.cli}`,
+    "-Dkilo.e2e.cliMode=repo",
+    "-Dkilo.e2e.pinned=false",
+    `-Dkilo.e2e.ideVersion=${pkg.manifest.ideVersion}`,
+    `-Dkilo.e2e.package=${pkg.manifestPath}`,
+    "-cp",
+    pkg.classpath.join(delimiter),
+    pkg.manifest.driver.mainClass,
+  ]
+} else {
+  command = [
+    gradlew,
+    "uiTest",
+    "--no-daemon",
+    "--no-configuration-cache",
+    "--console=plain",
+    "-Pkilo.e2e=true",
+    "-Pkilo.cli.pinned=false",
+    `-Pkilo.e2e.request=${request}`,
+    `-Pkilo.e2e.result=${result}`,
+  ]
+}
 
 const override = Number(process.env.KILO_E2E_DRIVER_TIMEOUT_MS)
 const budget =
@@ -209,7 +249,7 @@ const pumps = [pump(child.stdout), pump(child.stderr)]
 const timer = setTimeout(() => {
   if (finished) return
   timedOut = true
-  console.error(`[jetbrains-e2e] uiTest exceeded ${budget}ms; terminating the Gradle/IDE process tree`)
+  console.error(`[jetbrains-e2e] ${label} exceeded ${budget}ms; terminating the Gradle/IDE process tree`)
   killTree(child.pid)
   setTimeout(() => killTree(child.pid, "SIGKILL"), TERM_GRACE)
 }, budget)
@@ -228,7 +268,7 @@ finished = true
 
 if (code !== 0) {
   if (!existsSync(result)) writeFallback(payload, result, output, timedOut ? "driver.timeout" : "driver.exit")
-  else console.error(`[jetbrains-e2e] uiTest exited with code ${code}; using the driver result`)
+  else console.error(`[jetbrains-e2e] ${label} exited with code ${code}; using the driver result`)
 }
 
 process.exit(0)

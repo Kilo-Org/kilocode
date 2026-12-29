@@ -44,6 +44,7 @@ import kotlin.time.Duration.Companion.seconds
 @Timeout(value = 45, unit = TimeUnit.MINUTES)
 class JetBrainsDriverTest {
     private val watchdog = Watchdog("jetbrains-driver", 5.minutes)
+    private var strictPackage: ArtifactVerifier.Package? = null
 
     @OptIn(ExperimentalSerializationApi::class)
     private val jsonc = Json {
@@ -111,6 +112,23 @@ class JetBrainsDriverTest {
             PluginConfigurator(split).installPluginFromPath(plugin)
             PluginConfigurator(split.frontendIDEContext).installPluginFromPath(plugin)
             evidence.log("installed plugin in backend and frontend contexts from ${plugin.fileName}")
+            val installedFailure = strictPackage?.let { pkg ->
+                runCatching {
+                    ArtifactVerifier.verifyInstalled(pkg, split.paths.pluginsDir.resolve("kilo.jetbrains"))
+                    ArtifactVerifier.verifyInstalled(
+                        pkg,
+                        split.frontendIDEContext.paths.pluginsDir.resolve("kilo.jetbrains"),
+                    )
+                }.exceptionOrNull()
+            }
+            if (installedFailure != null) {
+                evidence.fail("package.installed", actionable(installedFailure))
+                evidence.write(resultPath)
+                return
+            }
+            if (strictPackage != null) {
+                evidence.pass("package.installed", "backend and frontend split-mode plugin and CLI verified")
+            }
 
             split.runIdeTest(
                 testName = testName,
@@ -989,6 +1007,21 @@ class JetBrainsDriverTest {
         val cli = System.getProperty("kilo.e2e.cliArchive")?.takeIf { it.isNotBlank() }?.let(Path::of)
         if (cli == null || !Files.isRegularFile(cli)) {
             evidence.fail("cli.artifact", "local CLI archive is missing; run :backend:buildRepoCli")
+        }
+
+        val manifest = System.getProperty("kilo.e2e.package")?.takeIf { it.isNotBlank() }
+        if (manifest != null && plugin != null && cli != null) {
+            runCatching {
+                val pkg = ArtifactVerifier.load(Path.of(manifest))
+                ArtifactVerifier.verifyHost(pkg)
+                ArtifactVerifier.verifySupplied(pkg, plugin, cli)
+                pkg
+            }.onSuccess { pkg ->
+                strictPackage = pkg
+                evidence.pass("package.artifacts", "supplied plugin, CLI, target and hashes verified")
+            }.onFailure { error ->
+                evidence.fail("package.artifacts", actionable(error))
+            }
         }
 
         return !evidence.hasFailure()
