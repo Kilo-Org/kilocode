@@ -21,7 +21,7 @@ The extension prompts you to sign in when you first open Kilo Code in VS Code. C
 2. Open **User Profile**
 3. Click **Login with Kilo Code** and complete the browser-based sign-in flow
 
-If Kilo cannot open a browser, the **User Profile** view shows a sign-in URL and code to enter in a browser on another device.
+The **User Profile** view also shows a sign-in URL and code that you can open in a browser on another device.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -98,7 +98,7 @@ The selector remembers the organization for the current workspace so that worksp
 ### JetBrains
 
 1. Open **Settings → Tools → Kilo Code** and open **User Profile**.
-2. Use the organization selector to choose an organization or **Personal Account**. The selector shows **Select an organization** when a required selection is still missing. If your account is restricted to an organization, organization policy applies to the account and **Personal Account** is unavailable.
+2. Use the organization selector to choose an organization or **Personal Account**. The **User Profile** view shows **Select an organization** when a required selection is still missing. If your account is restricted to an organization, organization policy applies to the account and **Personal Account** is unavailable.
 3. Approve the organization change in your browser when prompted, or use the device code shown in the plugin when Kilo cannot open a browser.
 
 Organization policy controls what the plugin allows locally, including permissions, unrestricted mode, telemetry, and local inference credentials. See [Organization-managed policies](/docs/code-with-ai/platforms/jetbrains#organization-managed-policies) for the JetBrains behavior.
