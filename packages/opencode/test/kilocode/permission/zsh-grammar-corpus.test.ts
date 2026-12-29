@@ -63,7 +63,10 @@ describe("zsh grammar command corpus", () => {
     for (const [index, item] of corpus.cases.entries()) {
       const observed = observations[index]
       if (!observed) throw new Error(`Missing observation for ${item.id}`)
-      if (observed.grammar === "error") expect(observed.uncertain).toBe(true)
+      if (observed.grammar === "error") {
+        expect(observed.uncertain).toBe(true)
+        if (item.syntax === "valid") expect(item.findings).toContain("unsupported")
+      }
       if (item.syntax === "invalid") {
         expect(observed.grammar).toBe("error")
         expect(observed.uncertain).toBe(true)
@@ -78,6 +81,17 @@ describe("zsh grammar command corpus", () => {
         expect(observed.uncertain).toBe(true)
       }
     }
+  })
+
+  test("uses the loaded grammar version in the upstream decision text", () => {
+    const report = renderReport(corpus, observations, { ...versions, zsh: "9.9.9" })
+    const start = report.indexOf("## Upstream decision")
+    const end = report.indexOf("## Case results")
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const decision = report.slice(start, end)
+    expect(decision).toContain("tree-sitter-zsh@9.9.9")
+    expect(decision).not.toContain(versions.zsh)
   })
 
   test("keeps the committed report current", async () => {

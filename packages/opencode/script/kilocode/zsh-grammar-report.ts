@@ -258,10 +258,10 @@ export function renderReport(corpus: Corpus, obs: Observed[], versions: Versions
   lines.push("")
   lines.push("## Upstream decision")
   lines.push("")
-  lines.push("Decision: **stay upstream** on the pinned `tree-sitter-zsh@0.64.3`; do not maintain a fork.")
+  lines.push(`Decision: **stay upstream** on the pinned \`tree-sitter-zsh@${versions.zsh}\`; do not maintain a fork.`)
   lines.push("")
   lines.push(
-    "- At qualification time `0.64.3` was the latest published release and the upstream repository was active.",
+    `- At qualification time \`${versions.zsh}\` was the latest published release and the upstream repository was active.`,
   )
   lines.push(
     "- Upstream [issue #47](https://github.com/georgeharker/tree-sitter-zsh/issues/47) and open [PR #48](https://github.com/georgeharker/tree-sitter-zsh/pull/48) cover native constructs and malformed-pipeline recovery, including anonymous invocation arguments, multiple pending heredocs, empty substitution patterns, brace-delimited executable qualifiers and pipeline/list grouping.",
@@ -273,7 +273,7 @@ export function renderReport(corpus: Corpus, obs: Observed[], versions: Versions
     `- The Core classifier stays fail-closed on every parse error: all ${validSyntaxErrors.length} valid-syntax parse errors and all ${invalidSyntaxErrors.length} invalid-input parse errors are uncertain. Of ${misclassified.length} misclassified cases, ${uncertainMisclassified.length} are uncertain and ${cleanMisclassified.length} clean policy-safe AST-shape ${cleanMisclassified.length === 1 ? "case still reports" : "cases still report"} every command. A fork would add a maintained WASM binary and grammar security review for syntax the policy already rejects conservatively.`,
   )
   lines.push(
-    "- Review trigger: when a release newer than `0.64.3` is available, update the pin, run the corpus test, refresh this report and revisit the fork decision, especially for PR #48 and issue #42.",
+    `- Review trigger: when a release newer than \`${versions.zsh}\` is available, update the pin, run the corpus test, refresh this report and revisit the fork decision, especially for PR #48 and issue #42.`,
   )
   lines.push("")
   lines.push("## Case results")
