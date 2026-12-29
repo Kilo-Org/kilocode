@@ -2803,7 +2803,13 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
       )
       for (let index = 0; index < count; index++) {
         const button = buttons.nth(index)
-        if (await bounded(button.isVisible().catch(() => false), 300, false)) {
+        if (
+          await bounded(
+            button.isVisible().catch(() => false),
+            300,
+            false,
+          )
+        ) {
           await button.click({ timeout: 500 }).catch(() => undefined)
         }
       }
