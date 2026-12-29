@@ -528,21 +528,21 @@ setInterval(() => {}, 1000)
     registerFlow({
       id: "test.changed",
       steps: [
-        { kind: "wait", until: "nonempty" },
+        { kind: "wait", until: { contains: "BASE" } },
         { kind: "wait", until: "changed", timeoutMs: 5_000 },
         { kind: "signal", signal: "SIGINT" },
         { kind: "exit" },
       ],
     })
     const source = `
-const draw = (value) => process.stdout.write("\\x1b[2J\\x1b[H" + value)
+const draw = (value) => process.stdout.write("\\r" + value)
 draw("BASE")
 let ticks = 0
 const timer = setInterval(() => {
   ticks++
   if (ticks === 3) {
     clearInterval(timer)
-    draw("CHANGED")
+    draw("X")
     return
   }
   draw("BASE")
@@ -553,7 +553,7 @@ process.on("SIGINT", () => process.exit(0))
 setInterval(() => {}, 1000)
 `
     const result = await runSession({ binary: bun, args: ["-e", source], flow: "test.changed" })
-    expect(result.recording.final.text).toBe("CHANGED")
+    expect(result.recording.final.text).toBe("XASE")
   }, 30_000)
 
   test("surfaces stream errors raised after the last flow step", async () => {
