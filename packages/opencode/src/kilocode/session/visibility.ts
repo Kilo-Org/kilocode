@@ -128,6 +128,9 @@ export const forCloud = Effect.fn("SessionVisibility.forCloud")(function* (
   auth: Auth.Interface,
   cfg: Config.Interface,
 ) {
+  yield* Effect.tryPromise({ try: () => serveAccount.settleWindow(), catch: () => undefined }).pipe(
+    Effect.orElseSucceed(() => undefined),
+  )
   const before = yield* contextRevision()
   const host = yield* SessionHost.Service
   const hosted = yield* readAuthorizedTenant(host.registry.providers, id).pipe(

@@ -7,6 +7,7 @@ import z from "zod"
 
 const childMode = process.env.KILO_SESSION_VISIBILITY_E2E_CHILD === "1"
 const windowMode = process.env.KILO_SESSION_VISIBILITY_E2E_WINDOW === "1"
+const windowResolveMode = process.env.KILO_SESSION_VISIBILITY_E2E_WINDOW_RESOLVE === "1"
 const ORG_A = "11111111-1111-4111-8111-111111111111"
 const ORG_B = "22222222-2222-4222-8222-222222222222"
 const SUBJECT = "managed-visibility-e2e"
@@ -144,10 +145,11 @@ async function runChild() {
     "KILO_CONFIG_CONTENT",
     "KILO_ORG_ID",
     "KILO_ORGANIZATION_ID",
+    "KILO_ORGANIZATION_SCOPE",
   ]) {
     delete process.env[name]
   }
-  if (windowMode) process.env.KILO_ORGANIZATION_SCOPE = "window"
+  if (windowMode || windowResolveMode) process.env.KILO_ORGANIZATION_SCOPE = "window"
 
   const accountRefresh = refresh(SID)
   const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -171,6 +173,7 @@ async function runChild() {
     policy.mode = mode
     policy.generation++
   }
+  const policyGate: { gate?: Gate } = {}
 
   const issuer = Bun.serve({
     hostname: "127.0.0.1",
@@ -226,6 +229,11 @@ async function runChild() {
         const binding = issuerState.tokens.get(bearer(request) ?? "")
         if (request.method !== "GET" || binding?.scope !== POLICY_SCOPE || binding.org !== org) {
           return new Response(null, { status: 403 })
+        }
+        if (policyGate.gate) {
+          policyGate.gate.entered.resolve()
+          await policyGate.gate.release.promise
+          if (request.signal.aborted) return new Response(null, { status: 499 })
         }
         if (policy.mode === "fail") return new Response(null, { status: 503 })
         const base = {
@@ -364,10 +372,29 @@ async function runChild() {
           phase: "active",
           grant: { sub: SUBJECT, sid: SID, key, refresh: accountRefresh },
         })
+        if (windowMode || windowResolveMode) store.rememberWindowOrganization(SUBJECT, ORG_A)
       },
       undefined,
       async () => ({ name: "file", factory }),
     )
+
+    if (windowResolveMode) {
+      const [{ Effect }, { Auth }, { TestConfig }, { resolve }] = await Promise.all([
+        import("effect"),
+        import("../../../src/auth"),
+        import("../../fixture/config"),
+        import("../../../src/kilocode/permission/managed-context"),
+      ])
+      const auth = await Effect.runPromise(Auth.Service.pipe(Effect.provide(Auth.defaultLayer)))
+      const state = await Effect.runPromise(resolve(auth, TestConfig.make(), ORG_A))
+      expect(state.status).toBe("active")
+      if (state.status === "active") {
+        expect(state.organization).toBe(ORG_A)
+        expect(state.policy.policy.client_configuration?.hide_session_dollar_values).toBeUndefined()
+      }
+      expect(serveAccount.windowScope()).toBe(`org:${ORG_A}`)
+      return
+    }
 
     listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
     const authorization = `Basic ${Buffer.from(`kilo:${PASSWORD}`).toString("base64")}`
@@ -403,18 +430,27 @@ async function runChild() {
 
     if (windowMode) {
       setPolicy("hidden")
-      await choose(ORG_A)
-      await sync()
+      expect(serveAccount.windowScope()).toBe("inherited")
       expect(await visibility(SESSION_ORG)).toEqual({ status: "restricted" })
+      expect(serveAccount.windowScope()).toBe(`org:${ORG_A}`)
+
+      setPolicy("brief")
+      await sync()
+      const warmNow = Date.now()
+      const warm = await visibility(SESSION_ORG)
+      expect(warm.status).toBe("visible")
+      expect(warm.expiresAt).toBeGreaterThan(warmNow)
+      expect(warm.expiresAt).toBeLessThanOrEqual(warmNow + 2_000)
+      await Bun.sleep(1_200)
+
       const gate: Gate = {
         entered: Promise.withResolvers<void>(),
         release: Promise.withResolvers<void>(),
       }
-      receiverGate.id = SESSION_ORG
-      receiverGate.gate = gate
+      policyGate.gate = gate
       try {
         const pending = visibility(SESSION_ORG)
-        await within(gate.entered.promise, "blocked hosted visibility read")
+        await within(gate.entered.promise, "blocked policy refresh")
         const switching = choose(null)
         await waitUntil(() => serveAccount.windowScope() === "personal", "window organization switch")
         gate.release.resolve()
@@ -426,8 +462,7 @@ async function runChild() {
         expect(raced).toEqual({ status: "unavailable" })
       } finally {
         gate.release.resolve()
-        receiverGate.id = undefined
-        receiverGate.gate = undefined
+        policyGate.gate = undefined
       }
       return
     }
@@ -594,7 +629,7 @@ if (childMode) {
     process.exitCode = 1
   }
 } else {
-  const run = async (mode?: "window") => {
+  const run = async (mode?: "window" | "window-resolve") => {
     const root = await mkdtemp(join(tmpdir(), "kilo-session-visibility-e2e-"))
     try {
       const child = Bun.spawn([process.execPath, "--conditions=browser", import.meta.path], {
@@ -610,6 +645,7 @@ if (childMode) {
           KILO_SESSION_VISIBILITY_E2E_CHILD: "1",
           KILO_SESSION_VISIBILITY_E2E_ROOT: root,
           ...(mode === "window" ? { KILO_SESSION_VISIBILITY_E2E_WINDOW: "1" } : {}),
+          ...(mode === "window-resolve" ? { KILO_SESSION_VISIBILITY_E2E_WINDOW_RESOLVE: "1" } : {}),
         },
         stdout: "pipe",
         stderr: "pipe",
@@ -633,8 +669,13 @@ if (childMode) {
     65_000,
   )
   test.skipIf(process.platform === "win32")(
-    "detects a window-scoped organization switch during an in-flight hosted read",
+    "detects a window-scoped organization switch during policy refresh after startup adoption",
     () => run("window"),
+    65_000,
+  )
+  test.skipIf(process.platform === "win32")(
+    "resolves a fresh window-scoped process using its adopted stored window default",
+    () => run("window-resolve"),
     65_000,
   )
 }

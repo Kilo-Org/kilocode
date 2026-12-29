@@ -226,7 +226,6 @@ function readManagedPolicy(version: string) {
 
 async function managedSelection(override?: string): Promise<Selection> {
   const window = serveAccount.windowOrganization()
-  const windowKey = serveAccount.windowScope()
   let org = override ?? window ?? undefined
   // A failed optional account lookup must not block local work, but an unverified selection — or any unreadable
   // store/version check in a window-scoped process that may hold a SQLite window default — must fail closed.
@@ -244,6 +243,7 @@ async function managedSelection(override?: string): Promise<Selection> {
     }
     const key = policyReadKey(version)
     if (!override && cachedPersonal?.key === key && performance.now() < cachedPersonal.expiresAt) {
+      const windowKey = serveAccount.windowScope()
       return attributed(
         { status: "personal" },
         {
@@ -264,6 +264,7 @@ async function managedSelection(override?: string): Promise<Selection> {
     // A window-scoped serve process runs its own organization; the stored selection governs every other process. An
     // unresolved window organization throws, so the selection fails closed instead of using the stored one.
     const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant) : undefined
+    const windowKey = serveAccount.windowScope()
     const policy = own ? own.policy : record?.phase === "active" ? record.policy : undefined
     if (record?.phase === "active" && !policy && record.organizationRequired) {
       cachedPersonal = undefined
@@ -289,7 +290,8 @@ async function managedSelection(override?: string): Promise<Selection> {
       return refusal(org, deny("credential_scope_mismatch"), "invalid")
     }
     const { access: bearer, origin, expiresAt } = await oauth.policy(policy, AbortSignal.timeout(10_000))
-    if (localAccountVersion() !== version || Date.now() >= expiresAt) return unavailable(org, "unavailable")
+    if (localAccountVersion() !== version || serveAccount.windowScope() !== windowKey || Date.now() >= expiresAt)
+      return unavailable(org, "unavailable")
     return {
       status: "managed",
       organization: org,
@@ -533,7 +535,6 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
 ): Effect.fn.Return<PolicyState> {
   const override = normalize(organization)
   if (organization !== undefined && !override) return unavailable("unknown", "invalid")
-  const windowKey = serveAccount.windowScope()
   const dir = ((yield* InstanceRef) ?? capture())?.directory ?? ""
   // An explicit historical session read must not churn current execution stamps.
   const lane = JSON.stringify([dir, override])
@@ -549,6 +550,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     return next
   }
   const selection = yield* select(auth, config, override)
+  const windowKey = serveAccount.windowScope()
   observe(auth, selection)
   const state = observeLane(selection)
   if (selection.status !== "selected" && selection.status !== "managed") return selection
