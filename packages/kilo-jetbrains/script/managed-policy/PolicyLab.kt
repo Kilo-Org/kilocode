@@ -7,6 +7,7 @@ import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.app.Workspace
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.SessionSidePanelManager
 import ai.kilocode.client.session.SessionUi
 import ai.kilocode.client.session.ui.SessionMessageListPanel
@@ -292,6 +293,7 @@ private class Driver(private val project: Project) : Notifications {
                     "header" to views.filterIsInstance<SessionHeaderPanel>().firstOrNull()?.text().orEmpty(),
                     "prompt" to (prompt != null).toString(),
                     "auto" to session.auto.toString(),
+                    "preference" to KiloPluginSettings.getAutoApprove().toString(),
                     "card" to card?.text().orEmpty(),
                     "errors" to views.filterIsInstance<JComponent>()
                         .filter { it is MessageErrorView || it is SessionOutcomeView }.joinToString("\n") { it.text() },

@@ -4,6 +4,7 @@ import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.SessionRef
 import ai.kilocode.client.session.model.PermissionFileDiff
 import ai.kilocode.client.session.model.PermissionMeta
+import ai.kilocode.client.session.model.PermissionProvenance
 import ai.kilocode.client.session.model.PermissionRequestState
 import ai.kilocode.client.session.model.PermissionRuleDecision
 import ai.kilocode.client.session.model.SessionState
@@ -21,6 +22,9 @@ import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.PartSourceDto
 import ai.kilocode.rpc.dto.PartSourceTextDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
+import ai.kilocode.rpc.dto.PermissionApprovalCapabilitiesDto
+import ai.kilocode.rpc.dto.PermissionApprovalDto
+import ai.kilocode.rpc.dto.PermissionApprovalRevalidationDto
 import ai.kilocode.rpc.dto.PermissionFileDiffDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 import ai.kilocode.rpc.dto.PermissionRequestDto
@@ -327,6 +331,229 @@ class PromptLifecycleTest : SessionControllerTestBase() {
         edt { assertTrue(m.autoApprove) }
         emit(ChatEventDto.PermissionAsked("ses_test", permission("ordinary")))
         assertEquals(listOf("ordinary"), rpc.permissionReplyAttempts)
+    }
+
+    fun `test organization manual approval blocks automatic reply and requires a human`() {
+        val (m, _, _) = prompted()
+        edt { m.setAutoApprove(true) }
+        val request = permission("manual").copy(
+            metadata = emptyMap(),
+            managed = ManagedPermissionDto(7),
+            approval = PermissionApprovalDto(
+                provenance = "organization_manual",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(7),
+            ),
+        )
+        emit(ChatEventDto.PermissionAsked("ses_test", request))
+
+        assertTrue(rpc.permissionReplyAttempts.isEmpty())
+        val pending = m.model.state as SessionState.AwaitingPermission
+        assertEquals(PermissionProvenance.ORGANIZATION_MANUAL, pending.permission.provenance)
+        assertEquals(7L, pending.permission.revision)
+        assertTrue(pending.permission.manual)
+        assertTrue(pending.permission.persistent)
+        edt { assertTrue(m.autoApprove) }
+
+        edt { m.replyPermission("manual", PermissionReplyDto("once")) }
+        flush()
+        assertTrue(rpc.permissionReplyAttempts.isEmpty())
+        val refused = m.model.state as SessionState.AwaitingPermission
+        assertEquals(PermissionRequestState.ERROR, refused.permission.state)
+        assertTrue(refused.permission.message.orEmpty().contains("pending"))
+
+        val once = PermissionReplyDto("once", interactive = true)
+        edt { m.replyPermission("manual", once) }
+        flush()
+        assertEquals(once, rpc.permissionReplies.single().third)
+    }
+
+    fun `test managed policy ask refuses saved rules and automatic replies without legacy managed`() {
+        val (m, _, _) = prompted()
+        edt { m.setAutoApprove(true) }
+        val request = permission("policy").copy(
+            metadata = emptyMap(),
+            always = listOf("*"),
+            approval = PermissionApprovalDto(
+                provenance = "organization_policy",
+                capabilities = PermissionApprovalCapabilitiesDto(always = false, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(2),
+            ),
+        )
+        emit(ChatEventDto.PermissionAsked("ses_test", request))
+
+        assertTrue(rpc.permissionReplyAttempts.isEmpty())
+        val pending = m.model.state as SessionState.AwaitingPermission
+        assertEquals(PermissionProvenance.ORGANIZATION_POLICY, pending.permission.provenance)
+        assertFalse(pending.permission.persistent)
+
+        edt {
+            m.replyPermission("policy", PermissionReplyDto("always"))
+            m.replyPermission("policy", PermissionReplyDto("once"), PermissionAlwaysRulesDto(listOf("*")))
+            m.replyPermission("policy", PermissionReplyDto("once"))
+        }
+        flush()
+        assertTrue(rpc.permissionReplyAttempts.isEmpty())
+        assertTrue(rpc.permissionRulesSaved.isEmpty())
+        assertEquals(
+            PermissionRequestState.ERROR,
+            (m.model.state as SessionState.AwaitingPermission).permission.state,
+        )
+
+        val once = PermissionReplyDto("once", interactive = true)
+        edt { m.replyPermission("policy", once) }
+        flush()
+        assertEquals(once, rpc.permissionReplies.single().third)
+    }
+
+    fun `test local ask with revalidation keeps local automatic and rule choices`() {
+        val (m, _, _) = prompted()
+        val request = permission("local").copy(
+            metadata = emptyMap(),
+            always = listOf("doc:public"),
+            approval = PermissionApprovalDto(
+                provenance = "local",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = true),
+                revalidation = PermissionApprovalRevalidationDto(12),
+            ),
+        )
+        edt { m.setAutoApprove(true) }
+        emit(ChatEventDto.PermissionAsked("ses_test", request))
+
+        assertEquals(listOf("local"), rpc.permissionReplyAttempts)
+        assertEquals("once", rpc.permissionReplies.single().third.reply)
+        assertFalse(rpc.permissionReplies.single().third.interactive)
+
+        edt { m.setAutoApprove(false) }
+        rpc.permissionReplyAttempts.clear()
+        rpc.permissionReplies.clear()
+        emit(ChatEventDto.PermissionReplied("ses_test", "local"))
+        emit(ChatEventDto.PermissionAsked("ses_test", request.copy(id = "local2")))
+
+        val pending = m.model.state as SessionState.AwaitingPermission
+        assertEquals(PermissionProvenance.LOCAL, pending.permission.provenance)
+        assertEquals(12L, pending.permission.revision)
+        assertTrue(pending.permission.persistent)
+        assertFalse(pending.permission.manual)
+
+        val rules = PermissionAlwaysRulesDto(listOf("doc:public"))
+        edt { m.replyPermission("local2", PermissionReplyDto("always"), rules) }
+        flush()
+        assertEquals(rules, rpc.permissionRulesSaved.single().third)
+        assertEquals("always", rpc.permissionReplies.single().third.reply)
+    }
+
+    fun `test approval refresh updates the open card and ignores late downgrade`() {
+        val (m, _, _) = prompted()
+        val local = permission("swap").copy(
+            metadata = emptyMap(),
+            always = listOf("git *"),
+            approval = PermissionApprovalDto(
+                provenance = "local",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = true),
+                revalidation = PermissionApprovalRevalidationDto(4),
+            ),
+        )
+        emit(ChatEventDto.PermissionAsked("ses_test", local))
+        val first = (m.model.state as SessionState.AwaitingPermission).permission
+        assertEquals(PermissionProvenance.LOCAL, first.provenance)
+        assertTrue(first.persistent)
+
+        val manual = local.copy(
+            approval = PermissionApprovalDto(
+                provenance = "organization_manual",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(4),
+            ),
+        )
+        emit(ChatEventDto.PermissionAsked("ses_test", manual))
+        val upgraded = (m.model.state as SessionState.AwaitingPermission).permission
+        assertEquals(PermissionProvenance.ORGANIZATION_MANUAL, upgraded.provenance)
+        assertTrue(upgraded.manual)
+        assertFalse(upgraded.approvalKey == first.approvalKey)
+
+        emit(ChatEventDto.PermissionAsked("ses_test", local))
+        val kept = (m.model.state as SessionState.AwaitingPermission).permission
+        assertEquals(PermissionProvenance.ORGANIZATION_MANUAL, kept.provenance)
+        assertTrue(kept.manual)
+
+        val policy = local.copy(
+            approval = PermissionApprovalDto(
+                provenance = "organization_policy",
+                capabilities = PermissionApprovalCapabilitiesDto(always = false, automatic = false),
+            ),
+        )
+        emit(ChatEventDto.PermissionAsked("ses_test", policy))
+        val restricted = (m.model.state as SessionState.AwaitingPermission).permission
+        assertEquals(PermissionProvenance.ORGANIZATION_POLICY, restricted.provenance)
+        assertFalse(restricted.persistent)
+    }
+
+    fun `test reconnect surfaces organization manual approval without automatic reply`() {
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, config = ConfigDto(model = "kilo/gpt-5"))
+        val policy = PolicyDto("active", "org", 12, disableAutoApprove = true)
+        projectRpc.state.value = workspaceReady().copy(policy = policy)
+        val manual = permission("perm1").copy(
+            metadata = emptyMap(),
+            managed = ManagedPermissionDto(12),
+            approval = PermissionApprovalDto(
+                provenance = "organization_manual",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(12),
+            ),
+        )
+        rpc.pendingPermissionList.add(manual)
+        edt { KiloPluginSettings.setAutoApprove(true) }
+        val m = controller("ses_test")
+        flush()
+
+        assertTrue(rpc.permissionReplyAttempts.isEmpty())
+        edt {
+            assertFalse(m.automatic)
+            assertFalse(m.autoApprove)
+            assertTrue(KiloPluginSettings.getAutoApprove())
+        }
+        val pending = m.model.state as SessionState.AwaitingPermission
+        assertEquals(PermissionProvenance.ORGANIZATION_MANUAL, pending.permission.provenance)
+        assertEquals(12L, pending.permission.revision)
+
+        edt { m.replyPermission("perm1", PermissionReplyDto("once")) }
+        flush()
+        assertTrue(rpc.permissionReplyAttempts.isEmpty())
+        val once = PermissionReplyDto("once", interactive = true)
+        edt { m.replyPermission("perm1", once) }
+        flush()
+        assertEquals(once, rpc.permissionReplies.single().third)
+    }
+
+    fun `test reconnect keeps organization manual pending while auto-approving ordinary request`() {
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, config = ConfigDto(model = "kilo/gpt-5"))
+        projectRpc.state.value = workspaceReady()
+        val manual = permission("perm1").copy(
+            metadata = emptyMap(),
+            approval = PermissionApprovalDto(
+                provenance = "organization_manual",
+                capabilities = PermissionApprovalCapabilitiesDto(always = false, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(5),
+            ),
+        )
+        val ordinary = permission("ordinary").copy(metadata = emptyMap())
+        rpc.pendingPermissionList.addAll(listOf(manual, ordinary))
+        edt { KiloPluginSettings.setAutoApprove(true) }
+        val m = controller("ses_test")
+        flush()
+
+        assertEquals(listOf("ordinary"), rpc.permissionReplyAttempts)
+        assertTrue(rpc.permissionReplies.none { it.third.interactive })
+        val pending = m.model.state as SessionState.AwaitingPermission
+        assertEquals("perm1", pending.permission.id)
+        assertEquals(PermissionProvenance.ORGANIZATION_MANUAL, pending.permission.provenance)
+        assertFalse(pending.permission.persistent)
+        edt { assertTrue(m.autoApprove) }
+
+        edt { m.replyPermission("perm1", PermissionReplyDto("reject")) }
+        flush()
+        assertEquals("reject", rpc.permissionReplies.last().third.reply)
     }
 
     fun `test managed promotion prevents stale rule saves and only accepts human approvals`() {

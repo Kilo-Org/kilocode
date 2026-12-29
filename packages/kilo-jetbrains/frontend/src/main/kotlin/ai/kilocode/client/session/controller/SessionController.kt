@@ -1231,7 +1231,7 @@ class SessionController(
         assertEdt()
         val permission = (model.state as? SessionState.AwaitingPermission)?.permission
             ?.takeIf { it.id == requestId }
-            ?.takeUnless { it.managed != null && it.state == PermissionRequestState.RESPONDING } ?: return
+            ?.takeUnless { it.manual && it.state == PermissionRequestState.RESPONDING } ?: return
         if (!permission.accepts(reply, rules != null, automatic)) {
             updatePermission(requestId, PermissionRequestState.ERROR, KiloBundle.message("session.permission.refused"))
             return
@@ -2785,10 +2785,10 @@ class SessionController(
     @RequiresEdt
     private fun enqueue(perm: Permission) {
         // Core can upgrade a pending request in place. A late machine refusal must not undo it.
-        if (pending[perm.id]?.managed != null && perm.managed == null) return
+        if (pending[perm.id]?.manual == true && !perm.manual) return
         pending[perm.id] = perm
         val current = model.state as? SessionState.AwaitingPermission ?: return
-        if (current.permission.id == perm.id && current.permission.managed != perm.managed) {
+        if (current.permission.id == perm.id && current.permission.approvalKey != perm.approvalKey) {
             model.setState(SessionState.AwaitingPermission(perm))
         }
     }
@@ -3960,7 +3960,7 @@ private fun ConfigWarningDto.toDetailLine(): String {
 
 private fun toPermission(dto: PermissionRequestDto, hosted: Boolean): Permission {
     val ref = dto.tool?.let { ToolCallRef(it.messageID, it.callID) }
-    val state = dto.metadata["state"]?.takeIf { dto.managed == null }?.let { raw ->
+    val state = dto.metadata["state"]?.takeIf { dto.managed == null && dto.approval == null }?.let { raw ->
         PermissionRequestState.values().firstOrNull { item -> item.name.equals(raw, ignoreCase = true) }
     } ?: PermissionRequestState.PENDING
     val diffs = dto.fileDiffs.map {
@@ -4003,6 +4003,7 @@ private fun toPermission(dto: PermissionRequestDto, hosted: Boolean): Permission
         state = state,
         hosted = hosted,
         managed = dto.managed,
+        approval = dto.approval,
     )
 }
 

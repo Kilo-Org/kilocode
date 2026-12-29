@@ -121,22 +121,42 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
   const initial = { kind: "document", maxAgeSeconds: 300 } as const
   const revision = id === "RL-03-policy-revision-mid-prompt"
   const row = revision ? ask : chat
+  const restrictedPrompt =
+    row?.expect.kind === "prompt" && row.expect.attribution.startsWith("Organization disabled automatic approval")
   const policy = revision
     ? { ...initial, layers: [{ schema_version: 2, tools: { read: "ask" } }] }
     : (row?.policy ?? page?.policy ?? initial)
-  const version = page?.profile || page?.orgSwitch || policy.kind !== "document" ? undefined : await refresh(policy)
+  const version =
+    restrictedPrompt || page?.profile || page?.orgSwitch || policy.kind !== "document"
+      ? undefined
+      : await refresh(policy)
   if (page && !page.loginOnly) check(fixture.policyFetches().length, "No organization policy request")
   await cmd("open")
 
   if (row) {
+    if (restrictedPrompt) {
+      // BIN-24's policy disables the auto-approve control. Enable the saved preference first under
+      // the initial permissive policy, then apply the disabling policy to prove the human gate.
+      await wait("ready approval control", (ui) => ui.enabled === "true")
+      await cmd("auto", "true")
+      await wait("saved approval preference", (ui) => ui.preference === "true" && ui.auto === "true")
+      await refresh(policy)
+    }
     // Reload is asynchronous. Do not try to change the preference while the scope is loading.
     const managedPrompt =
       row.expect.kind === "prompt" &&
       (row.expect.attribution === "org" || row.expect.attribution.startsWith("Organization-policy ask"))
     const auto = managedPrompt
-    await wait("ready approval control", (ui) => ui.enabled === "true")
-    await cmd("auto", String(auto))
-    await wait("effective approval setting", (ui) => ui.auto === String(auto))
+    if (restrictedPrompt) {
+      await wait(
+        "restricted approval control",
+        (ui) => ui.enabled === "false" && ui.auto === "false" && ui.preference === "true" && automatic.test(ui.tooltip),
+      )
+    } else {
+      await wait("ready approval control", (ui) => ui.enabled === "true")
+      await cmd("auto", String(auto))
+      await wait("effective approval setting", (ui) => ui.auto === String(auto))
+    }
     fixture.setScript([...row.steps, { kind: "text", text: done }])
     await submit(revision ? "policy revision probe" : undefined)
     const before = await turn()
@@ -156,6 +176,11 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
         row.expect.match.test(before.card) && managed === ask.expect.match.test(before.card),
         "Incorrect approval attribution",
       )
+      if (restrictedPrompt) {
+        check(before.preference === "true", "Auto-approve preference was not enabled")
+        check(before.auto === "false", "Organization-disabled automatic approval was enabled")
+        check(!/still pending/i.test(before.card), "Automatic reply was attempted")
+      }
       if (managed) {
         if (!revision) check(before.auto === "true", "Auto-approve was not enabled during the managed ask")
         check(!/Always|Add to allowed|Auto-approve Rules/i.test(before.card), "Persistent approval offered")

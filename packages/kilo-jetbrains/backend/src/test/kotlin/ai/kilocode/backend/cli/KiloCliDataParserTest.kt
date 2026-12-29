@@ -3666,6 +3666,120 @@ class KiloCliDataParserTest {
     }
 
     @Test
+    fun `approval provenance drives rule persistence for live and recovered requests`() {
+        val manual = """{
+            "id":"perm1", "sessionID":"ses_1", "permission":"read", "managed":{"revision":9},
+            "approval":{"provenance":"organization_manual","capabilities":{"always":true,"automatic":false},"revalidation":{"revision":9}},
+            "patterns":["src/allowed.txt"], "always":["src/allowed.txt"],
+            "metadata":{"rules":[{"pattern":"src/allowed.txt","decision":"pending"}]}
+        }"""
+        val manualEvent = globalEvent(""""type":"permission.asked", "properties":$manual""")
+        val manualLive = assertIs<ChatEventDto.PermissionAsked>(
+            KiloCliDataParser.parseChatEvent("permission.asked", manualEvent),
+        )
+        val manualRecovered = KiloCliDataParser.parsePermissionRequests("[$manual]").single()
+        assertEquals(manualRecovered, manualLive.request)
+        assertEquals("organization_manual", manualRecovered.approval?.provenance)
+        assertEquals(true, manualRecovered.approval?.capabilities?.always)
+        assertEquals(false, manualRecovered.approval?.capabilities?.automatic)
+        assertEquals(9L, manualRecovered.approval?.revalidation?.revision)
+        assertEquals(9L, manualRecovered.managed?.revision)
+        assertEquals(listOf("src/allowed.txt"), manualRecovered.always)
+        assertEquals("src/allowed.txt", manualRecovered.ruleDecisions.single().pattern)
+
+        val policy = """{
+            "id":"perm2", "sessionID":"ses_1", "permission":"bash",
+            "approval":{"provenance":"organization_policy","capabilities":{"always":false,"automatic":false}},
+            "patterns":["rm -rf *"], "always":["rm *"],
+            "metadata":{"rules":["rm -rf *"]}
+        }"""
+        val stripped = KiloCliDataParser.parsePermissionRequests("[$policy]").single()
+        assertEquals("organization_policy", stripped.approval?.provenance)
+        assertEquals(false, stripped.approval?.capabilities?.always)
+        assertEquals(false, stripped.approval?.capabilities?.automatic)
+        assertNull(stripped.managed)
+        assertTrue(stripped.always.isEmpty() && stripped.rules.isEmpty() && stripped.ruleDecisions.isEmpty())
+
+        val local = """{
+            "id":"perm3", "sessionID":"ses_1", "permission":"read_mcp_resource",
+            "approval":{"provenance":"local","capabilities":{"always":true,"automatic":true},"revalidation":{"revision":3}},
+            "patterns":["doc:public"], "always":["doc:public"],
+            "metadata":{"rules":["doc:public"]}
+        }"""
+        val localRecovered = KiloCliDataParser.parsePermissionRequests("[$local]").single()
+        assertEquals("local", localRecovered.approval?.provenance)
+        assertEquals(true, localRecovered.approval?.capabilities?.always)
+        assertEquals(true, localRecovered.approval?.capabilities?.automatic)
+        assertEquals(3L, localRecovered.approval?.revalidation?.revision)
+        assertNull(localRecovered.managed)
+        assertEquals(listOf("doc:public"), localRecovered.always)
+        assertEquals("doc:public", localRecovered.ruleDecisions.single().pattern)
+
+        val unknown = """{
+            "id":"perm4", "sessionID":"ses_1", "permission":"bash",
+            "approval":{"provenance":"future","capabilities":{"always":true,"automatic":true}},
+            "patterns":["rm -rf *"], "always":["rm *"],
+            "metadata":{"rules":["rm -rf *"]}
+        }"""
+        val future = KiloCliDataParser.parsePermissionRequests("[$unknown]").single()
+        assertEquals("future", future.approval?.provenance)
+        assertTrue(future.always.isEmpty() && future.rules.isEmpty() && future.ruleDecisions.isEmpty())
+    }
+
+    @Test
+    fun `malformed approval fails closed and strips rules`() {
+        val missingCaps = """{
+            "id":"perm1", "sessionID":"ses_1", "permission":"bash",
+            "approval":{"provenance":"organization_manual"},
+            "patterns":["git status"], "always":["git *"],
+            "metadata":{"rules":["git status"]}
+        }"""
+        val first = KiloCliDataParser.parsePermissionRequests("[$missingCaps]").single()
+        assertEquals("organization_manual", first.approval?.provenance)
+        assertEquals(false, first.approval?.capabilities?.always)
+        assertEquals(false, first.approval?.capabilities?.automatic)
+        assertTrue(first.always.isEmpty() && first.rules.isEmpty() && first.ruleDecisions.isEmpty())
+
+        val notObject = """{
+            "id":"perm2", "sessionID":"ses_1", "permission":"bash",
+            "approval":true,
+            "patterns":["git status"], "always":["git *"],
+            "metadata":{"rules":["git status"]}
+        }"""
+        val second = KiloCliDataParser.parsePermissionRequests("[$notObject]").single()
+        assertNotNull(second.approval)
+        assertEquals("", second.approval?.provenance)
+        assertEquals(false, second.approval?.capabilities?.always)
+        assertEquals(false, second.approval?.capabilities?.automatic)
+        assertTrue(second.always.isEmpty() && second.ruleDecisions.isEmpty())
+
+        val nested = """{
+            "id":"perm3", "sessionID":"ses_1", "permission":"bash",
+            "approval":{
+                "provenance":{},
+                "capabilities":{"always":{},"automatic":[]},
+                "revalidation":{"revision":{}}
+            },
+            "patterns":["git status"], "always":["git *"],
+            "metadata":{"rules":["git status"]}
+        }"""
+        val third = KiloCliDataParser.parsePermissionRequests("[$nested]").single()
+        assertNotNull(third.approval)
+        assertEquals("", third.approval?.provenance)
+        assertEquals(false, third.approval?.capabilities?.always)
+        assertEquals(false, third.approval?.capabilities?.automatic)
+        assertNull(third.approval?.revalidation?.revision)
+        assertTrue(third.always.isEmpty() && third.rules.isEmpty() && third.ruleDecisions.isEmpty())
+
+        val nestedEvent = globalEvent(""""type":"permission.asked", "properties":$nested""")
+        val asked = assertIs<ChatEventDto.PermissionAsked>(
+            KiloCliDataParser.parseChatEvent("permission.asked", nestedEvent),
+        )
+        assertEquals("perm3", asked.request.id)
+        assertEquals("", asked.request.approval?.provenance)
+    }
+
+    @Test
     fun `parsePermissionRequest - command metadata extracted`() {
         val data = globalEvent("""
             "type": "permission.asked",
