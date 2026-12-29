@@ -84,6 +84,7 @@ const control = { interrupted: false }
 function trackedDockerRuntime(): DockerCommandRuntime {
   return {
     async exec(args, options) {
+      if (control.interrupted) return { code: 130, stdout: "", stderr: "Interrupted" }
       try {
         if (!options?.capture) {
           const child = Bun.spawn(["docker", ...args], {
@@ -126,6 +127,7 @@ async function run(
   args: string[],
   options: { cwd?: string; env?: Record<string, string> } = {},
 ): Promise<number> {
+  if (control.interrupted) return 130
   const child = Bun.spawn([commandName, ...args], {
     cwd: options.cwd,
     env: { ...process.env, ...options.env },
@@ -142,6 +144,7 @@ async function run(
 }
 
 async function capture(commandName: string, args: string[], cwd?: string): Promise<string> {
+  if (control.interrupted) throw new SetupError("Interrupted")
   const child = Bun.spawn([commandName, ...args], { cwd, stdout: "pipe", stderr: "pipe" })
   active.add(child)
   try {
