@@ -53,7 +53,7 @@ You also choose whether the link **includes new messages**:
 - With **Include new messages** off (the default), the link shows a snapshot of the conversation from when you created it.
 - With **Include new messages** on, the link follows the conversation as it continues, for as long as the link lasts.
 
-The same lifetime and new-message options apply when you share a cloud session from the web and when you share an authenticated session through MCP. Creating a replacement link disables the previous link for that session. Reopening the share dialog does not show the previous link URL; it only offers to create a replacement link, which disables the previous link for that session.
+The same lifetime and new-message options apply when you share a cloud session from the web and when you share an authenticated session through MCP. Creating a replacement link disables the previous link for that session. Reopening the share dialog does not show the previous link URL; it only offers to create a replacement link.
 
 Unsharing a session disables its link. Links created before these options were available keep their original lifetime and message behavior; create a new link if you need a different duration or live updates.
 
