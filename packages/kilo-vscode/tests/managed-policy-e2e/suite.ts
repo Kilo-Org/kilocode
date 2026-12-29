@@ -2789,7 +2789,7 @@ async function findCorePids(home: string) {
   if (process.platform === "darwin") {
     const ps = await command("ps", ["-E", "-ww", "-axo", "pid=,command="], { allowFailure: true })
     if (ps.exit !== 0) return []
-    return ps.stdout.flatMap((line) => {
+    return ps.stdout.split("\n").flatMap((line) => {
       const trimmed = line.trim()
       const space = trimmed.indexOf(" ")
       if (space < 1) return []
@@ -2923,25 +2923,32 @@ async function switchOrganization(
   throw new Error(`Timed out switching organization to ${name}; profile:\n${text.slice(0, 1500)}`)
 }
 
-async function clearTargetToasts(target: ChatTarget) {
-  const buttons = target.body.locator('[data-slot="toast-close-button"]')
-  const count = await bounded(
-    buttons.count().catch(() => 0),
-    300,
-    0,
-  )
-  for (let index = 0; index < count; index++) {
-    const button = buttons.nth(index)
+async function dismissToasts(body: Locator) {
+  const buttons = body.locator('[data-slot="toast-close-button"]')
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const count = await bounded(
+      buttons.count().catch(() => 0),
+      300,
+      0,
+    )
+    if (count === 0) return
+    const button = buttons.first()
     if (
-      await bounded(
+      !(await bounded(
         button.isVisible().catch(() => false),
         300,
         false,
-      )
+      ))
     ) {
-      await button.click({ timeout: 500 }).catch(() => undefined)
+      return
     }
+    await button.click({ timeout: 500 }).catch(() => undefined)
+    await Bun.sleep(100)
   }
+}
+
+async function clearTargetToasts(target: ChatTarget) {
+  await dismissToasts(target.body)
   await Bun.sleep(250)
 }
 
@@ -3032,26 +3039,7 @@ async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: 
 
   const clearToasts = async () => {
     if (!browser) return
-    for (const frame of frames(browser)) {
-      const buttons = frame.locator('[data-slot="toast-close-button"]')
-      const count = await bounded(
-        buttons.count().catch(() => 0),
-        300,
-        0,
-      )
-      for (let index = 0; index < count; index++) {
-        const button = buttons.nth(index)
-        if (
-          await bounded(
-            button.isVisible().catch(() => false),
-            300,
-            false,
-          )
-        ) {
-          await button.click({ timeout: 500 }).catch(() => undefined)
-        }
-      }
-    }
+    for (const frame of frames(browser)) await dismissToasts(frame.locator("body"))
     await Bun.sleep(250)
   }
 
