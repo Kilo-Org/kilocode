@@ -1,5 +1,5 @@
 import { lstat, readFile, realpath } from "node:fs/promises"
-import { isAbsolute, join, relative } from "node:path"
+import { isAbsolute, join, relative, sep } from "node:path"
 import type { DockerTarget } from "@kilocode/kilo-e2e/docker"
 
 export type BinaryArch = "arm64" | "x64"
@@ -259,7 +259,7 @@ async function contained(root: string, file: string, label: string) {
     throw error
   })
   const path = relative(root, real)
-  if (path.startsWith("..") || isAbsolute(path)) {
+  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) {
     throw new PrebuiltError("distribution", `${label} resolves outside the prebuilt CLI directory: ${file}`)
   }
 }
@@ -274,13 +274,14 @@ export async function validateDistribution(input: {
   await directory(input.dir, "Prebuilt CLI directory")
   const root = await realpath(input.dir)
   const binary = input.binary ?? join(input.dir, input.binaryName ?? "kilo")
+  await regular(binary, "Prebuilt CLI binary", "missing")
+  await contained(root, binary, "Prebuilt CLI binary")
   const validated = await validateBinary({
     file: binary,
     target: input.target,
     expectedSha256: input.expectedSha256,
     label: "Prebuilt CLI binary",
   })
-  await contained(root, binary, "Prebuilt CLI binary")
   const companions = distributionFiles(input.target.os)
   for (const file of companions) {
     const path = join(input.dir, file)

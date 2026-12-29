@@ -117,12 +117,16 @@ const TimingSchema = z.object({
 const EventSchema = z.discriminatedUnion("kind", [FrameSchema, ResizeSchema, TimingSchema])
 export type SessionEvent = z.infer<typeof EventSchema>
 
+const RowSchema = z
+  .string()
+  .refine((row) => !/[\r\n]/.test(row), "Screen cell rows must not contain line breaks")
+
 const ScreenSchema = z.object({
   cols: z.number().int().positive(),
   rows: z.number().int().positive(),
   cursor: CursorSchema,
   text: z.string(),
-  cells: z.array(z.string()),
+  cells: z.array(RowSchema),
   digest: z.string().regex(DIGEST),
 })
 export type SessionScreen = z.infer<typeof ScreenSchema>
@@ -369,8 +373,14 @@ function preserveNewlines(match: string) {
   return `[redacted]${"\n".repeat((match.match(/\n/g) ?? []).length)}`
 }
 
-function sanitizeBlock(input: string, secrets: readonly string[]) {
-  let text = stripVTControlCharacters(input).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "")
+export function retainedProfile(error: unknown) {
+  if (!error || typeof error !== "object") return undefined
+  const value = Reflect.get(error, "profile")
+  return typeof value === "string" ? value : undefined
+}
+
+function redactSegments(input: string, secrets: readonly string[]) {
+  let text = input
   for (const secret of secrets) {
     if (secret.length >= 4) text = text.split(secret).join(preserveNewlines(secret))
   }
@@ -378,14 +388,26 @@ function sanitizeBlock(input: string, secrets: readonly string[]) {
   return text
 }
 
+function sanitizeBlock(input: string, secrets: readonly string[]) {
+  const text = stripVTControlCharacters(input).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "")
+  const segments = text.split("[redacted]")
+  if (segments.length === 1) return redactSegments(text, secrets)
+  return segments.map((segment) => redactSegments(segment, secrets)).join("[redacted]")
+}
+
 export function sanitizeText(input: string, secrets: readonly string[] = []): string {
   return sanitizeBlock(input, secrets)
 }
 
 function sanitizeCells(rows: readonly string[], secrets: readonly string[]): string[] {
-  const cleaned = sanitizeBlock(rows.map((row) => row.replace(/\s+$/u, "")).join("\n"), secrets).split("\n")
-  const result = cleaned.length === rows.length ? cleaned : rows.map((row) => sanitizeBlock(row, secrets))
-  return result.map((row) => row.replace(/\s+$/u, ""))
+  return sanitizeBlock(
+    rows
+      .map((row) => row.replace(/\s+$/u, ""))
+      .join("\n"),
+    secrets,
+  )
+    .split("\n")
+    .map((row) => row.replace(/\s+$/u, ""))
 }
 
 function hashText(text: string) {
@@ -478,17 +500,16 @@ async function createProfile(): Promise<ProfilePaths> {
     cache: join(root, ".cache"),
     tmp: join(root, "tmp"),
   }
-  try {
-    await Promise.all(
-      [profile.project, profile.config, profile.data, profile.state, profile.cache, profile.tmp].map((dir) =>
-        mkdir(dir, { recursive: true }),
-      ),
-    )
-  } catch (error) {
-    await rm(root, { recursive: true, force: true })
-    throw error
-  }
-  return profile
+  const results = await Promise.allSettled(
+    [profile.project, profile.config, profile.data, profile.state, profile.cache, profile.tmp].map((dir) =>
+      mkdir(dir, { recursive: true }),
+    ),
+  )
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
+  if (!failure) return profile
+  await rm(root, { recursive: true, force: true }).catch(() => undefined)
+  if (failure.reason instanceof Error) throw failure.reason
+  throw new SessionError(`Failed to create profile directory: ${String(failure.reason)}`)
 }
 
 function parseRecording(input: unknown): SessionRecording {
@@ -796,7 +817,12 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     }
   }
 
-  if (state.failure) throw state.failure
+  if (state.failure) {
+    if (options.keepProfile && profile && state.failure instanceof Error) {
+      Object.defineProperty(state.failure, "profile", { value: profile.root, configurable: true })
+    }
+    throw state.failure
+  }
   const root = profile?.root
   if (!root) throw new SessionError("Session profile was not created")
   const final = state.final ?? snapshot(screen, secrets)
@@ -847,7 +873,7 @@ export async function replaySession(
   })
   const secrets = options.secrets ?? []
   const expected = redactScreen(recording.final, secrets)
-  const actual = redactScreen(result.recording.final, secrets)
+  const actual = result.recording.final
   const matched =
     actual.cols === expected.cols &&
     actual.rows === expected.rows &&
@@ -1093,6 +1119,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     else if (options.events !== "-") console.log(JSON.stringify(result.recording, null, 2))
     return MANAGED_POLICY_EXIT_CODES.passed
   } catch (error) {
+    const retained = retainedProfile(error)
+    if (retained) console.error(`[pty-driver] retained profile: ${retained}`)
     if (error instanceof SessionInterrupted) {
       console.error(`[pty-driver] ${error.message}`)
       return MANAGED_POLICY_EXIT_CODES.interrupted

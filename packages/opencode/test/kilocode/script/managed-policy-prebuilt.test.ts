@@ -113,6 +113,15 @@ describe("prebuilt artifact validation", () => {
         name: "PrebuiltError",
         code: "target",
       })
+      if (process.platform !== "win32") {
+        writeFileSync(join(dir, "..kilo"), elf("x64"))
+        const dotted = await validateDistribution({
+          dir,
+          target: { os: "linux", arch: "x64" },
+          binary: join(dir, "..kilo"),
+        })
+        expect(dotted.file).toBe(join(dir, "..kilo"))
+      }
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -166,6 +175,21 @@ describe("prebuilt artifact validation", () => {
         symlinkSync(external, join(escaping, "tree-sitter"), "dir")
         await expect(
           validateDistribution({ dir: escaping, target: { os: "linux", arch: "x64" } }),
+        ).rejects.toMatchObject({ code: "distribution" })
+
+        const externalBin = join(root, "external-bin")
+        mkdirSync(externalBin)
+        writeFileSync(join(externalBin, "kilo"), elf("x64"))
+        const escapingBinary = join(root, "escaping-binary")
+        distribution(escapingBinary)
+        symlinkSync(externalBin, join(escapingBinary, "linked"), "dir")
+        await expect(
+          validateDistribution({
+            dir: escapingBinary,
+            target: { os: "linux", arch: "x64" },
+            binary: join(escapingBinary, "linked", "kilo"),
+            expectedSha256: "a".repeat(64),
+          }),
         ).rejects.toMatchObject({ code: "distribution" })
       }
 

@@ -364,7 +364,7 @@ setInterval(() => {}, 1000)
         os: process.platform as "darwin" | "linux" | "win32",
         arch: process.arch as "arm64" | "x64",
       }
-      const recording = {
+      const recording: SessionRecording = {
         schemaVersion: 1,
         flow: "tui.input",
         binary: {
@@ -388,6 +388,9 @@ setInterval(() => {}, 1000)
         replaySession(recording, { binary: bun, target: { os: other, arch: host.arch } }),
       ).rejects.toMatchObject({ code: "target" })
       await expect(replaySession(recording, { binary: bun })).rejects.toMatchObject({ code: "digest" })
+      const malformed = structuredClone(recording)
+      malformed.final.cells = ["bad\nrow"]
+      await expect(replaySession(malformed, { binary: bun })).rejects.toThrow("Invalid session recording")
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -522,6 +525,52 @@ setInterval(() => {}, 1000)
     expect(replay.expected.text).toContain("[redacted]")
     expect(replay.expected.cells.join("\n")).not.toContain("topsecretvalue")
     expect(replay.expected.digest).toBe(replay.actual.digest)
+  }, 30_000)
+
+  test("replay redaction is idempotent for secrets inside the redaction marker", async () => {
+    registerFlow({
+      id: "test.replay.idempotent",
+      steps: [
+        { kind: "wait", until: { contains: "READY" } },
+        { kind: "signal", signal: "SIGINT" },
+        { kind: "exit" },
+      ],
+    })
+    const source = `
+process.stdout.write("\\x1b[2J\\x1b[HBANNER:CUSTOM:redact\\r\\nREADY")
+process.stdin.setRawMode(true)
+process.stdin.resume()
+process.on("SIGINT", () => process.exit(0))
+setInterval(() => {}, 1000)
+`
+    const raw = await runSession({ binary: bun, args: ["-e", source], flow: "test.replay.idempotent" })
+    expect(raw.recording.final.text).toContain("CUSTOM:redact")
+    const replay = await replaySession(raw.recording, {
+      binary: bun,
+      args: ["-e", source],
+      secrets: ["redact"],
+    })
+    expect(replay.matched).toBe(true)
+    expect(replay.expected.text).toContain("CUSTOM:[redacted]")
+    expect(replay.actual.text).toContain("CUSTOM:[redacted]")
+    expect(replay.expected.cells).toEqual(replay.actual.cells)
+    expect(replay.expected.digest).toBe(replay.actual.digest)
+
+    const redacted = await runSession({
+      binary: bun,
+      args: ["-e", source],
+      flow: "test.replay.idempotent",
+      secrets: ["redact"],
+    })
+    const replayed = await replaySession(redacted.recording, {
+      binary: bun,
+      args: ["-e", source],
+      secrets: ["redact"],
+    })
+    expect(replayed.matched).toBe(true)
+    expect(replayed.expected.text).toBe(redacted.recording.final.text)
+    expect(replayed.expected.cells).toEqual(redacted.recording.final.cells)
+    expect(replayed.expected.digest).toBe(redacted.recording.final.digest)
   }, 30_000)
 
   test("wait changed compares visible screen content instead of raw PTY chunks", async () => {
@@ -671,6 +720,65 @@ setInterval(() => {}, 1000)
       rmSync(root, { recursive: true, force: true })
     }
   }, 30_000)
+
+  test("CLI reports the retained profile path when a kept run or replay fails", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-pty-keep-fail-"))
+    const flowFile = join(root, "flow.json")
+    const recordingFile = join(root, "recording.json")
+    writeFileSync(
+      flowFile,
+      JSON.stringify({
+        id: "test.keep.fail",
+        steps: [{ kind: "wait", until: { contains: "NEVER" }, timeoutMs: 150 }],
+      }),
+    )
+    const digest = await sha256(bun)
+    writeFileSync(
+      recordingFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        flow: "test.keep.fail",
+        binary: {
+          sha256: digest,
+          target: { os: process.platform, arch: process.arch },
+        },
+        initial: { cols: 100, rows: 40 },
+        events: [],
+        final: {
+          cols: 100,
+          rows: 40,
+          cursor: { x: 0, y: 0 },
+          text: "",
+          cells: [],
+          digest: "0".repeat(64),
+        },
+        exit: { code: null, signal: null },
+        cleanup: { profileRemoved: true },
+      }),
+    )
+    try {
+      const modes = [
+        ["--flow-file", flowFile],
+        ["--flow-file", flowFile, "--replay", recordingFile],
+      ]
+      for (const mode of modes) {
+        const child = Bun.spawn(
+          [bun, driver, "--binary", bun, ...mode, "--keep-profile", "--", "-e", app()],
+          { stdout: "ignore", stderr: "pipe" },
+        )
+        const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+        expect(code).toBe(1)
+        const line = stderr.split("\n").find((row) => row.includes("retained profile:"))
+        const profile = line?.split("retained profile:").at(1)?.trim()
+        expect(profile).toBeDefined()
+        if (!profile) continue
+        expect(existsSync(profile)).toBe(true)
+        rmSync(profile, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 45_000)
 })
 
 function alive(pid: number) {
