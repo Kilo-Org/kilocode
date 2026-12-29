@@ -9,6 +9,7 @@ import { prepareWorkspace, startManagedPolicyFixture } from "../src/managed-poli
 import {
   buildChatScenarios,
   buildUiScenarios,
+  cloudHistoryCatalog,
   listManagedPolicyScenarios,
   managedPolicyCatalog,
   ZSH_SCENARIO_SELECTORS,
@@ -34,6 +35,10 @@ describe("managed policy catalog and selector", () => {
       CUSTOMER: 2,
       RELOAD: 4,
     })
+    const history = cloudHistoryCatalog()
+    expect(history).toHaveLength(3)
+    expect(history.every((row) => row.group === "HIST")).toBe(true)
+    expect(catalog.some((row) => row.group === "HIST")).toBe(false)
 
     const zsh = catalog.filter((row) =>
       ZSH_SCENARIO_SELECTORS.some(
