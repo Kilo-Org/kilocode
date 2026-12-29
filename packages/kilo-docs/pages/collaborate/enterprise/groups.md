@@ -86,6 +86,40 @@ Start with the required **All OS** baseline. Use the editor tabs below or edit t
 - **Fallback:** Applies when no rule matches. Without one, the list adds no restriction.
 - **Unrestricted mode** (`unrestricted_mode`): Choose **Allow** or **Deny** only.
 
+#### JSON format and built-in tools
+
+In JSON, actions are lowercase strings: `"allow"`, `"ask"`, and `"deny"`. `schema_version` must be `2`, and `unrestricted_mode` accepts only `"allow"` or `"deny"`.
+
+The `tools` map configures built-in tools by name. Each entry is either a shorthand action string or an object with `rules` and an optional `fallback`:
+
+```json
+{
+  "schema_version": 2,
+  "unrestricted_mode": "allow",
+  "tools": {
+    "edit": { "rules": [{ "pattern": "docs/*", "action": "ask" }], "fallback": "deny" },
+    "webfetch": "ask"
+  },
+  "mcp_tools": {
+    "rules": [{ "pattern": "catalog_*", "action": "ask" }],
+    "fallback": "deny"
+  }
+}
+```
+
+- **Tool keys:** 1–128 characters using only letters, digits, `_`, `.`, `*`, `:`, and `-`. A maximum of 100 tools is allowed per layer, and the `__proto__` key is rejected.
+- **`tools.bash`:** Accepts only a string action. Configure command-level rules under [`shell`](#cooperative-shell-boundary) instead of a rule-list object.
+- **`tools.webfetch`:** URL resources have their `http://` or `https://` scheme stripped before pattern matching, so match patterns against `host/path?query` (for example `example.com/docs/*`).
+- **Rule lists:** Each rule has `pattern` and `action`. Patterns are 1–512 characters, must contain at least one non-whitespace character, and cannot contain control characters. Up to 100 rules are allowed per rule list.
+
+#### Policy validation limits
+
+- **Layer size:** Up to 32 KiB of JSON per permission layer.
+- **Envelope size:** Up to 256 KiB of JSON per delivered policy envelope.
+- **Layers:** 1–202 permission layers per policy.
+- **Shell allowlist:** `allowed_shells` holds up to 16 unique lowercase shell IDs matching `^[a-z][a-z0-9-]{0,31}$`.
+- **Cache lifetime:** `max_age_seconds` must be a positive integer up to 300 seconds.
+
 #### File permissions
 
 In **Built-in & Shell**, choose `read` for reads or `edit` for edits, writes, and patches. Set one action for the tool or add rules for paths relative to the worktree root.
