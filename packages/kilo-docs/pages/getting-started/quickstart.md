@@ -41,6 +41,37 @@ To change which actions require approval, open **Settings** (gear icon) and go t
 Kilo Code works iteratively. Continue giving feedback or follow-up instructions until your task is complete. The assistant will propose file edits, run commands, and complete your request step by step.
 
 {% /tab %}
+{% tab label="JetBrains" %}
+
+## JetBrains Quickstart
+
+### Step 1: Open Kilo Code
+
+Open the **Kilo Code** tool window in your JetBrains IDE to show the chat panel and session list.
+
+### Step 2: Type Your Task
+
+Type a clear, concise description of what you want Kilo Code to do in the prompt. The same examples work here:
+
+- "Create a file named `hello.txt` containing 'Hello, world!'."
+- "Write a Python function that adds two numbers."
+- "Create an HTML file for a simple website with the title 'Kilo test'"
+
+### Step 3: Send Your Task
+
+Press **Enter** to send.
+
+### Step 4: Review & Approve Actions
+
+Kilo analyzes your request and proposes actions. Actions that need approval show a permission card with the tool name and arguments, where you can approve or reject each request. When your organization manages permissions, some requests allow only **Allow once** or **Reject**.
+
+To change which actions require approval, open **Settings → Tools → Kilo Code** and go to **Auto-Approve**. You can set each tool to Allow, Ask, or Deny. See [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) for details.
+
+### Step 5: Iterate and Review
+
+Kilo works iteratively. Continue giving feedback or follow-up instructions until your task is complete. The assistant proposes file edits, runs commands, and completes your request step by step.
+
+{% /tab %}
 {% tab label="CLI" %}
 
 ## CLI Quickstart
