@@ -67,13 +67,14 @@ The **Local Model Server** section manages a server that runs models on your own
 **Models** lists the models you've added and lets you configure each one. Select **Add model** and choose:
 
 - **Catalog → Anaconda** — opens the **Anaconda Model Catalog**, where you can browse and download models from Anaconda. See [Model catalog](#model-catalog).
+- **Catalog → NVIDIA** — available on supported NVIDIA RTX GPUs on Windows and Linux; opens the public **NVIDIA Model Catalog**, backed by NVIDIA's local inference recipes.
 - **Import → Local GGUF** — adds a model from a `.gguf` file on disk.
 
 Once you have models, use **Search models** and the source filter (**All models**, **Catalog models**, or **Imported models**) to narrow the list. Each model shows whether it's **Loaded** or **Not loaded**. Its {% svgIcon src="/docs/img/desktop/ellipsis.svg" /%} menu can **Remove from model server** or reveal the file on disk. For a model you downloaded from the catalog, it can also **Delete downloaded model**, which removes the file from your computer; you can download it again later. Expand a catalog model and select **View in catalog** to open its catalog entry.
 
 ### Model catalog
 
-The **Anaconda Model Catalog** lists models available through your Anaconda account. If you aren't signed in, select **Sign in to Anaconda**. Kilo Desktop opens your browser to finish signing in, and the button reads **Waiting for browser…** until you do; select **Cancel** to stop. You can also sign in from [Account](/docs/desktop/settings/general#account).
+The local model server doesn't require a Kilo account. The **Anaconda Model Catalog** lists models available through your Anaconda account. If you aren't signed in, select **Sign in to Anaconda**. Kilo Desktop opens your browser to finish signing in, and the button reads **Waiting for browser…** until you do; select **Cancel** to stop. You can also sign in from [Account](/docs/desktop/settings/general#account).
 
 - **Recommended Models** suggests **Chat & coding** and **Lightweight models** that suit your machine.
 - **Search models** matches names, publishers, descriptions, licenses, tags, and quantizations. The sort button orders the list by **Newest**, **Estimated performance**, **Fastest**, **Largest**, or **Smallest**.
@@ -81,11 +82,13 @@ The **Anaconda Model Catalog** lists models available through your Anaconda acco
 
 Select a model to see its **Details**: a description, **Parameters**, **Context Window**, **License**, **Purpose**, and **Capabilities**. To download it, go to **Add to model server**, choose a quantization (each one shows its file size), and select **Add model**. Kilo Desktop picks the quantization that best fits your hardware by default, and you can't add one that needs more memory than your machine can safely use.
 
+The **NVIDIA Model Catalog** is public and requires no account. It's available on supported NVIDIA RTX GPUs on Windows and Linux and is backed by NVIDIA's local inference recipes.
+
 While the file downloads, the model shows **Downloading** with a percentage; select {% svgIcon src="/docs/img/desktop/x.svg" /%} to cancel. Kilo Desktop retries when the connection drops, and if a download stops, for example because you quit the app, adding the model again continues where it left off. The model shows **Verifying** while Kilo Desktop checks the finished file, and **Added** when it's ready. If a download fails — for example, because there isn't enough disk space — the error appears below the quantization, and you can select **Try again**.
 
 ### Model settings
 
-Select a model to open its settings, grouped into **General**, **Sampling**, and **Advanced** tabs. Every control has an automatic default so you only change what you need. After making a change, you can select the {% svgIcon src="/docs/img/desktop/rotate-ccw.svg" /%} reset button next to a control to return it to the default. Changes save automatically.
+Select a model to open its settings, grouped into **General**, **Sampling**, and **Advanced** tabs. Every control has an automatic default so you only change what you need. Models with a launch recipe, such as NVIDIA catalog models, start from the recipe's defaults for `llama.cpp` flags, context length, and sampling. Your changes override the recipe values, and matching **Extra Arguments** override the recipe flags. After making a change, you can select the {% svgIcon src="/docs/img/desktop/rotate-ccw.svg" /%} reset button next to a control to return it to the default. Changes save automatically.
 
 **General**
 
@@ -104,7 +107,7 @@ Select a model to open its settings, grouped into **General**, **Sampling**, and
 
 **Advanced**
 
-- **Extra Arguments** — pass `llama.cpp` flags exactly as you would on the command line (for example `--n-gpu-layers 99`). Matching flags override the settings in the other tabs; app-managed flags are refused.
+- **Extra Arguments** — pass `llama.cpp` flags exactly as you would on the command line (for example `--n-gpu-layers 99`). Matching flags override the settings in the other tabs and launch recipe defaults; app-managed flags are refused.
 
 ### Runtime settings
 

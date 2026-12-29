@@ -36,7 +36,11 @@ A Kilo account is also required to use [conda environments](/docs/desktop/featur
 
 Choose **High autonomy** to leave existing permission overrides unchanged and otherwise use Kilo's defaults, or **Review first** to add permission prompts for file edits and commands, including commands that read `.env` files or print environment variables. High autonomy isn't auto-approve: the separate **Approval mode** control determines how permission requests are answered.
 
-### 4. Create a workspace
+### 4. Local model (optional)
+
+On supported NVIDIA RTX GPUs on Windows and Linux, onboarding offers an optional **Local model** step. Select **Install in the background** to start downloading a recommended model from the public NVIDIA catalog and continue setup while it downloads, or select **Skip** to continue without a local model. **Continue** becomes available after the download starts, and also when no model fits your hardware. If the catalog fails to load, retry or skip the step. See [Local inference](/docs/desktop/features/local-inference) for details.
+
+### 5. Create a workspace
 
 A workspace groups one or more folders on your machine. The primary folder is the session's working directory; the agent can also access the other folders. A workspace isn't a filesystem sandbox.
 
@@ -61,7 +65,7 @@ The sidebar on the left manages your sessions and workspaces.
 - **New session** (⌘N on macOS, Ctrl+Shift+N on Windows/Linux) opens the New Session page in the workspace selected in the sidebar.
 - **Search** (⌘K / Ctrl+Shift+K) finds past sessions and workspaces.
 - **Saved** lists the chats you've bookmarked and the text you've saved. See [Reading and Saved](/docs/desktop/features/reading#save-text-and-bookmark-chats).
-- **Workspace filter** — choose **All workspaces**, **No workspace** (sessions that aren't in a workspace), or a single workspace. You can also create a [**New workspace**](#4-create-a-workspace) here.
+- **Workspace filter** — choose **All workspaces**, **No workspace** (sessions that aren't in a workspace), or a single workspace. You can also create a [**New workspace**](#5-create-a-workspace) here.
 - **Session list options** {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} — organize the list:
   - **Grouping**: **Status**, **Workspace**, **Updated**, or **Workspace Board** (one section per [workspace board](/docs/desktop/features/workspace-board) column).
   - **Ordering**: **Updated** or **Title**.
