@@ -67,6 +67,8 @@ Policy changes are enforced everywhere members use models, including the extensi
 Your Enterprise organization must have managed permission policies enabled.
 {% /callout %}
 
+Managed permission policies are supported in the **VS Code extension**, **Kilo CLI/TUI**, and **JetBrains plugin**. Clients enforce policies client-side, and **Cloud Agents** are not covered by managed permission policies. A client that encounters an unsupported policy schema version fails closed and must be updated to a newer version of Kilo before managed operations resume.
+
 1. As an Owner or Admin, open **Groups / Policies** > **Policies** > **Create policy**.
 2. Choose **Agent permissions** for tool access or [Client configuration](#client-configuration) for client settings.
 3. Name the policy, configure it, and save it.

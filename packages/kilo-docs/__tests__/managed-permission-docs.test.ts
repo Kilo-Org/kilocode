@@ -35,6 +35,14 @@ describe("managed permission documentation", () => {
     expect(anchors(editor)).not.toContain("managed-permission-policies")
   })
 
+  it("documents supported clients and the Cloud Agents limitation", () => {
+    const enterprise = groups()
+
+    expect(enterprise).toContain("**VS Code extension**, **Kilo CLI/TUI**, and **JetBrains plugin**")
+    expect(enterprise).toContain("**Cloud Agents** are not covered by managed permission policies")
+    expect(enterprise).toContain("unsupported policy schema version fails closed")
+  })
+
   it("explains restrict-only allow, strictest-wins composition, and OS additions", () => {
     const enterprise = groups()
 
