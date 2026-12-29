@@ -577,7 +577,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           const attachments: Omit<SessionV1.FilePart, "id" | "sessionID" | "messageID">[] = []
           for (const contentItem of result.content) {
             if (contentItem.type === "text") textParts.push(contentItem.text)
-            else if (contentItem.type === "image") {
+            else if (contentItem.type === "image" || contentItem.type === "audio") { // kilocode_change - audio uses the same file attachment path as image
               attachments.push({
                 type: "file",
                 mime: contentItem.mimeType,

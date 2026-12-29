@@ -47,10 +47,17 @@ const def = {
 } as MCPToolDef
 
 const client = {
-  callTool: async () => ({
-    content: [{ type: "resource_link" as const, uri: "file:///tmp/notes.md", name: "notes.md" }],
-  }),
+  callTool: async (params: { name: string }) =>
+    params.name === "play"
+      ? { content: [{ type: "audio" as const, mimeType: "audio/wav", data: "UklGRg==" }] }
+      : { content: [{ type: "resource_link" as const, uri: "file:///tmp/notes.md", name: "notes.md" }] },
 } as unknown as Client
+
+const audio = {
+  name: "play",
+  description: "Play a clip",
+  inputSchema: { type: "object", properties: {} },
+} as MCPToolDef
 
 const fakePlugin = Plugin.Service.of({
   init: () => Effect.void,
@@ -101,6 +108,7 @@ const layer = Layer.mergeAll(
       tools: () =>
         Effect.succeed({
           docs_find: { def, client, clientName: "docs" },
+          audio_play: { def: audio, client, clientName: "audio" },
         }),
       clients: () => Effect.succeed({}),
     } as Partial<MCP.Interface> as MCP.Interface),
@@ -176,6 +184,64 @@ it.effect("surfaces MCP resource_link tool results to the model", () =>
 
     expect(output).toMatchObject({
       output: "notes.md: file:///tmp/notes.md",
+    })
+  }),
+)
+
+it.effect("attaches MCP audio tool results instead of returning empty output", () =>
+  Effect.gen(function* () {
+    const processor = {
+      message: {
+        id: messageID,
+        sessionID,
+        role: "assistant",
+        parentID: MessageID.ascending(),
+        agent: "build",
+        mode: "build",
+        path: { cwd: "/tmp", root: "/tmp" },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        modelID: ModelV2.ID.make("test-model"),
+        providerID: ProviderV2.ID.make("test"),
+        time: { created: 1 },
+      } satisfies SessionV1.Assistant,
+      metadata: () => Effect.void,
+      completeToolCall: () => Effect.void,
+    } satisfies Pick<SessionProcessor.Handle, "message" | "metadata" | "completeToolCall">
+
+    const tools = yield* SessionTools.resolve({
+      agent,
+      model,
+      session: sessionInfo,
+      processor,
+      namedAgentTypes: [],
+      messages: [],
+      promptOps: {} as never,
+      memoryCache: {},
+    }).pipe(Effect.provideService(InstanceRef, instance))
+
+    const execute = tools.audio_play?.execute
+    if (!execute) throw new Error("audio_play tool is missing execute")
+
+    const output = yield* Effect.promise(() =>
+      execute(
+        {},
+        {
+          toolCallId: "call-mcp-audio",
+          abortSignal: new AbortController().signal,
+          messages: [],
+        },
+      ),
+    )
+
+    expect(output).toMatchObject({
+      attachments: [
+        {
+          type: "file",
+          mime: "audio/wav",
+          url: "data:audio/wav;base64,UklGRg==",
+        },
+      ],
     })
   }),
 )
