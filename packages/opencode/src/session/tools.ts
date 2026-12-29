@@ -608,7 +608,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                   filename: resource.uri,
                 })
               }
+            // kilocode_change start - resource_link is a valid MCP tool result; dropping it yields an empty success
+            } else if (contentItem.type === "resource_link") {
+              textParts.push(`${contentItem.name}: ${contentItem.uri}`)
             }
+            // kilocode_change end
           }
 
           const truncated = yield* truncate.output(textParts.join("\n\n"), {}, input.agent)
