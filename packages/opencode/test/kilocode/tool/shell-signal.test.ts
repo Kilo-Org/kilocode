@@ -167,6 +167,69 @@ describe("shell tool process completion", () => {
   }
 })
 
+// Regression test for Kilo-Org/kilocode#17570. The shell exits while a
+// descendant it started still holds stdout and stderr open. The tool must
+// settle on the shell exit code instead of waiting for the pipes to close,
+// which on Windows used to run into the timeout and then report that the
+// already-exited command had been terminated.
+describe("shell tool descendant holding stdio", () => {
+  it.instance(
+    "returns the shell exit code when a descendant keeps stdout and stderr open",
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      yield* Effect.promise(() =>
+        Bun.write(
+          path.join(dir, "holder.cjs"),
+          [
+            `const { spawn } = require("node:child_process")`,
+            `const fs = require("node:fs")`,
+            `const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {`,
+            `  stdio: ["ignore", "inherit", "inherit"],`,
+            `})`,
+            `child.unref()`,
+            `fs.writeFileSync("worker", String(child.pid))`,
+            `fs.writeSync(1, "holder stdout\\n")`,
+            `fs.writeSync(2, "holder stderr\\n")`,
+            `process.exit(7)`,
+          ].join("\n"),
+        ),
+      )
+      const tool = yield* ShellTool
+      const bash = yield* tool.init()
+      const command =
+        process.platform === "win32"
+          ? `& "${process.execPath}" holder.cjs; exit $LASTEXITCODE`
+          : `"${process.execPath}" holder.cjs`
+      const kill = Effect.gen(function* () {
+        const worker = yield* pid(dir, "worker")
+        if (!worker) return
+        try {
+          process.kill(worker, "SIGKILL")
+        } catch (err) {
+          if (!(err instanceof Error && "code" in err && err.code === "ESRCH")) throw err
+        }
+      })
+      const result = yield* bash
+        .execute(
+          {
+            command,
+            description: "Exit while a descendant holds stdio",
+            timeout: 30_000,
+          },
+          ctx,
+        )
+        .pipe(Effect.timeout("15 seconds"), Effect.ensuring(kill))
+      expect(result.metadata.exit).toBe(7)
+      expect(result.output).toContain("holder stdout")
+      expect(result.output).toContain("holder stderr")
+      expect(result.output).not.toContain("exceeding timeout")
+      expect(result.output).not.toContain("terminated command")
+    }),
+    { config: { shell: process.platform === "win32" ? "powershell" : "bash" } },
+    20_000,
+  )
+})
+
 describe("shell tool signal termination", () => {
   if (process.platform !== "win32") {
     it.live("settles with 128 + signum when the shell dies from a signal", () =>
