@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { cellRunId, driverCommand } from "./e2e-cell"
 import {
   STACK_SERVICES,
@@ -20,14 +20,30 @@ const defaults = { artifacts: "/tmp/kilo-e2e-artifacts" }
 
 describe("driver command", () => {
   test("forwards an explicit --package argument before the coordinator appends request/result", () => {
-    expect(driverCommand("/repo")).toEqual([process.execPath, "/repo/script/e2e-driver.ts"])
-    expect(driverCommand("/repo", "build/e2e/package/manifest.json")).toEqual([
-      process.execPath,
-      "/repo/script/e2e-driver.ts",
-      "--package",
-      resolve("build/e2e/package/manifest.json"),
-    ])
-    expect(driverCommand("/repo", "  ")).toEqual([process.execPath, "/repo/script/e2e-driver.ts"])
+    const previous = process.env.KILO_E2E_PACKAGE
+    try {
+      delete process.env.KILO_E2E_PACKAGE
+      const root = join("repo")
+      const base = [process.execPath, join(root, "script/e2e-driver.ts")]
+      expect(driverCommand(root)).toEqual(base)
+      expect(driverCommand(root, "build/e2e/package/manifest.json")).toEqual([
+        ...base,
+        "--package",
+        resolve("build/e2e/package/manifest.json"),
+      ])
+      expect(driverCommand(root, "  ")).toEqual(base)
+      process.env.KILO_E2E_PACKAGE = "build/e2e/package/manifest.json"
+      expect(driverCommand(root)).toEqual([
+        ...base,
+        "--package",
+        resolve("build/e2e/package/manifest.json"),
+      ])
+      process.env.KILO_E2E_PACKAGE = "  "
+      expect(driverCommand(root)).toEqual(base)
+    } finally {
+      if (previous === undefined) delete process.env.KILO_E2E_PACKAGE
+      else process.env.KILO_E2E_PACKAGE = previous
+    }
   })
 })
 

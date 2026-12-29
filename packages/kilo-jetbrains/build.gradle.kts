@@ -499,11 +499,22 @@ if (exportE2eRequested) {
     }
 }
 
+val exportE2eBlocked = !e2e || pinned || !e2ePackage.orNull.isNullOrBlank()
+
 tasks.register("exportE2ePackage") {
     group = "verification"
     description = "Export split-mode plugin ZIP, CLI archive, driver classpath, target and hashes"
-    dependsOn("buildPlugin", ":backend:buildRepoCli", ":backend:stageRepoCli", "compileUiTestKotlin")
+    if (!exportE2eBlocked) {
+        dependsOn("buildPlugin", ":backend:buildRepoCli", ":backend:stageRepoCli", "compileUiTestKotlin")
+    }
     outputs.upToDateWhen { false }
+    doFirst {
+        if (!e2e) throw GradleException("exportE2ePackage requires -Pkilo.e2e=true")
+        if (pinned) throw GradleException("exportE2ePackage requires -Pkilo.cli.pinned=false for the repo CLI package")
+        if (!e2ePackage.orNull.isNullOrBlank()) {
+            throw GradleException("exportE2ePackage cannot be combined with -Pkilo.e2e.package")
+        }
+    }
     doLast {
         val configuredOut = providers.gradleProperty("kilo.e2e.out").orNull?.trim()?.takeIf { it.isNotEmpty() }
         val out = if (configuredOut != null) file(configuredOut) else layout.buildDirectory.dir("e2e/package").get().asFile
