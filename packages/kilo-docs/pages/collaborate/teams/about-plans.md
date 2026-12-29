@@ -28,7 +28,7 @@ No credits are included with a Teams or Enterprise plan purchase.
 - **Team management** - roles, permissions, and usage controls
 - **Organization Auto routing** - configure **Platform routing mode** and **Custom routers** for your organization
 - **Shared Modes (Custom Modes)** - share organization-wide [Custom Modes](/docs/collaborate/teams/custom-modes-org) with your team
-- **Data collection policy** - control your organization's [data collection policy](/docs/collaborate/enterprise/model-access-controls#data-collection)
+- **Data collection policy** - control your organization's [data collection policy](/docs/collaborate/teams/dashboard#organization-overview-cards)
 - **Project-level usage analytics** - monitor and report usage by project ([learn more](/docs/collaborate/teams/analytics))
 - **AI Adoption Score** - see how well your team is using AI to accelerate development
 
