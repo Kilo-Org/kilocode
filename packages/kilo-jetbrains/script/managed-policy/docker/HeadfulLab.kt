@@ -58,6 +58,7 @@ import com.intellij.openapi.options.newEditor.SettingsEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.util.EnvironmentUtil
@@ -80,6 +81,7 @@ import java.awt.Window
 import java.awt.event.MouseEvent
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -97,7 +99,9 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JList
 import javax.swing.JScrollPane
+import javax.swing.JTree
 import javax.swing.text.JTextComponent
+import javax.swing.tree.TreePath
 import kotlin.concurrent.thread
 
 /** Project-scoped loopback bridge into a normal headful IDE. Never installed in a user IDE. */
@@ -352,6 +356,46 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 open()
                 return emptyMap()
             }
+            "worktreeOpen" -> {
+                openWorktree()
+                return emptyMap()
+            }
+            "worktreeStatus" -> return worktreeStatus()
+            "worktreeSection" -> return worktreeSection(value)
+            "worktreeCollapse" -> {
+                collapseWorktree(value)
+                return emptyMap()
+            }
+            "worktreeSelect" -> {
+                selectWorktree(value)
+                return emptyMap()
+            }
+            "worktreeNewDialog" -> {
+                openWorktreeDialog()
+                return emptyMap()
+            }
+            "worktreeDialogStatus" -> return worktreeDialogStatus()
+            "worktreeDialogPrompt" -> {
+                setWorktreeDialogPrompt(value)
+                return emptyMap()
+            }
+            "worktreeDialogSection" -> {
+                selectWorktreeDialogSection(value)
+                return emptyMap()
+            }
+            "worktreeDialogSubmit" -> {
+                submitWorktreeDialog()
+                return emptyMap()
+            }
+            "openFile" -> {
+                openFile(value)
+                return emptyMap()
+            }
+            "focusWorktree" -> {
+                focusWorktree(value)
+                return emptyMap()
+            }
+            "worktreeSessions" -> return worktreeSessions(value)
             "settings" -> {
                 openSettings(value)
                 return emptyMap()
@@ -930,6 +974,278 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             else -> error("unknown command $action")
         }
         return emptyMap()
+    }
+
+    private data class WorktreeRow(val path: String, val id: String, val branch: String, val main: Boolean)
+
+    private fun readField(target: Any, name: String): Any? {
+        var type: Class<*>? = target.javaClass
+        while (type != null) {
+            try {
+                val field = type.getDeclaredField(name)
+                field.isAccessible = true
+                return field.get(target)
+            } catch (_: NoSuchFieldException) {
+                type = type.superclass
+            }
+        }
+        return null
+    }
+
+    private fun invokeMethod(target: Any, name: String, vararg args: Any?): Any? {
+        val method = target.javaClass.methods.firstOrNull { candidate ->
+            if (candidate.name != name || candidate.parameterCount != args.size) return@firstOrNull false
+            candidate.parameterTypes.zip(args).all { (type, arg) ->
+                arg == null || if (type.isPrimitive) {
+                    when (type) {
+                        java.lang.Boolean.TYPE -> arg is Boolean
+                        java.lang.Integer.TYPE -> arg is Int
+                        java.lang.Long.TYPE -> arg is Long
+                        else -> false
+                    }
+                } else type.isInstance(arg)
+            }
+        } ?: error("Missing method $name(${args.size}) on ${target.javaClass.name}")
+        return try {
+            method.invoke(target, *args)
+        } catch (err: java.lang.reflect.InvocationTargetException) {
+            throw err.cause ?: err
+        }
+    }
+
+    private fun entryKey(value: Any?): String? =
+        value?.let { runCatching { invokeMethod(it, "getKey") as? String }.getOrNull() }
+
+    private fun agentTree(panel: AgentManagerPanel): Any =
+        readField(panel, "tree") ?: error("Agent Manager tree is missing")
+
+    private fun agentView(panel: AgentManagerPanel): JTree =
+        readField(agentTree(panel), "view") as? JTree ?: error("Agent Manager tree view is missing")
+
+    private fun treePaths(view: JTree): Map<String, TreePath> {
+        val result = linkedMapOf<String, TreePath>()
+        for (index in 0 until view.rowCount) {
+            val path = view.getPathForRow(index) ?: continue
+            val key = entryKey(path.lastPathComponent) ?: continue
+            result[key] = path
+        }
+        return result
+    }
+
+    private fun worktreeRows(panel: AgentManagerPanel): List<WorktreeRow> {
+        val controller = readField(panel, "controller") ?: return emptyList()
+        val model = invokeMethod(controller, "getModel") ?: return emptyList()
+        val size = invokeMethod(model, "getSize") as? Int ?: return emptyList()
+        return (0 until size).mapNotNull { index ->
+            val dto = invokeMethod(model, "getElementAt", index) ?: return@mapNotNull null
+            val path = (invokeMethod(dto, "getPath") as? String).orEmpty()
+            val id = (invokeMethod(dto, "getId") as? String) ?: path
+            val branch = (invokeMethod(dto, "getBranch") as? String).orEmpty()
+            val main = (runCatching { invokeMethod(dto, "getMain") }.getOrNull() as? Boolean)
+                ?: (runCatching { invokeMethod(dto, "isMain") }.getOrNull() as? Boolean) ?: false
+            WorktreeRow(path, id, branch, main)
+        }
+    }
+
+    private fun openWorktree() {
+        val window = toolWindow() ?: error("Kilo tool window is missing")
+        edt {
+            ToolWindowManager.getInstance(project).getToolWindow("Project")?.hide()
+            window.show()
+            window.component.validate()
+            window.component.repaint()
+        }
+        awaitEdt("Kilo Agent Manager panel", 30_000) { agentPanel() != null }
+        val panel = checkNotNull(edt { agentPanel() })
+        edt {
+            val content = window.contentManager.contents.firstOrNull { agentPanel(it) === panel }
+                ?: error("Kilo Agent Manager content is missing")
+            window.contentManager.setSelectedContent(content, true)
+            window.component.validate()
+            window.component.repaint()
+        }
+    }
+
+    private fun worktreeSection(title: String): Map<String, String> = edt {
+        val panel = agentPanel() ?: error("Agent Manager panel is missing")
+        val ordering = readField(panel, "ordering") ?: error("Agent Manager layout is missing")
+        val section = invokeMethod(ordering, "create", title) ?: error("Section was not created")
+        val sync = panel.javaClass.getDeclaredMethod("sync").apply { isAccessible = true }
+        sync.invoke(panel)
+        mapOf("key" to (invokeMethod(section, "getKey") as String))
+    }
+
+    private fun collapseWorktree(key: String) = edt {
+        val view = agentView(agentPanel() ?: error("Agent Manager panel is missing"))
+        val path = treePaths(view)[key] ?: error("Row $key is not visible in the Agent Manager tree")
+        view.collapsePath(path)
+    }
+
+    private fun selectWorktree(key: String) = edt {
+        val tree = agentTree(agentPanel() ?: error("Agent Manager panel is missing"))
+        val selected = invokeMethod(tree, "select", key, true, true) as Boolean
+        check(selected) { "Row $key is not available in the Agent Manager tree" }
+        invokeMethod(tree, "focus")
+    }
+
+    private fun worktreeStatus(): Map<String, String> = edt {
+        val panel = agentPanel() ?: return@edt mapOf("panel" to "false")
+        val tree = agentTree(panel)
+        val view = agentView(panel)
+        val selected = entryKey(invokeMethod(tree, "selected")).orEmpty()
+        val hidden = (invokeMethod(tree, "hidden") as? List<*>)?.mapNotNull(::entryKey).orEmpty()
+        val visible = (0 until view.rowCount).mapNotNull { index ->
+            val path = view.getPathForRow(index) ?: return@mapNotNull null
+            val leaf = path.lastPathComponent
+            val key = entryKey(leaf) ?: return@mapNotNull null
+            val title = runCatching { invokeMethod(leaf, "getTitle") as? String }.getOrNull().orEmpty()
+            "${path.pathCount - 1}|${view.isExpanded(path)}|$key|$title"
+        }
+        val rows = worktreeRows(panel).joinToString("\n") { "${it.path}|${it.id}|${it.branch}|${it.main}" }
+        val editors = FileEditorManager.getInstance(project)
+        val chosen = editors.selectedFiles
+        val open = editors.openFiles.joinToString("\n") { file ->
+            val path = if (file is KiloVirtualFile) file.path.params["path"].orEmpty() else file.path
+            "$path|${if (chosen.contains(file)) "selected" else "background"}"
+        }
+        mapOf(
+            "panel" to "true",
+            "selected" to selected,
+            "hidden" to hidden.joinToString("\n"),
+            "visible" to visible.joinToString("\n"),
+            "rows" to rows,
+            "selectedFiles" to chosen.joinToString("\n") { it.path },
+            "openFiles" to open,
+        )
+    }
+
+    private fun openWorktreeDialog() {
+        val panel = checkNotNull(edt { agentPanel() })
+        val group = ActionManager.getInstance().getAction("Kilo.AgentManager.Add") as? ActionGroup
+            ?: error("Kilo Agent Manager Add action is missing")
+        val context = object : DataContext {
+            override fun getData(dataId: String): Any? = when {
+                SidePanelKeys.MODE.`is`(dataId) -> SidePanelMode.AGENT_MANAGER
+                SidePanelKeys.WORKTREE_PANEL.`is`(dataId) -> panel
+                else -> null
+            }
+        }
+        val probe = AnActionEvent.createEvent(group, DataContext.EMPTY_CONTEXT, null, "Kilo.AgentManager.Add", ActionUiKind.NONE, null)
+        val local = edt {
+            group.getChildren(probe).firstOrNull {
+                it.templateText == KiloBundle.message("agentManager.add.local")
+            } ?: error("New Worktree action is missing from Kilo Agent Manager Add")
+        }
+        ApplicationManager.getApplication().invokeLater({
+            try {
+                val event = AnActionEvent.createEvent(local, context, null, "Kilo.AgentManager.Add", ActionUiKind.NONE, null)
+                local.actionPerformed(event)
+            } catch (err: Throwable) {
+                log.warn("Worktree dialog failed", err)
+            }
+        }, ModalityState.any())
+    }
+
+    private fun dialogComponents(): List<Component> {
+        val dialogs = Window.getWindows().filter { it.isShowing && it is Dialog }
+        val source = dialogs.ifEmpty { Window.getWindows().filter { it.isShowing && it !is Frame } }
+        return source.flatMap { it.visible().toList() }
+    }
+
+    private fun sectionTitle(item: Any?): String {
+        if (item == null) return ""
+        if (item.javaClass.simpleName == "None") return ""
+        return (runCatching { invokeMethod(item, "getTitle") as? String }.getOrNull()).orEmpty()
+    }
+
+    private fun sectionCombo(components: List<Component>): JComboBox<*>? =
+        components.filterIsInstance<JComboBox<*>>().firstOrNull { combo ->
+            (0 until combo.itemCount).any { index ->
+                combo.getItemAt(index)?.javaClass?.name?.contains("AgentManagerLayout") == true
+            }
+        }
+
+    private fun createButton(components: List<Component>): AbstractButton? =
+        components.filterIsInstance<AbstractButton>().firstOrNull {
+            it.isShowing && it.text == KiloBundle.message("worktree.dialog.create")
+        }
+
+    private fun worktreeDialogStatus(): Map<String, String> = edt {
+        val components = dialogComponents().filter { it.isShowing }
+        val prompt = components.filterIsInstance<PromptPanel>().firstOrNull { it.isShowing }
+        val combo = sectionCombo(components)
+        val button = createButton(components)
+        mapOf(
+            "dialog" to (prompt != null && button != null).toString(),
+            "prompt" to (prompt?.text().orEmpty()),
+            "sections" to ((0 until (combo?.itemCount ?: 0)).joinToString("|") {
+                sectionTitle(combo?.getItemAt(it)).ifEmpty { "(none)" }
+            }),
+            "section" to sectionTitle(combo?.selectedItem).ifEmpty { "(none)" },
+            "enabled" to (button?.isEnabled == true).toString(),
+            "buttons" to components.filterIsInstance<AbstractButton>()
+                .filter { it.text.isNotBlank() }.joinToString("|") { it.text },
+        )
+    }
+
+    private fun setWorktreeDialogPrompt(value: String) = edt {
+        val prompt = dialogComponents().filter { it.isShowing }.filterIsInstance<PromptPanel>().firstOrNull()
+            ?: error("New Worktree prompt is missing")
+        prompt.setText(value)
+    }
+
+    private fun selectWorktreeDialogSection(value: String) = edt {
+        val combo = sectionCombo(dialogComponents().filter { it.isShowing })
+            ?: error("New Worktree section picker is missing")
+        val index = (0 until combo.itemCount).firstOrNull { sectionTitle(combo.getItemAt(it)) == value }
+            ?: error("Section $value is missing from the New Worktree picker")
+        combo.selectedIndex = index
+    }
+
+    private fun submitWorktreeDialog() {
+        val panel = checkNotNull(edt { agentPanel() })
+        val before = edt { worktreeRows(panel).map { it.id }.toSet() }
+        edt {
+            val button = createButton(dialogComponents().filter { it.isShowing })
+                ?: error("Create Worktree button is missing")
+            check(button.isEnabled) { "Create Worktree button is disabled" }
+            button.doClick()
+        }
+        awaitEdt("New Worktree creation to start", 20_000) {
+            worktreeRows(panel).any { it.id !in before }
+        }
+    }
+
+    private fun openFile(value: String) = edt {
+        val file = File(dir, value)
+        check(file.exists()) { "File is missing: $value" }
+        val virtual = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)
+            ?: error("Cannot find file: $value")
+        FileEditorManager.getInstance(project).openFile(virtual, true)
+    }
+
+    private fun focusWorktree(value: String) = edt {
+        val editors = FileEditorManager.getInstance(project)
+        val file = editors.openFiles.filterIsInstance<KiloVirtualFile>().firstOrNull {
+            it.path.params["path"] == value
+        } ?: error("Worktree editor is not open: $value")
+        editors.openFile(file, true)
+    }
+
+    private suspend fun worktreeSessions(directory: String): Map<String, String> {
+        val sessions = project.service<KiloSessionService>()
+        val listed = sessions.sessionsFor(directory).sessions
+        val messages = mutableListOf<String>()
+        for (session in listed) {
+            for (item in sessions.messages(session.id, directory)) {
+                val text = item.parts.filter { it.type == "text" }.mapNotNull { it.text }.joinToString(" ")
+                messages += "${session.id}|${item.info.role}|$text"
+            }
+        }
+        return mapOf(
+            "ids" to listed.joinToString("\n") { it.id },
+            "messages" to messages.joinToString("\n"),
+        )
     }
 
     private fun hostedComponents(): List<Component> =

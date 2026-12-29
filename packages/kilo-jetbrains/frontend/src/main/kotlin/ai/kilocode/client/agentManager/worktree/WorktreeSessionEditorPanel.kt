@@ -120,6 +120,7 @@ internal class WorktreeSessionEditorPanel @RequiresEdt constructor(
         bindStatus()
         syncList()
         visibility(load, save)
+        if (service<PendingWorktreePrompt>().peek(worktree.directory) != null) ensureStarted()
     }
 
     override fun onStart() {
