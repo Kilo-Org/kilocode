@@ -43,7 +43,7 @@ import { collector } from "../kilocode/notices" // kilocode_change
 import { errorMessage } from "../util/error" // kilocode_change
 import { usePermission } from "./permission"
 import { GoalSync } from "@/kilocode/cli/cmd/tui/goal-sync" // kilocode_change
-import { policyRefusalActive, type PolicyRefusal } from "../kilocode/policy" // kilocode_change
+import { policyRefusalActive, requiresHuman, type PolicyRefusal } from "../kilocode/policy" // kilocode_change
 
 const emptyConsoleState: ConsoleState = {
   consoleManagedProviders: [],
@@ -198,9 +198,8 @@ export const {
     }
 
     // pending asks are one-shot events; refetch them so an evicted or missed ask cannot strand a session
-    // The server refuses automated approvals for protected asks, so keep them visible in auto mode.
-    const temporaryPermission = (request: PermissionRequest) =>
-      !!request.managed || request.metadata?.["skillShell"] === true || request.metadata?.["sandboxEscalation"] === true
+    // The server refuses automated approvals for non-automatic and protected asks, so keep them visible in auto mode.
+    const temporaryPermission = (request: PermissionRequest) => requiresHuman(request)
     function mergePending<T extends PermissionRequest | QuestionRequest>(
       list: T[],
       current: Record<string, T[]>,
