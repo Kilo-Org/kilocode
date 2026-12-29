@@ -3,9 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
-  CLI_DISTRIBUTION_FILES,
+  BASE_DISTRIBUTION_FILES,
   detectBinary,
+  distributionFiles,
   HELPER_FILES,
+  LINUX_DISTRIBUTION_FILES,
   normalizeDigest,
   parseTarget,
   PrebuiltError,
@@ -48,12 +50,26 @@ function pe(arch: "x64" | "arm64") {
   return bytes
 }
 
-function distribution(root: string, files: readonly string[] = CLI_DISTRIBUTION_FILES) {
+function distribution(root: string, files: readonly string[] = distributionFiles("linux")) {
   mkdirSync(join(root, "tree-sitter"), { recursive: true })
   mkdirSync(join(root, "console"), { recursive: true })
   mkdirSync(join(root, "licenses", "sandbox-runtime"), { recursive: true })
   writeFileSync(join(root, "kilo"), elf("x64"))
   for (const file of files) writeFileSync(join(root, file), `fixture ${file}\n`)
+}
+
+function machoDistribution(root: string, arch: "x64" | "arm64") {
+  mkdirSync(join(root, "tree-sitter"), { recursive: true })
+  mkdirSync(join(root, "console"), { recursive: true })
+  writeFileSync(join(root, "kilo"), macho(arch))
+  for (const file of BASE_DISTRIBUTION_FILES) writeFileSync(join(root, file), `fixture ${file}\n`)
+}
+
+function peDistribution(root: string, arch: "x64" | "arm64") {
+  mkdirSync(join(root, "tree-sitter"), { recursive: true })
+  mkdirSync(join(root, "console"), { recursive: true })
+  writeFileSync(join(root, "kilo"), pe(arch))
+  for (const file of BASE_DISTRIBUTION_FILES) writeFileSync(join(root, file), `fixture ${file}\n`)
 }
 
 describe("prebuilt artifact validation", () => {
@@ -86,7 +102,7 @@ describe("prebuilt artifact validation", () => {
       const digest = await sha256(join(dir, "kilo"))
       const validated = await validateDistribution({ dir, target: { os: "linux", arch: "x64" } })
       expect(validated.sha256).toBe(digest)
-      expect(validated.companions).toEqual([...CLI_DISTRIBUTION_FILES])
+      expect(validated.companions).toEqual([...BASE_DISTRIBUTION_FILES, ...LINUX_DISTRIBUTION_FILES])
       expect(
         (await validateDistribution({ dir, target: { os: "linux", arch: "x64" }, expectedSha256: digest })).sha256,
       ).toBe(digest)
@@ -97,6 +113,28 @@ describe("prebuilt artifact validation", () => {
         name: "PrebuiltError",
         code: "target",
       })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("requires Linux sandbox companions only for Linux distributions", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-prebuilt-"))
+    try {
+      const mac = join(root, "darwin")
+      machoDistribution(mac, "arm64")
+      const validatedMac = await validateDistribution({ dir: mac, target: { os: "darwin", arch: "arm64" } })
+      expect(validatedMac.companions).toEqual([...BASE_DISTRIBUTION_FILES])
+
+      const windows = join(root, "win32")
+      peDistribution(windows, "x64")
+      const validatedWindows = await validateDistribution({ dir: windows, target: { os: "win32", arch: "x64" } })
+      expect(validatedWindows.companions).toEqual([...BASE_DISTRIBUTION_FILES])
+
+      const linux = join(root, "linux")
+      distribution(linux, BASE_DISTRIBUTION_FILES)
+      await expect(validateDistribution({ dir: linux, target: { os: "linux", arch: "x64" } }))
+        .rejects.toMatchObject({ code: "distribution" })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -113,10 +151,23 @@ describe("prebuilt artifact validation", () => {
       ).rejects.toMatchObject({ code: "missing" })
 
       const missingCompanion = join(root, "missing-companion")
-      distribution(missingCompanion, CLI_DISTRIBUTION_FILES.slice(1))
+      distribution(missingCompanion, distributionFiles("linux").slice(1))
       await expect(
         validateDistribution({ dir: missingCompanion, target: { os: "linux", arch: "x64" } }),
       ).rejects.toMatchObject({ code: "distribution" })
+
+      const external = join(root, "external-tree-sitter")
+      mkdirSync(external)
+      writeFileSync(join(external, "tree-sitter.wasm"), "external\n")
+      const escaping = join(root, "escaping")
+      distribution(escaping)
+      rmSync(join(escaping, "tree-sitter"), { recursive: true, force: true })
+      if (process.platform !== "win32") {
+        symlinkSync(external, join(escaping, "tree-sitter"), "dir")
+        await expect(
+          validateDistribution({ dir: escaping, target: { os: "linux", arch: "x64" } }),
+        ).rejects.toMatchObject({ code: "distribution" })
+      }
 
       const wrongTarget = join(root, "wrong-target")
       distribution(wrongTarget)
@@ -179,12 +230,26 @@ describe("prebuilt artifact validation", () => {
 
   test("launcher rejects a missing prebuilt directory before Docker setup", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-prebuilt-main-"))
+    const bin = join(root, "empty-bin")
+    mkdirSync(bin)
+    const previousPath = process.env.PATH
+    const originalError = console.error
+    const messages: string[] = []
+    process.env.PATH = bin
+    console.error = (...args: Parameters<typeof console.error>) => {
+      messages.push(args.map((value) => String(value)).join(" "))
+    }
     try {
       const code = await main(["--prebuilt", join(root, "absent")])
       expect(code).toBe(2)
+      expect(messages.join("\n")).toContain("Prebuilt CLI directory not found")
+      expect(messages.join("\n")).not.toContain("Docker is not available")
       const options = parseArgs(["--prebuilt", join(root, "bin"), "CFG"])
       expect(options.prebuilt).toBe(join(root, "bin"))
     } finally {
+      console.error = originalError
+      if (previousPath == null) delete process.env.PATH
+      else process.env.PATH = previousPath
       rmSync(root, { recursive: true, force: true })
     }
   })

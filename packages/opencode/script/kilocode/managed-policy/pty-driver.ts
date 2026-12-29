@@ -20,8 +20,11 @@ const DEFAULT_COLS = 100
 const DEFAULT_ROWS = 40
 const DEFAULT_TIMEOUT = 120_000
 const STEP_TIMEOUT = 15_000
+const MAX_TIMEOUT = 600_000
 const OUTPUT_LIMIT = 20_000
 const DIGEST = /^[0-9a-f]{64}$/
+export const MAX_RECORDED_FRAMES = 200
+export const MAX_RECORDED_FRAME_BYTES = 4 * 1024 * 1024
 
 export class SessionFlowError extends Error {
   constructor(message: string) {
@@ -56,7 +59,7 @@ const StepSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("wait"),
     until: WaitSchema,
-    timeoutMs: z.number().int().positive().max(600_000).optional(),
+    timeoutMs: z.number().int().positive().max(MAX_TIMEOUT).optional(),
   }),
   z.object({ kind: z.literal("type"), text: z.string().min(1).max(10_000) }),
   z.object({
@@ -65,7 +68,7 @@ const StepSchema = z.discriminatedUnion("kind", [
     rows: z.number().int().min(1).max(200),
   }),
   z.object({ kind: z.literal("signal"), signal: z.enum(["SIGINT", "SIGTERM"]) }),
-  z.object({ kind: z.literal("exit"), timeoutMs: z.number().int().positive().max(600_000).optional() }),
+  z.object({ kind: z.literal("exit"), timeoutMs: z.number().int().positive().max(MAX_TIMEOUT).optional() }),
 ])
 export type FlowStep = z.infer<typeof StepSchema>
 
@@ -151,6 +154,7 @@ export type SessionResult = {
 export type ReplayResult = {
   matched: boolean
   flow: string
+  profile: string
   binary: { sha256: string; target: BinaryTarget }
   expected: SessionScreen
   actual: SessionScreen
@@ -214,6 +218,10 @@ type PtyProc = {
   kill(signal?: string): void
 }
 
+function isEsrch(error: unknown) {
+  return !!error && typeof error === "object" && "code" in error && error.code === "ESRCH"
+}
+
 function spawnTerminal(
   binary: string,
   args: string[],
@@ -239,7 +247,13 @@ function spawnTerminal(
       for (const listener of listeners) listener(text)
     },
   })
-  const child = spawn([binary, ...args], { cwd: input.cwd, env: input.env, terminal: term })
+  let child: TerminalSubprocess
+  try {
+    child = spawn([binary, ...args], { cwd: input.cwd, env: input.env, terminal: term })
+  } catch (error) {
+    term.close()
+    throw error
+  }
   const settle = (code: number) => {
     if (state.exit) return
     state.exit = { exitCode: code, signal: child.signalCode ?? undefined }
@@ -276,11 +290,12 @@ function spawnTerminal(
     },
     kill(signal) {
       if (state.exit) return
-      if (signal == null) {
-        child.kill()
-        return
+      try {
+        if (signal == null) child.kill()
+        else process.kill(child.pid, signal as NodeJS.Signals)
+      } catch (error) {
+        if (!isEsrch(error)) throw error
       }
-      process.kill(child.pid, signal as NodeJS.Signals)
     },
   }
   return { proc, close: () => term.close() }
@@ -350,24 +365,45 @@ const SECRET_PATTERNS = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
 ]
 
-export function sanitizeText(input: string, secrets: readonly string[] = []): string {
+function preserveNewlines(match: string) {
+  return `[redacted]${"\n".repeat((match.match(/\n/g) ?? []).length)}`
+}
+
+function sanitizeBlock(input: string, secrets: readonly string[]) {
   let text = stripVTControlCharacters(input).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "")
   for (const secret of secrets) {
-    if (secret.length >= 4) text = text.split(secret).join("[redacted]")
+    if (secret.length >= 4) text = text.split(secret).join(preserveNewlines(secret))
   }
-  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, "[redacted]")
+  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, preserveNewlines)
   return text
+}
+
+export function sanitizeText(input: string, secrets: readonly string[] = []): string {
+  return sanitizeBlock(input, secrets)
+}
+
+function sanitizeCells(rows: readonly string[], secrets: readonly string[]): string[] {
+  const cleaned = sanitizeBlock(rows.map((row) => row.replace(/\s+$/u, "")).join("\n"), secrets).split("\n")
+  const result = cleaned.length === rows.length ? cleaned : rows.map((row) => sanitizeBlock(row, secrets))
+  return result.map((row) => row.replace(/\s+$/u, ""))
 }
 
 function hashText(text: string) {
   return new Bun.CryptoHasher("sha256").update(text).digest("hex")
 }
 
+function redactScreen(screen: SessionScreen, secrets: readonly string[]): SessionScreen {
+  const text = sanitizeText(screen.text, secrets)
+  const cells = sanitizeCells(screen.cells, secrets)
+  return { ...screen, text, cells, digest: hashText(text) }
+}
+
 function snapshot(screen: VtScreen, secrets: readonly string[]): SessionScreen {
   const text = sanitizeText(screen.text(), secrets)
-  const cells = screen
-    .cells()
-    .map((row) => sanitizeText(row.map((cell) => cell.char).join(""), secrets).replace(/\s+$/u, ""))
+  const cells = sanitizeCells(
+    screen.cells().map((row) => row.map((cell) => cell.char).join("")),
+    secrets,
+  )
   return { cols: screen.cols, rows: screen.rows, cursor: screen.cursor(), text, cells, digest: hashText(text) }
 }
 
@@ -425,7 +461,7 @@ export function isolatedEnv(profile: ProfilePaths, extra: Record<string, string>
     TEMP: profile.tmp,
   })
   for (const [key, value] of Object.entries(extra)) {
-    if (ENV_PROTECTED.has(key)) throw new SessionError(`Cannot override isolated environment key: ${key}`)
+    if (ENV_PROTECTED.has(key.toUpperCase())) throw new SessionError(`Cannot override isolated environment key: ${key}`)
     env[key] = value
   }
   return env
@@ -442,11 +478,16 @@ async function createProfile(): Promise<ProfilePaths> {
     cache: join(root, ".cache"),
     tmp: join(root, "tmp"),
   }
-  await Promise.all(
-    [profile.project, profile.config, profile.data, profile.state, profile.cache, profile.tmp].map((dir) =>
-      mkdir(dir, { recursive: true }),
-    ),
-  )
+  try {
+    await Promise.all(
+      [profile.project, profile.config, profile.data, profile.state, profile.cache, profile.tmp].map((dir) =>
+        mkdir(dir, { recursive: true }),
+      ),
+    )
+  } catch (error) {
+    await rm(root, { recursive: true, force: true })
+    throw error
+  }
   return profile
 }
 
@@ -467,7 +508,9 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
   if (!Number.isInteger(cols) || cols < 1 || cols > 500) throw new SessionError("cols must be an integer between 1 and 500")
   if (!Number.isInteger(rows) || rows < 1 || rows > 200) throw new SessionError("rows must be an integer between 1 and 200")
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1) throw new SessionError("timeoutMs must be a positive integer")
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT) {
+    throw new SessionError(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT}`)
+  }
   const secrets = options.secrets ?? []
   const target = options.target ?? hostTarget()
   const binary = resolve(options.binary)
@@ -480,14 +523,17 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
   const events: SessionEvent[] = []
   const state = {
     seq: 0,
-    version: 0,
     lastFrame: "",
     exit: undefined as SessionExit | undefined,
     output: "",
     firstFrame: undefined as number | undefined,
     failure: undefined as unknown,
+    streamFailure: undefined as unknown,
     final: undefined as SessionScreen | undefined,
     cleaned: false,
+    frameCount: 0,
+    frameBytes: 0,
+    framesCoalesced: false,
   }
   const controller = new AbortController()
   const waiters = new Set<() => void>()
@@ -499,7 +545,9 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     try {
       options.stream(event)
     } catch (error) {
-      controller.abort(error instanceof Error ? error : new SessionError(String(error)))
+      const failure = error instanceof Error ? error : new SessionError(String(error))
+      state.streamFailure ??= failure
+      controller.abort(failure)
     }
   }
   const timing = (name: string, durationMs?: number, detail?: string) => {
@@ -526,12 +574,6 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
   aborted.catch((error) => error)
 
   timing("validate", validatedMs)
-  const profileStart = performance.now()
-  const profile = await createProfile()
-  const profileMs = Math.round(performance.now() - profileStart)
-  const project = options.cwd ? resolve(options.cwd) : profile.project
-  if (options.cwd) await mkdir(project, { recursive: true })
-  const env = isolatedEnv(profile, options.env)
   const screen = new VtScreen(cols, rows)
 
   const isFirstFrame = (next: SessionScreen) => {
@@ -545,6 +587,18 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     const key = `${next.cols}x${next.rows}:${next.text}`
     if (!force && key === state.lastFrame) return next
     state.lastFrame = key
+    if (
+      !force &&
+      (state.frameCount >= MAX_RECORDED_FRAMES || state.frameBytes + next.text.length > MAX_RECORDED_FRAME_BYTES)
+    ) {
+      if (!state.framesCoalesced) {
+        state.framesCoalesced = true
+        timing("frames.coalesced")
+      }
+      return next
+    }
+    state.frameCount++
+    state.frameBytes += next.text.length
     push({
       kind: "frame",
       seq: nextSeq(),
@@ -605,8 +659,8 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     else options.signal.addEventListener("abort", external, { once: true })
   }
 
-  const spawnStart = performance.now()
   let proc: PtyProc | undefined
+  let profile: ProfilePaths | undefined
   let closeTerminal: (() => void) | undefined
   let data: { dispose(): void } | undefined
   let exitListener: { dispose(): void } | undefined
@@ -615,7 +669,6 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     data = child.onData((chunk: string) => {
       state.output = (state.output + chunk).slice(-OUTPUT_LIMIT)
       screen.write(chunk)
-      state.version++
       snap(false)
       notify()
     })
@@ -634,7 +687,6 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     if (step.kind === "resize") {
       proc.resize(step.cols, step.rows)
       screen.resize(step.cols, step.rows)
-      state.version++
       push({ kind: "resize", seq: nextSeq(), offsetMs: clock(), cols: step.cols, rows: step.rows })
       snap(true)
       notify()
@@ -648,7 +700,7 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
       await waitUntil(() => state.exit != null, `step ${index} exit`, step.timeoutMs ?? STEP_TIMEOUT, true)
       return
     }
-    const baseline = state.version
+    const baseline = { text: screen.text(), cols: screen.cols, rows: screen.rows }
     const timeout = step.timeoutMs ?? STEP_TIMEOUT
     const until = step.until
     if (until === "nonempty") {
@@ -656,7 +708,9 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
       return
     }
     if (until === "changed") {
-      await waitUntil(() => state.version > baseline, `step ${index} screen change`, timeout)
+      const changed = () =>
+        screen.text() !== baseline.text || screen.cols !== baseline.cols || screen.rows !== baseline.rows
+      await waitUntil(changed, `step ${index} screen change`, timeout)
       return
     }
     if (typeof until !== "object") throw new SessionFlowError(`Unsupported wait condition: ${String(until)}`)
@@ -664,8 +718,16 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
   }
 
   try {
+    if (controller.signal.aborted) throw controller.signal.reason
+    const profileStart = performance.now()
+    profile = await createProfile()
+    const profileMs = Math.round(performance.now() - profileStart)
+    const project = options.cwd ? resolve(options.cwd) : profile.project
+    if (options.cwd) await mkdir(project, { recursive: true })
+    const env = isolatedEnv(profile, options.env)
     timing("profile", profileMs)
     if (controller.signal.aborted) throw controller.signal.reason
+    const spawnStart = performance.now()
     const spawned = spawnTerminal(binary, options.args ?? [], {
       cwd: project,
       env,
@@ -682,13 +744,11 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
       timing("step", Math.round(performance.now() - stepStart), `${index}:${step.kind}`)
     }
     state.final = snap(true)
+    if (controller.signal.aborted) throw controller.signal.reason
   } catch (error) {
     state.failure = error
   } finally {
     clearTimeout(overall)
-    process.off("SIGINT", sigint)
-    process.off("SIGTERM", sigterm)
-    if (options.signal) options.signal.removeEventListener("abort", external)
     const stopStart = performance.now()
     let stopError: unknown
     if (proc) {
@@ -701,12 +761,16 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     }
     data?.dispose()
     exitListener?.dispose()
-    closeTerminal?.()
+    try {
+      closeTerminal?.()
+    } catch (error) {
+      stopError ??= error
+    }
     timing("terminate", Math.round(performance.now() - stopStart))
     if (state.exit) timing("exit", undefined, `code=${state.exit.code}`)
     const cleanupStart = performance.now()
     let removeError: unknown
-    if (!options.keepProfile) {
+    if (!options.keepProfile && profile) {
       try {
         await rm(profile.root, { recursive: true, force: true })
       } catch (error) {
@@ -715,7 +779,14 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     }
     state.cleaned = !options.keepProfile && removeError == null
     timing("cleanup", Math.round(performance.now() - cleanupStart), state.cleaned ? "profile_removed" : "profile_kept")
-    state.failure ??= stopError ?? removeError
+    state.failure ??= stopError ?? removeError ?? state.streamFailure
+    if (state.failure == null && controller.signal.aborted) {
+      const reason = controller.signal.reason
+      state.failure = reason instanceof Error ? reason : new SessionError(String(reason))
+    }
+    process.off("SIGINT", sigint)
+    process.off("SIGTERM", sigterm)
+    if (options.signal) options.signal.removeEventListener("abort", external)
     if (state.failure instanceof Error && !(state.failure instanceof SessionError) && !(state.failure instanceof SessionInterrupted)) {
       state.failure = new SessionError(sanitizeText(state.failure.message, secrets))
     }
@@ -726,6 +797,8 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
   }
 
   if (state.failure) throw state.failure
+  const root = profile?.root
+  if (!root) throw new SessionError("Session profile was not created")
   const final = state.final ?? snapshot(screen, secrets)
   const recording: SessionRecording = {
     schemaVersion: 1,
@@ -737,7 +810,7 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     exit: state.exit ?? { code: null, signal: null },
     cleanup: { profileRemoved: state.cleaned },
   }
-  return { profile: profile.root, cleaned: state.cleaned, recording }
+  return { profile: root, cleaned: state.cleaned, recording }
 }
 
 export async function replaySession(
@@ -749,10 +822,19 @@ export async function replaySession(
   if (options.flow != null && options.flow !== recording.flow) {
     throw new SessionFlowError(`Recording flow ${recording.flow} does not match requested flow ${options.flow}`)
   }
+  if (
+    options.target != null &&
+    (options.target.os !== recording.binary.target.os || options.target.arch !== recording.binary.target.arch)
+  ) {
+    throw new PrebuiltError(
+      "target",
+      `Requested target ${options.target.os}-${options.target.arch} does not match recording target ${recording.binary.target.os}-${recording.binary.target.arch}`,
+    )
+  }
   if (options.expectedSha256 != null && normalizeDigest(options.expectedSha256) !== recording.binary.sha256) {
     throw new PrebuiltError(
       "digest",
-      `Expected binary SHA-256 ${normalizeDigest(options.expectedSha256)} does not match recording digest ${recording.binary.sha256}`,
+      `Expected binary SHA-256 ${normalizeDigest(options.expectedSha256) ?? options.expectedSha256} does not match recording digest ${recording.binary.sha256}`,
     )
   }
   const result = await runSession({
@@ -763,17 +845,20 @@ export async function replaySession(
     cols: recording.initial.cols,
     rows: recording.initial.rows,
   })
-  const actual = result.recording.final
+  const secrets = options.secrets ?? []
+  const expected = redactScreen(recording.final, secrets)
+  const actual = redactScreen(result.recording.final, secrets)
   const matched =
-    actual.cols === recording.final.cols &&
-    actual.rows === recording.final.rows &&
-    actual.cells.length === recording.final.cells.length &&
-    actual.cells.every((row, index) => row === recording.final.cells[index])
+    actual.cols === expected.cols &&
+    actual.rows === expected.rows &&
+    actual.cells.length === expected.cells.length &&
+    actual.cells.every((row, index) => row === expected.cells[index])
   return {
     matched,
     flow: recording.flow,
+    profile: result.profile,
     binary: result.recording.binary,
-    expected: recording.final,
+    expected,
     actual,
     events: result.recording.events,
   }
@@ -812,8 +897,8 @@ export function usage() {
     "  --cols <n> --rows <n>    Initial terminal size (default 100x40)",
     "  --out <file>             Write the recording or replay result JSON",
     "  --events <file|->        Write sanitized events as JSON lines (\"-\" for stdout)",
-    "  --keep-profile           Keep the temporary isolated profile",
-    "  --timeout-ms <n>         Overall session timeout (default 120000)",
+    "  --keep-profile           Keep the temporary isolated profile and print its path",
+    "  --timeout-ms <n>         Overall session timeout (default 120000, max 600000)",
     "  --help, -h               Show this help",
     "",
     "Exit codes: 0 passed, 1 failed/mismatch, 2 usage/setup, 130 interrupted.",
@@ -925,12 +1010,20 @@ export function parseCli(argv: string[]): CliOptions {
   }
   if (options.cols < 1 || options.cols > 500) throw new UsageError("--cols must be between 1 and 500")
   if (options.rows < 1 || options.rows > 200) throw new UsageError("--rows must be between 1 and 200")
-  if (options.timeoutMs < 1) throw new UsageError("--timeout-ms must be positive")
+  if (options.timeoutMs < 1 || options.timeoutMs > MAX_TIMEOUT) {
+    throw new UsageError(`--timeout-ms must be between 1 and ${MAX_TIMEOUT}`)
+  }
   return options
 }
 
 async function readJsonFile(file: string): Promise<unknown> {
-  const text = await readFile(file, "utf8")
+  const text = await readFile(file, "utf8").then(
+    (value) => value,
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new UsageError(`Unable to read ${file}: ${sanitizeText(message)}`)
+    },
+  )
   try {
     return JSON.parse(text)
   } catch {
@@ -974,6 +1067,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       target: options.target,
       expectedSha256: options.expectedSha256,
       distribution: options.distribution,
+      cols: options.cols,
+      rows: options.rows,
       keepProfile: options.keepProfile,
       timeoutMs: options.timeoutMs,
       stream,
@@ -981,6 +1076,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (options.replay) {
       const recording = await readJsonFile(resolve(process.cwd(), options.replay))
       const result = await replaySession(recording, { ...common, ...(options.flow ? { flow: options.flow } : {}) })
+      if (options.keepProfile) console.error(`[pty-driver] retained profile: ${result.profile}`)
       if (options.events && options.events !== "-") await writeEvents(options.events, result.events)
       if (options.out) await writeJson(options.out, result)
       else if (options.events !== "-") console.log(JSON.stringify(result, null, 2))
@@ -991,6 +1087,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return MANAGED_POLICY_EXIT_CODES.passed
     }
     const result = await runSession({ ...common, flow: options.flow! })
+    if (options.keepProfile) console.error(`[pty-driver] retained profile: ${result.profile}`)
     if (options.events && options.events !== "-") await writeEvents(options.events, result.recording.events)
     if (options.out) await writeJson(options.out, result.recording)
     else if (options.events !== "-") console.log(JSON.stringify(result.recording, null, 2))

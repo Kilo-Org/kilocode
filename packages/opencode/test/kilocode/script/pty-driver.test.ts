@@ -7,6 +7,7 @@ import {
   flowIds,
   isolatedEnv,
   main as driverMain,
+  MAX_RECORDED_FRAMES,
   parseCli,
   registerFlow,
   replaySession,
@@ -14,6 +15,7 @@ import {
   runSession,
   sanitizeText,
   SessionFlowError,
+  SessionInterrupted,
   type SessionEvent,
   type SessionRecording,
 } from "../../../script/kilocode/managed-policy/pty-driver"
@@ -36,7 +38,7 @@ writeFileSync(${JSON.stringify(input.dump)}, JSON.stringify(process.env))
 `
     : ""
   const secrets = input.secrets
-    ? `const extra = "TOKEN: Bearer sk-live-abcdef1234567890\\nCUSTOM: topsecretvalue\\n\\x1b]0;sk-live-title-secret\\x07"`
+    ? `const extra = "TOKEN: Bearer sk-live-abcdef1234567890\\nCUSTOM: topsecretvalue\\nPEM: -----BEGIN PRIVATE KEY-----\\nABCDEFSECRETKEYLINE\\n-----END PRIVATE KEY-----\\n\\x1b]0;sk-live-title-secret\\x07"`
     : `const extra = ""`
   return `
 import { existsSync, writeFileSync } from "node:fs"
@@ -110,7 +112,7 @@ describe("PTY interaction and replay driver", () => {
       ])
       const frames = events(first.recording, "frame")
       expect(frames.some((event) => event.kind === "frame" && event.text.includes("INPUT:"))).toBe(true)
-      expect(frames.every((event) => event.kind === "frame" && !event.text.includes("\\x1b"))).toBe(true)
+      expect(frames.every((event) => event.kind === "frame" && !/\x1b/.test(event.text))).toBe(true)
       const timings = events(first.recording, "timing")
       expect(timings.some((event) => event.kind === "timing" && event.name === "spawn")).toBe(true)
       expect(timings.some((event) => event.kind === "timing" && event.name === "cleanup")).toBe(true)
@@ -208,21 +210,26 @@ describe("PTY interaction and replay driver", () => {
     const serialized = JSON.stringify(result.recording)
     expect(serialized).not.toContain("sk-live-abcdef1234567890")
     expect(serialized).not.toContain("topsecretvalue")
+    expect(serialized).not.toContain("ABCDEFSECRETKEYLINE")
     expect(serialized).not.toContain("sk-live-title-secret")
     expect(serialized).toContain("[redacted]")
     for (const frame of events(result.recording, "frame")) {
       if (frame.kind !== "frame") continue
       expect(frame.text).not.toContain("sk-live-")
       expect(frame.text).not.toContain("topsecretvalue")
+      expect(frame.text).not.toContain("ABCDEFSECRETKEYLINE")
       expect(frame.text).not.toMatch(/\x1b/)
     }
     expect(result.recording.final.text).toContain("TOKEN: [redacted]")
     expect(result.recording.final.text).toContain("CUSTOM: [redacted]")
     expect(result.recording.final.cells.join("\n")).not.toContain("sk-live-")
+    expect(result.recording.final.cells.join("\n")).not.toContain("ABCDEFSECRETKEYLINE")
     expect(sanitizeText("Bearer sk-live-abcdef1234567890")).toBe("[redacted]")
   }, 30_000)
 
-  test("removes the temporary profile and terminates the entire PTY tree on SIGINT and SIGTERM", async () => {
+  test.skipIf(process.platform === "win32")(
+    "removes the temporary profile and terminates the entire PTY tree on SIGINT and SIGTERM",
+    async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-pty-signal-"))
     const marker = join(root, "pids.json")
     const home = join(root, "tmp")
@@ -270,6 +277,59 @@ setInterval(() => {}, 1000)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+    },
+    45_000,
+  )
+
+  test("cleans up the profile and PTY tree when aborted through the session signal option", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-pty-abort-"))
+    const marker = join(root, "pids.json")
+    const home = join(root, "tmp")
+    mkdirSync(home)
+    const previous = {
+      TMPDIR: process.env.TMPDIR,
+      TMP: process.env.TMP,
+      TEMP: process.env.TEMP,
+    }
+    process.env.TMPDIR = home
+    process.env.TMP = home
+    process.env.TEMP = home
+    registerFlow({
+      id: "test.abort",
+      steps: [
+        { kind: "wait", until: { contains: "READY" }, timeoutMs: 15_000 },
+        { kind: "wait", until: { contains: "never" }, timeoutMs: 60_000 },
+      ],
+    })
+    const source = `
+import { writeFileSync } from "node:fs"
+const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"])
+writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ pid: process.pid, child: child.pid }))
+process.stdout.write("READY")
+setInterval(() => {}, 1000)
+`
+    try {
+      const abort = new AbortController()
+      const pending = runSession({
+        binary: bun,
+        args: ["-e", source],
+        flow: "test.abort",
+        signal: abort.signal,
+      })
+      expect(await waitFor(() => existsSync(marker), 15_000)).toBe(true)
+      const pids = parseJson(marker) as { pid: number; child: number }
+      abort.abort()
+      await expect(pending).rejects.toBeInstanceOf(SessionInterrupted)
+      expect(await waitFor(() => !alive(pids.pid), 5_000)).toBe(true)
+      expect(await waitFor(() => !alive(pids.child), 5_000)).toBe(true)
+      expect(readdirSync(home).filter((name) => name.startsWith("kilo-pty-session-"))).toEqual([])
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value == null) delete process.env[key]
+        else process.env[key] = value
+      }
+      rmSync(root, { recursive: true, force: true })
+    }
   }, 45_000)
 
   test("rejects missing, mismatched and incomplete prebuilt artifacts before spawning", async () => {
@@ -300,12 +360,16 @@ setInterval(() => {}, 1000)
       )
       expect(flowIds()).toContain("tui.input")
 
+      const host = {
+        os: process.platform as "darwin" | "linux" | "win32",
+        arch: process.arch as "arm64" | "x64",
+      }
       const recording = {
         schemaVersion: 1,
         flow: "tui.input",
         binary: {
           sha256: "0".repeat(64),
-          target: { os: process.platform, arch: process.arch },
+          target: host,
         },
         initial: { cols: 10, rows: 10 },
         events: [],
@@ -320,6 +384,9 @@ setInterval(() => {}, 1000)
         exit: { code: 0, signal: null },
         cleanup: { profileRemoved: true },
       }
+      await expect(
+        replaySession(recording, { binary: bun, target: { os: other, arch: host.arch } }),
+      ).rejects.toMatchObject({ code: "target" })
       await expect(replaySession(recording, { binary: bun })).rejects.toMatchObject({ code: "digest" })
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -335,6 +402,10 @@ setInterval(() => {}, 1000)
     expect(() => parseCli(["--binary", "kilo", "--flow", "tui.input", "--target", "nope"])).toThrow()
     expect(() => parseCli(["--binary", "kilo", "--flow", "tui.input", "--expected-sha256", "bad"])).toThrow()
     expect(() => parseCli(["--binary", "kilo", "--flow", "tui.input", "--cols", "0"])).toThrow("--cols")
+    expect(() => parseCli(["--binary", "kilo", "--flow", "tui.input", "--timeout-ms", "600001"])).toThrow(
+      "--timeout-ms",
+    )
+    expect(parseCli(["--binary", "kilo", "--flow", "tui.input", "--timeout-ms", "600000"]).timeoutMs).toBe(600_000)
     expect(() => parseCli(["--binary", "kilo", "--flow", "tui.input", "--bogus"])).toThrow("Unknown option")
     const profile = {
       root: "/tmp/profile",
@@ -347,6 +418,8 @@ setInterval(() => {}, 1000)
     }
     expect(isolatedEnv(profile).KILO_NO_DAEMON).toBe("1")
     expect(() => isolatedEnv(profile, { HOME: "/tmp/other" })).toThrow("Cannot override")
+    expect(() => isolatedEnv(profile, { Home: "/tmp/other" })).toThrow("Cannot override")
+    expect(() => isolatedEnv(profile, { kilo_no_daemon: "0" })).toThrow("Cannot override")
     expect(() => isolatedEnv(profile, { KILO_NO_DAEMON: "0" })).toThrow("Cannot override")
     expect(isolatedEnv(profile, { KILO_PURE: "0" }).KILO_PURE).toBe("0")
   })
@@ -356,6 +429,8 @@ setInterval(() => {}, 1000)
     try {
       const code = await driverMain(["--binary", join(root, "missing"), "--flow", "tui.input"])
       expect(code).toBe(2)
+      expect(await driverMain(["--binary", bun, "--flow-file", join(root, "missing.json")])).toBe(2)
+      expect(await driverMain(["--binary", bun, "--replay", join(root, "missing.json")])).toBe(2)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -378,6 +453,10 @@ setInterval(() => {}, 1000)
           bun,
           "--flow",
           "tui.input",
+          "--cols",
+          "64",
+          "--rows",
+          "20",
           "--out",
           recordingFile,
           "--events",
@@ -390,6 +469,7 @@ setInterval(() => {}, 1000)
       )
       expect(await run.exited).toBe(0)
       const recording = parseJson(recordingFile) as SessionRecording
+      expect(recording.initial).toEqual({ cols: 64, rows: 20 })
       const lines = readFileSync(eventsFile, "utf8").trim().split("\n").map((line) => JSON.parse(line) as SessionEvent)
       expect(lines.length).toBe(recording.events.length)
       expect(lines.map((event) => event.kind)).toEqual(recording.events.map((event) => event.kind))
@@ -414,6 +494,183 @@ setInterval(() => {}, 1000)
       rmSync(root, { recursive: true, force: true })
     }
   }, 45_000)
+
+  test("redacts replay-time secrets from the recorded screen before comparison and output", async () => {
+    registerFlow({
+      id: "test.replay.secret",
+      steps: [
+        { kind: "wait", until: { contains: "READY" } },
+        { kind: "signal", signal: "SIGINT" },
+        { kind: "exit" },
+      ],
+    })
+    const source = `
+process.stdout.write("\\x1b[2J\\x1b[HBANNER:CUSTOM:topsecretvalue\\r\\nREADY")
+process.stdin.setRawMode(true); process.stdin.resume()
+process.on("SIGINT", () => process.exit(0))
+setInterval(() => {}, 1000)
+`
+    const recorded = await runSession({ binary: bun, args: ["-e", source], flow: "test.replay.secret" })
+    expect(recorded.recording.final.text).toContain("topsecretvalue")
+    const replay = await replaySession(recorded.recording, {
+      binary: bun,
+      args: ["-e", source],
+      secrets: ["topsecretvalue"],
+    })
+    expect(replay.matched).toBe(true)
+    expect(JSON.stringify(replay)).not.toContain("topsecretvalue")
+    expect(replay.expected.text).toContain("[redacted]")
+    expect(replay.expected.cells.join("\n")).not.toContain("topsecretvalue")
+    expect(replay.expected.digest).toBe(replay.actual.digest)
+  }, 30_000)
+
+  test("wait changed compares visible screen content instead of raw PTY chunks", async () => {
+    registerFlow({
+      id: "test.changed",
+      steps: [
+        { kind: "wait", until: "nonempty" },
+        { kind: "wait", until: "changed", timeoutMs: 5_000 },
+        { kind: "signal", signal: "SIGINT" },
+        { kind: "exit" },
+      ],
+    })
+    const source = `
+const draw = (value) => process.stdout.write("\\x1b[2J\\x1b[H" + value)
+draw("BASE")
+let ticks = 0
+const timer = setInterval(() => {
+  ticks++
+  if (ticks === 3) {
+    clearInterval(timer)
+    draw("CHANGED")
+    return
+  }
+  draw("BASE")
+}, 100)
+process.stdin.setRawMode(true)
+process.stdin.resume()
+process.on("SIGINT", () => process.exit(0))
+setInterval(() => {}, 1000)
+`
+    const result = await runSession({ binary: bun, args: ["-e", source], flow: "test.changed" })
+    expect(result.recording.final.text).toBe("CHANGED")
+  }, 30_000)
+
+  test("surfaces stream errors raised after the last flow step", async () => {
+    registerFlow({
+      id: "test.stream",
+      steps: [
+        { kind: "wait", until: { contains: "BANNER" } },
+        { kind: "signal", signal: "SIGINT" },
+        { kind: "exit" },
+      ],
+    })
+    const source = `
+process.stdout.write("BANNER")
+process.stdin.setRawMode(true)
+process.stdin.resume()
+process.on("SIGINT", () => process.exit(0))
+setInterval(() => {}, 1000)
+`
+    await expect(
+      runSession({
+        binary: bun,
+        args: ["-e", source],
+        flow: "test.stream",
+        stream: (event) => {
+          if (event.kind === "timing" && event.name === "cleanup") throw new Error("stream failed after last step")
+        },
+      }),
+    ).rejects.toThrow("stream failed after last step")
+  }, 30_000)
+
+  test("removes the temporary profile when setup fails after profile creation", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-pty-setup-"))
+    const home = join(root, "tmp")
+    mkdirSync(home)
+    const previous = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP }
+    process.env.TMPDIR = home
+    process.env.TMP = home
+    process.env.TEMP = home
+    try {
+      await expect(
+        runSession({
+          binary: bun,
+          args: ["-e", app()],
+          flow: "tui.input",
+          env: { HOME: "/tmp/escape" },
+        }),
+      ).rejects.toThrow("Cannot override")
+      expect(readdirSync(home).filter((name) => name.startsWith("kilo-pty-session-"))).toEqual([])
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value == null) delete process.env[key]
+        else process.env[key] = value
+      }
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("bounds recorded frame events during long sessions and keeps the final frame", async () => {
+    registerFlow({
+      id: "test.frames",
+      steps: [
+        { kind: "wait", until: { contains: "END" }, timeoutMs: 15_000 },
+        { kind: "signal", signal: "SIGINT" },
+        { kind: "exit" },
+      ],
+    })
+    const source = `
+let n = 0
+const tick = () => {
+  n++
+  if (n > ${MAX_RECORDED_FRAMES + 60}) {
+    process.stdout.write("\\x1b[2J\\x1b[HEND")
+    return
+  }
+  process.stdout.write("\\x1b[2J\\x1b[HFRAME:" + n)
+  setTimeout(tick, 1)
+}
+tick()
+process.stdin.setRawMode(true)
+process.stdin.resume()
+process.on("SIGINT", () => process.exit(0))
+setInterval(() => {}, 1000)
+`
+    const result = await runSession({ binary: bun, args: ["-e", source], flow: "test.frames" })
+    const frames = events(result.recording, "frame")
+    expect(frames.length).toBeLessThanOrEqual(MAX_RECORDED_FRAMES + 1)
+    expect(frames.at(-1)).toMatchObject({ kind: "frame", text: "END" })
+    if (frames.length === MAX_RECORDED_FRAMES + 1) {
+      expect(
+        events(result.recording, "timing").some(
+          (event) => event.kind === "timing" && event.name === "frames.coalesced",
+        ),
+      ).toBe(true)
+    }
+  }, 30_000)
+
+  test("CLI reports the retained profile path with --keep-profile", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-pty-keep-"))
+    const out = join(root, "recording.json")
+    try {
+      const child = Bun.spawn(
+        [bun, driver, "--binary", bun, "--flow", "tui.input", "--keep-profile", "--out", out, "--", "-e", app()],
+        { stdout: "ignore", stderr: "pipe" },
+      )
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+      expect(code).toBe(0)
+      const line = stderr.split("\n").find((row) => row.includes("retained profile:"))
+      const profile = line?.split("retained profile:").at(1)?.trim()
+      expect(profile).toBeDefined()
+      if (!profile) return
+      expect(existsSync(profile)).toBe(true)
+      expect((parseJson(out) as SessionRecording).cleanup.profileRemoved).toBe(false)
+      rmSync(profile, { recursive: true, force: true })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 30_000)
 })
 
 function alive(pid: number) {

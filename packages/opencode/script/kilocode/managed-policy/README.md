@@ -115,8 +115,8 @@ bun script/kilocode/managed-policy/pty-driver.ts \
 ```
 
 - `--flow-file <file>` registers a validated JSON flow (`id` plus declarative `wait`/`type`/`resize`/`signal`/`exit` steps); `--flow <id>` selects a registered flow (`tui.input` is built in). Replay resolves the recorded flow id, so pass the same `--flow-file` for custom flows.
-- `--events <file|->` emits the sanitized event stream as JSON lines; `--out <file>` writes the recording or replay result.
-- A recording binds to the binary SHA-256 and target, so replay rejects a missing/wrong binary or digest; a final-cell mismatch exits `1`.
+- `--events <file|->` emits the sanitized event stream as JSON lines; `--out <file>` writes the recording or replay result; `--keep-profile` retains the temporary profile and prints its path to stderr; `--timeout-ms` accepts 1–600000 ms.
+- A recording binds to the binary SHA-256 and target, so replay rejects a missing/wrong binary, digest or explicit target mismatch; a final-cell mismatch exits `1`. Replay-time `secrets` are applied to the recorded screen before comparison and output with a recomputed digest.
 - Frames, final cells, recordings and error text strip VT control sequences and redact strong token patterns plus any explicit `secrets` values passed to the API. Child env never inherits `KILO_*`, provider keys, daemon endpoints, or terminal session variables.
 - SIGINT/SIGTERM terminates the full PTY process tree, removes the temporary profile, and exits `130`. Other exit codes follow the shared contract: `0` passed, `1` failed/mismatch, `2` usage/setup.
 

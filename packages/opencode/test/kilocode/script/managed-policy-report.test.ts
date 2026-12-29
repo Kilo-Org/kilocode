@@ -203,6 +203,12 @@ describe("CLI/TUI managed-policy normalized report", () => {
         selector: ["BIN-01-neutral", "CFG-01-byok"],
         logs: scanned.logs,
         screenshots: scanned.screenshots,
+        digests: {
+          cli: SHA,
+          driver: "b".repeat(64),
+          seed: "c".repeat(64),
+          mcpFixture: "d".repeat(64),
+        },
       })
 
       const missing = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
@@ -227,6 +233,12 @@ describe("CLI/TUI managed-policy normalized report", () => {
       expect(kept.source).toBe("container")
       expect(kept.report.cleanup).toEqual({ status: "clean" })
       expect(kept.report).toMatchObject({ run: run() })
+      expect(kept.report.provenance.digests).toEqual({
+        cli: SHA,
+        driver: "b".repeat(64),
+        seed: "c".repeat(64),
+        mcpFixture: "d".repeat(64),
+      })
       expect(kept.report.counts).toMatchObject({ total: 3, passed: 1, failed: 1, not_applicable: 1 })
 
       const failedCleanup = await finalizeTuiReport(file, fallbackInput, {

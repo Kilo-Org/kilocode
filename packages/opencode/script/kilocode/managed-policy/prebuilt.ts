@@ -1,5 +1,5 @@
-import { lstat, readFile } from "node:fs/promises"
-import { join } from "node:path"
+import { lstat, readFile, realpath } from "node:fs/promises"
+import { isAbsolute, join, relative } from "node:path"
 import type { DockerTarget } from "@kilocode/kilo-e2e/docker"
 
 export type BinaryArch = "arm64" | "x64"
@@ -18,14 +18,21 @@ export class PrebuiltError extends Error {
   }
 }
 
-export const CLI_DISTRIBUTION_FILES = [
+export const BASE_DISTRIBUTION_FILES = [
   "tree-sitter/tree-sitter.wasm",
   "kilo-sandbox-mutation-worker.js",
+  "console/index.html",
+] as const
+
+export const LINUX_DISTRIBUTION_FILES = [
   "kilo-sandbox-network-relay.js",
   "kilo-sandbox-seccomp",
-  "console/index.html",
   "licenses/sandbox-runtime/LICENSE",
 ] as const
+
+export function distributionFiles(os: BinaryOs): readonly string[] {
+  return os === "linux" ? [...BASE_DISTRIBUTION_FILES, ...LINUX_DISTRIBUTION_FILES] : BASE_DISTRIBUTION_FILES
+}
 
 export const HELPER_FILES = [
   { name: "container.js", key: "container" },
@@ -246,6 +253,17 @@ export async function validateBinary(input: {
 
 export type ValidatedDistribution = ValidatedBinary & { companions: string[] }
 
+async function contained(root: string, file: string, label: string) {
+  const real = await realpath(file).catch((error) => {
+    if (missing(error)) throw new PrebuiltError("distribution", `Incomplete CLI distribution: missing ${label}`)
+    throw error
+  })
+  const path = relative(root, real)
+  if (path.startsWith("..") || isAbsolute(path)) {
+    throw new PrebuiltError("distribution", `${label} resolves outside the prebuilt CLI directory: ${file}`)
+  }
+}
+
 export async function validateDistribution(input: {
   dir: string
   target: BinaryTarget
@@ -254,6 +272,7 @@ export async function validateDistribution(input: {
   binary?: string
 }): Promise<ValidatedDistribution> {
   await directory(input.dir, "Prebuilt CLI directory")
+  const root = await realpath(input.dir)
   const binary = input.binary ?? join(input.dir, input.binaryName ?? "kilo")
   const validated = await validateBinary({
     file: binary,
@@ -261,10 +280,14 @@ export async function validateDistribution(input: {
     expectedSha256: input.expectedSha256,
     label: "Prebuilt CLI binary",
   })
-  for (const file of CLI_DISTRIBUTION_FILES) {
-    await regular(join(input.dir, file), `Incomplete CLI distribution: missing ${file}`, "distribution")
+  await contained(root, binary, "Prebuilt CLI binary")
+  const companions = distributionFiles(input.target.os)
+  for (const file of companions) {
+    const path = join(input.dir, file)
+    await regular(path, `Incomplete CLI distribution: missing ${file}`, "distribution")
+    await contained(root, path, `CLI distribution file ${file}`)
   }
-  return { ...validated, companions: [...CLI_DISTRIBUTION_FILES] }
+  return { ...validated, companions: [...companions] }
 }
 
 function parseManifest(value: unknown) {
