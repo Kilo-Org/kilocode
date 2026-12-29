@@ -41,6 +41,9 @@ const shells: Record<ShellMode, string> = {
 const shellPath = shells[mode]
 const selectors = parseSelector(process.env.KILO_SELECTORS ?? "")
 const binarySha = process.env.KILO_BINARY_SHA ?? ""
+const driverSha = process.env.KILO_DRIVER_SHA ?? ""
+const seedSha = process.env.KILO_SEED_SHA ?? ""
+const mcpSha = process.env.KILO_MCP_SHA ?? ""
 const imageName = process.env.KILO_IMAGE ?? ""
 const target = process.env.KILO_TARGET ?? ""
 const display = process.env.DISPLAY ?? ":0"
@@ -1473,6 +1476,14 @@ function stopDisplaySync() {
   }
 }
 
+function provenanceDigests(): Record<string, string> {
+  const digests: Record<string, string> = { cli: binarySha }
+  for (const [key, value] of Object.entries({ driver: driverSha, seed: seedSha, mcpFixture: mcpSha })) {
+    if (/^[0-9a-f]{64}$/.test(value)) digests[key] = value
+  }
+  return digests
+}
+
 async function main() {
   mkdirSync(shotsDir, { recursive: true })
   mkdirSync(logsDir, { recursive: true })
@@ -1544,6 +1555,7 @@ async function main() {
     selector: selectors,
     commit,
     platform: target || undefined,
+    digests: provenanceDigests(),
     artifactsDir: hostArtifacts,
     logs,
     cleanup: { status: "skipped", detail: "Container cleanup is recorded by the host runner" },

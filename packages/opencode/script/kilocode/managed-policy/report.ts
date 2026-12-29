@@ -148,7 +148,17 @@ export async function finalizeTuiReport(
 ): Promise<{ report: ManagedPolicyReport; source: "container" | "fallback" }> {
   const existing = await existingTuiReport(file)
   if (existing) {
-    const report = validateManagedPolicyReport({ ...existing, cleanup })
+    const digests = input.digests
+      ? { ...existing.provenance.digests, ...input.digests }
+      : existing.provenance.digests
+    const report = validateManagedPolicyReport({
+      ...existing,
+      provenance: {
+        ...existing.provenance,
+        digests,
+      },
+      cleanup,
+    })
     await writeManagedPolicyReport(file, report)
     return { report, source: "container" }
   }
