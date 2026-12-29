@@ -202,18 +202,95 @@ function verb(values: string[], takes: Set<string> = new Set()) {
   return
 }
 
+// Shell metacharacters inside quotes (or escaped) are argument data, not operators:
+// `git commit -m 'first; second'` is one command. Blank out quoted spans and escaped
+// characters so the compound-command guard below only sees real operators. Returns
+// undefined for an unbalanced quote, which the caller treats as unclassifiable.
+function unquoted(text: string) {
+  let out = ""
+  let quote: string | undefined
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (quote) {
+      if (char === quote) {
+        quote = undefined
+        out += char
+      } else if (quote === '"' && char === "\\") {
+        i++
+      }
+      continue
+    }
+    if (char === "'" || char === '"') {
+      quote = char
+      out += char
+      continue
+    }
+    if (char === "\\") {
+      out += "x"
+      i++
+      continue
+    }
+    out += char
+  }
+  if (quote) return
+  return out
+}
+
+// Split on whitespace outside quotes, dropping the quotes themselves, so a quoted
+// argument containing spaces or flag-like text stays a single token.
+function tokens(text: string) {
+  const out: string[] = []
+  let current = ""
+  let started = false
+  let quote: string | undefined
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (quote) {
+      if (char === quote) {
+        quote = undefined
+      } else if (quote === '"' && char === "\\" && i + 1 < text.length) {
+        current += text[++i]
+      } else {
+        current += char
+      }
+      continue
+    }
+    if (char === "'" || char === '"') {
+      quote = char
+      started = true
+      continue
+    }
+    if (char === "\\" && i + 1 < text.length) {
+      current += text[++i]
+      started = true
+      continue
+    }
+    if (/\s/.test(char)) {
+      if (started) out.push(current)
+      current = ""
+      started = false
+      continue
+    }
+    current += char
+    started = true
+  }
+  if (started) out.push(current)
+  return out
+}
+
 function args(text: string) {
   const match = text
     .trim()
     .match(
-      /^(?:command\s+|env\s+(?:-[^\s]+\s+|[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*|[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:git|git.exe)(?:\s+|$)(.*)$/i,
+      /^(?:command\s+|env\s+(?:-[^\s]+\s+|[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*|[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:git|git.exe)(?:\s+|$)(.*)$/is,
     )
   if (!match) return
-  return match[1].trim().split(/\s+/).filter(Boolean)
+  return tokens(match[1].trim())
 }
 
 export function mutates(text: string) {
-  if (/[;&|<>`\n\r]/.test(text)) return false
+  const plain = unquoted(text)
+  if (!plain || /[;&|<>`\n\r]/.test(plain)) return false
   const values = args(text)
   if (!values) return false
   const options = new Set(["-C", "--git-dir", "--work-tree", "--namespace", "-c"])
