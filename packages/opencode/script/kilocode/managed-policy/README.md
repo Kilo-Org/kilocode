@@ -7,7 +7,7 @@ This lab is standalone. It runs locally and in CI-like Linux/macOS Docker enviro
 ## What it does
 
 - Cross-builds a local Core v1 CLI binary for the container platform (`linux-arm64` on Apple Silicon, `linux-x64` on x64, or the `--platform` target) with `packages/opencode/script/build.ts --target=<target>`. `--target` is a small Kilo addition that filters the existing build matrix to one target.
-- Bundles the container driver and the stdio MCP fixture with Bun, then uses the shared `@kilocode/kilo-e2e/docker` host runner helper (`requireDocker`, `ensureDockerImage`, `containerRunArgs`, `runContainer`) to cache/build the image, mount the CLI read-only and artifacts writable, handle rootful UID/GID versus rootless/userns user mapping, forward signals, clean up, and propagate exit codes.
+- Bundles the container driver and the stdio MCP fixture with Bun (or reuses pre-staged helper inputs with `--helpers`), then uses the shared `@kilocode/kilo-e2e/docker` host runner helper (`requireDocker`, `ensureDockerImage`, `containerRunArgs`, `runContainer`) to cache/build the image, mount the CLI and helper inputs read-only and artifacts writable, handle rootful UID/GID versus rootless/userns user mapping, forward signals, clean up, and propagate exit codes.
 - Starts one Debian-based Docker container with Xvfb (1440×900), Openbox, xterm (DejaVu Sans Mono 11, fullscreen), tmux (159×46), xdotool and scrot.
 - Runs the shared `@kilocode/kilo-e2e` managed-policy fixture and 106-case Bash + 11-case shell-selection scenario catalogue inside the container against the real TUI binary. Each session uses an isolated synthetic home/workspace, loopback OAuth/profile/policy/model/MCP endpoints, a fake browser opener and no production credentials or network.
 - Drives the TUI through tmux keys, asserts on tmux screen text, and captures the full display with `scrot` for every case.
@@ -35,6 +35,12 @@ env -u DISPLAY bun run e2e:cli -- BIN-01-neutral CFG-01-byok
 # Reuse the built Linux-target CLI
 env -u DISPLAY bun run e2e:cli -- --no-build -- CFG-01-byok
 
+# Opt in to strict prebuilt distribution, target and digest validation
+env -u DISPLAY bun run e2e:cli -- --prebuilt /stage/cli/bin --expected-sha256 <64-hex> -- CFG-01-byok
+
+# Reuse pre-staged helper inputs (container.js, seed.js, mcp-lifecycle-stdio.js)
+env -u DISPLAY bun run e2e:cli -- --no-build --helpers /stage/helpers -- CFG-01-byok
+
 # The 11-case shell group (defaults to selectors SHELL, BIN-04-, CFG-16-, RL-01-)
 env -u DISPLAY bun run e2e:cli -- --no-build --zsh
 env -u DISPLAY bun run e2e:cli -- --no-build --sh
@@ -61,6 +67,9 @@ Options:
 - `--list`: print matching scenario IDs in catalog order and exit without Docker or a CLI build. Defaults to the 106-case Bash catalog; with `--zsh`, `--sh`, `--dash` or `--ksh` (and no selectors) it prints the 11-case shell group.
 - `--zsh`, `--sh`, `--dash`, `--ksh`: run the TUI session with that shell (`/bin/zsh`, `/bin/sh`, `/bin/dash`, `/bin/ksh`). With no selectors each runs `SHELL`, `BIN-04-`, `CFG-16-`, `RL-01-` (11 cases).
 - `--no-build`: reuse `packages/opencode/dist/@kilocode/cli-<target>/bin/kilo`.
+- `--prebuilt <dir>`: reuse a staged CLI `bin/` directory, validating the complete distribution and Linux ELF target before Docker setup; skips the CLI build.
+- `--expected-sha256 <hex>`: opt in to CLI executable digest verification (requires `--no-build` or `--prebuilt`); mismatch fails with exit `2`.
+- `--helpers <dir>`: reuse pre-staged helper inputs (`container.js`, `seed.js`, `mcp-lifecycle-stdio.js`) instead of bundling; an optional `helpers.json` map of filenames to SHA-256 digests is verified when present.
 - `--artifacts <dir>`: store this run's output under `<dir>/policy-<id>/` instead of the default `packages/opencode/.artifacts/policy-<id>/`.
 - `--platform <value>`: override the Linux build/Docker target (`linux/arm64` or `linux/amd64`; `linux-arm64`, `linux-x64`, `amd64`, `arm64`, `x64` aliases accepted).
 - `--help`, `-h`: print usage, flags, selector syntax, and exit codes.
@@ -71,7 +80,8 @@ The runner uses the shared exit codes: `0` passed or not-applicable, `1` failed/
 - `report.json`: normalized report fields plus the legacy `run`, `counts`, and `cases` details and observations.
 - `screenshots/*.png`: full-resolution 1440×900 originals.
 - `logs/*.txt`: screen dumps for launch or case failures (listed in `report.json` artifacts).
-- `driver/*.js`: the exact bundled driver used for the run.
+
+Helper inputs are not written into the writable artifact directory. They live in a separate host input directory (`<artifacts>/.helpers-<id>/` when generated, or the `--helpers <dir>` path), are mounted read-only at `/artifacts/driver`, and generated helpers are removed after the run. Their SHA-256 digests are recorded as `driver`, `seed` and `mcpFixture` in `report.json` `provenance.digests`.
 
 ## Lab design details
 
@@ -85,6 +95,31 @@ The runner uses the shared exit codes: `0` passed or not-applicable, `1` failed/
 - **No first-run agreement/licence.** The TUI has no IDE agreement dialog. `KILO_TELEMETRY_LEVEL=off`, autoupdate is disabled, and every session starts from a fresh synthetic home. If a real environment needs a first-run or sign-in prompt, handle it outside this lab before running the matrix.
 - **Semantic search note.** The shared fixture includes `@kilocode/kilo-indexing` but no embeddings endpoint. The driver enables `indexing.enabled: true` only for the semantic-search deny case so the tool is advertised and the permission check runs before execution; the sidebar reports embedding initialization failure (HTTP 401) after tool advertisement. Other chat sessions keep indexing disabled as in the baseline.
 
+## Strict prebuilt PTY interaction and replay
+
+`pty-driver.ts` is a host-side PTY interaction driver for registered session flows. It validates a prebuilt binary (ELF/Mach-O/PE target, optional digest, optional complete CLI distribution), runs it in a fresh isolated profile with allowlisted environment, explicit HOME/XDG and `KILO_NO_DAEMON=1`, emits sanitized `frame`, `timing` and `resize` events, captures final visible cells, and can replay a recording to compare final visible cells. Default launcher commands and user-facing CLI behavior are unchanged.
+
+```bash
+cd packages/opencode
+
+# Run the registered tui.input flow (keystrokes, resize, SIGINT) against a prebuilt binary
+bun script/kilocode/managed-policy/pty-driver.ts \
+  --binary dist/@kilocode/cli-linux-arm64/bin/kilo \
+  --target linux-arm64 --expected-sha256 <64-hex> --distribution \
+  --flow tui.input --out /tmp/session-recording.json
+
+# Replay a recording and compare final visible cells
+bun script/kilocode/managed-policy/pty-driver.ts \
+  --binary dist/@kilocode/cli-linux-arm64/bin/kilo \
+  --replay /tmp/session-recording.json --out /tmp/replay-result.json
+```
+
+- `--flow-file <file>` registers a validated JSON flow (`id` plus declarative `wait`/`type`/`resize`/`signal`/`exit` steps); `--flow <id>` selects a registered flow (`tui.input` is built in). Replay resolves the recorded flow id, so pass the same `--flow-file` for custom flows.
+- `--events <file|->` emits the sanitized event stream as JSON lines; `--out <file>` writes the recording or replay result.
+- A recording binds to the binary SHA-256 and target, so replay rejects a missing/wrong binary or digest; a final-cell mismatch exits `1`.
+- Frames, final cells, recordings and error text strip VT control sequences and redact strong token patterns plus any explicit `secrets` values passed to the API. Child env never inherits `KILO_*`, provider keys, daemon endpoints, or terminal session variables.
+- SIGINT/SIGTERM terminates the full PTY process tree, removes the temporary profile, and exits `130`. Other exit codes follow the shared contract: `0` passed, `1` failed/mismatch, `2` usage/setup.
+
 ## Requirements
 
 - Docker Desktop / Docker Engine on macOS or Linux (including WSL2; prefer native arm64 on Apple Silicon). Native Windows hosts are not supported because the shared Docker helper rejects `:` in host mount paths.
@@ -93,7 +128,9 @@ The runner uses the shared exit codes: `0` passed or not-applicable, `1` failed/
 
 ## Files
 
-- `run.ts` — host orchestrator: parses flags/selectors, lists the catalog, builds the CLI target, bundles `container.ts`/`seed.ts`/the stdio MCP fixture, prepares the Docker image through the shared helper, mounts the CLI `bin/` read-only and artifacts directory writable, runs the container with signal cleanup/exit propagation, finalizes and validates `report.json`, and prints paths/results.
+- `run.ts` — host orchestrator: parses flags/selectors, lists the catalog, validates or builds the CLI target, stages/bundles `container.ts`/`seed.ts`/the stdio MCP fixture or reuses `--helpers`, prepares the Docker image through the shared helper, mounts CLI and helpers read-only and artifacts writable, runs the container with signal cleanup/exit propagation, finalizes and validates `report.json`, and prints paths/results.
+- `prebuilt.ts` — shared SHA-256, ELF/Mach-O/PE target detection, complete CLI distribution validation and helper-input/manifest validation.
+- `pty-driver.ts` — strict prebuilt PTY interaction and replay driver: registered flows, isolated profile/env, sanitized frame/timing/resize events, final visible-cell comparison, signal cleanup.
 - `report.ts` — maps the TUI run metadata and case results into the shared normalized `ManagedPolicyReport` while preserving legacy fields, plus fallback/finalization helpers that scan existing logs/screenshots and record host cleanup.
 - `container.ts` — container-side driver: Xvfb/Openbox/xterm/tmux lifecycle, fixture/enrollment, scenario mapping and execution, tmux/scrot capture, report generation.
 - `seed.ts` — the needs-organization local-account enrollment seed (bundled for the container).

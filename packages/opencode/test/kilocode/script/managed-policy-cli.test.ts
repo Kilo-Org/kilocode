@@ -56,6 +56,23 @@ describe("CLI/TUI managed-policy argument parsing", () => {
     }
   })
 
+  test("parses strict prebuilt and prepared helper flags", () => {
+    expect(
+      parseArgs(["--prebuilt", "/stage/bin", "--expected-sha256", "A".repeat(64), "--helpers=/stage/helpers"]),
+    ).toEqual({
+      help: false,
+      list: false,
+      shell: "bash",
+      noBuild: false,
+      prebuilt: "/stage/bin",
+      expectedSha256: "a".repeat(64),
+      helpers: "/stage/helpers",
+      selectors: [],
+    })
+    expect(parseArgs(["--no-build", "--expected-sha256", "b".repeat(64), "--helpers", "/stage"]))
+      .toMatchObject({ noBuild: true, expectedSha256: "b".repeat(64), helpers: "/stage" })
+  })
+
   test("rejects unknown options and missing flag values", () => {
     expect(() => parseArgs(["--bogus"])).toThrow(UsageError)
     expect(() => parseArgs(["--artifacts"])).toThrow("Missing value for --artifacts")
@@ -63,6 +80,13 @@ describe("CLI/TUI managed-policy argument parsing", () => {
     expect(() => parseArgs(["--artifacts="])).toThrow("Missing value for --artifacts")
     expect(() => parseArgs(["--platform"])).toThrow("Missing value for --platform")
     expect(() => parseArgs(["--platform", "--list"])).toThrow("Missing value for --platform")
+    expect(() => parseArgs(["--prebuilt"])).toThrow("Missing value for --prebuilt")
+    expect(() => parseArgs(["--prebuilt", "--list"])).toThrow("Missing value for --prebuilt")
+    expect(() => parseArgs(["--helpers"])).toThrow("Missing value for --helpers")
+    expect(() => parseArgs(["--expected-sha256"])).toThrow("Missing value for --expected-sha256")
+    expect(() => parseArgs(["--no-build", "--expected-sha256", "xyz"])).toThrow("Invalid --expected-sha256")
+    expect(() => parseArgs(["--expected-sha256", "a".repeat(64)])).toThrow("--expected-sha256 requires")
+    expect(() => parseArgs(["--prebuilt", "bin", "--no-build"])).toThrow("Use either --prebuilt or --no-build")
   })
 
   test("maps --platform aliases to Linux build and Docker targets", () => {
@@ -143,6 +167,9 @@ describe("CLI/TUI managed-policy argument parsing", () => {
       "--dash",
       "--ksh",
       "--no-build",
+      "--prebuilt",
+      "--expected-sha256",
+      "--helpers",
       "--artifacts",
       "--platform",
       "macOS/Linux/WSL2",
@@ -185,12 +212,14 @@ describe("CLI/TUI shared Docker container options", () => {
   const base = () => ({
     artifactDir: "/tmp/artifacts/policy-demo",
     targetDir: "/tmp/cli/dist/@kilocode/cli-linux-arm64/bin",
+    helperDir: "/tmp/artifacts/.helpers-demo",
     target: { arch: "arm64" as const, target: "linux-arm64" as const, platform: "linux/arm64" as const },
     image: "kilo-tui-policy-lab:local",
     name: "kilo-tui-policy-demo",
     shell: "bash" as const,
     selectors: ["BIN-01-neutral", "CFG-01-byok"],
     binarySha: "a".repeat(64),
+    helperDigests: { container: "1".repeat(64), seed: "2".repeat(64), mcp: "3".repeat(64) },
     commit: "b".repeat(40),
     securityOptions: ["name=seccomp"],
     uid: 501,
@@ -202,9 +231,17 @@ describe("CLI/TUI shared Docker container options", () => {
     expect(options.mounts).toEqual([
       { source: "/tmp/cli/dist/@kilocode/cli-linux-arm64/bin", target: "/opt/kilo/bin", readOnly: true },
       { source: "/tmp/artifacts/policy-demo", target: "/artifacts" },
+      { source: "/tmp/artifacts/.helpers-demo", target: "/artifacts/driver", readOnly: true },
     ])
     expect(options.env).toMatchObject({
       HOME: "/tmp/kilo-home",
+      USERPROFILE: "/tmp/kilo-home",
+      XDG_CONFIG_HOME: "/tmp/kilo-home/.config",
+      XDG_DATA_HOME: "/tmp/kilo-home/.local/share",
+      XDG_STATE_HOME: "/tmp/kilo-home/.local/state",
+      XDG_CACHE_HOME: "/tmp/kilo-home/.cache",
+      KILO_TEST_HOME: "/tmp/kilo-home",
+      KILO_NO_DAEMON: "1",
       KILO_BIN: "/opt/kilo/bin/kilo",
       KILO_SEED: "/artifacts/driver/seed.js",
       KILO_ARTIFACTS: "/artifacts",
@@ -213,6 +250,9 @@ describe("CLI/TUI shared Docker container options", () => {
       KILO_SELECTORS: "BIN-01-neutral,CFG-01-byok",
       KILO_STDIO_MCP_FIXTURE: "/artifacts/driver/mcp-lifecycle-stdio.js",
       KILO_BINARY_SHA: "a".repeat(64),
+      KILO_DRIVER_SHA: "1".repeat(64),
+      KILO_SEED_SHA: "2".repeat(64),
+      KILO_MCP_SHA: "3".repeat(64),
       KILO_TARGET: "linux-arm64",
       KILO_IMAGE: "kilo-tui-policy-lab:local",
       KILO_COMMIT: "b".repeat(40),
@@ -224,6 +264,7 @@ describe("CLI/TUI shared Docker container options", () => {
     expect(args[args.indexOf("--platform") + 1]).toBe("linux/arm64")
     expect(args).toContain("/tmp/cli/dist/@kilocode/cli-linux-arm64/bin:/opt/kilo/bin:ro")
     expect(args).toContain("/tmp/artifacts/policy-demo:/artifacts")
+    expect(args).toContain("/tmp/artifacts/.helpers-demo:/artifacts/driver:ro")
   })
 
   test("uses host uid:gid on rootful daemons and omits --user on rootless daemons", () => {
