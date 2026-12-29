@@ -48,6 +48,27 @@ export namespace KiloSnapshotMaterialize {
   })
 
   export const pin = Effect.fnUntraced(function* (input: Input, hash: string) {
+    // Tracking fires per message part, so an unchanged tree would mint a
+    // fresh ref every time and thousands of identical refs accumulate.
+    // Reuse a recent pin for the same hash instead; only re-pin when the
+    // newest one is old enough that retention pruning could remove it
+    // while a message part still references the hash.
+    const listed = yield* input.git([
+      "--git-dir",
+      input.gitdir,
+      "for-each-ref",
+      "--format=%(refname)",
+      `refs/kilo/snapshots/*/${hash}`,
+    ])
+    if (listed.code === 0) {
+      const times = listed.text
+        .split("\n")
+        .map((item) => item.trim().match(/^refs\/kilo\/snapshots\/(\d+)\/[0-9a-f]+$/)?.[1])
+        .filter((item): item is string => item !== undefined)
+        .map(Number)
+        .filter(Number.isSafeInteger)
+      if (times.length && Date.now() - Math.max(...times) < 60 * 60 * 1000) return true
+    }
     const result = yield* input.git(["--git-dir", input.gitdir, "update-ref", snapshotRef(hash), hash])
     if (result.code === 0) return true
     log.warn("failed to pin snapshot", { hash, stderr: result.stderr })
