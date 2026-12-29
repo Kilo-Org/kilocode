@@ -63,7 +63,7 @@ Service Account consents are separate from personal consents for the same app an
 
 ### Workload OIDC token exchange
 
-CI/CD pipelines and cloud workloads exchange an external OIDC JWT (GitHub Actions, GitLab CI, Google Cloud, AWS, Kubernetes, or any public HTTPS OIDC issuer) for a short-lived Kilo inference token without storing static secrets.
+CI/CD pipelines and cloud workloads exchange an external OIDC JWT (GitHub Actions, GitLab CI, Google Cloud / GKE, AWS EKS / Kubernetes, CircleCI, Bitbucket Pipelines, Azure / Entra ID, Vercel, Terraform Cloud, or any public HTTPS OIDC issuer) for a short-lived Kilo inference token without storing static secrets.
 
 Create a trust policy first, then exchange the workload's OIDC JWT for a `kilo-gateway:inference` token. The returned token is clamped to `60`–`600` seconds and to the policy's `max_ttl_seconds`. This flow does not accept MCP scopes; use ID-JAG or IdP-federated `client_credentials` for `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke`.
 
@@ -73,10 +73,27 @@ Configure trust policies on the Service Account card:
 
 1. Expand the Service Account and open **OIDC Trust Policies**.
 2. Add a policy naming the external `issuer`, expected `audience` (defaults to the Kilo UTS issuer documented in the [OAuth reference](/docs/gateway/oauth#discovery-endpoints)), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`3600`, default `600`).
-3. For multi-tenant issuers, pin immutable numeric owner or project IDs in `extra_claims`:
-   - GitHub Actions (`https://token.actions.githubusercontent.com`): `repository_id` and `repository_owner_id`
-   - GitLab CI (`https://gitlab.com`): `project_id` and `namespace_id`
-4. To authorize MCP scopes for ID-JAG or IdP-federated `client_credentials` exchanges, add the desired Kilo workload or MCP scope(s) to the policy's `extra_claims.scope`. Once `extra_claims.scope` names any Kilo workload or MCP scope, it acts as an allowlist across all of them, so include `kilo-gateway:inference` as well if the same policy should still authorize inference. Policies without `extra_claims.scope`, or with only non-Kilo customer-defined values, authorize only `kilo-gateway:inference`.
+3. Choose an **Identity Provider Preset** to pre-fill the issuer, audience hints, and starter `extra_claims`. Select **Custom HTTPS OIDC Issuer** to enter values manually.
+
+| Preset | Pre-filled `issuer` | Audience notes and starter `extra_claims` |
+|---|---|---|
+| GitHub Actions | `https://token.actions.githubusercontent.com` | Starter `repository_id` and `repository_owner_id` rows. |
+| GitLab CI | `https://gitlab.com` | Starter `project_id` and `namespace_id` rows. |
+| Google Cloud / GKE | `https://accounts.google.com` | Pre-fills an optional starter `email` row; backend pinning does not require `extra_claims`. |
+| AWS EKS / Kubernetes | Your cluster's OIDC issuer URL | Enter your EKS or Kubernetes service account issuer. |
+| CircleCI | `https://oidc.circleci.com/org/<org-id>` | Set `audience` to your CircleCI organization ID or the audience configured for the job. |
+| Bitbucket Pipelines | `https://api.bitbucket.org/2.0/workspaces/<workspace>/pipelines/oidc` | Set `audience` to the workspace ARI (`ari:cloud:bitbucket::workspace/<workspace-id>`) or your configured audience. |
+| Azure / Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | Starter `tid` row; set `audience` to your app's client ID or `api://` URI. |
+| Vercel | `https://oidc.vercel.com/<team-slug>` | Enter your Vercel team's issuer and audience. |
+| Terraform Cloud | `https://app.terraform.io` | Starter `terraform_organization_id` row. |
+| Custom HTTPS OIDC Issuer | None | Enter any public HTTPS issuer, audience, and `extra_claims`. |
+
+4. For multi-tenant issuers, the policy's `subject_pattern` and `extra_claims` must satisfy these pinning rules:
+   - **GitHub Actions** (`https://token.actions.githubusercontent.com`): `subject_pattern` must match `repo:<owner>/<repo>:` or the immutable form `repo:<owner>@<owner-id>/<repo>@<repo-id>:`. `extra_claims` must include digits-only `repository_id` and `repository_owner_id`, and any `@<owner-id>` or `@<repo-id>` embedded in `subject_pattern` must match the corresponding `extra_claims` value.
+   - **GitLab CI** (`https://gitlab.com`): `subject_pattern` must match `project_path:<group>/<project>:ref_type:` (nested groups are supported). `extra_claims` must include digits-only `project_id` and `namespace_id`.
+   - **Google Cloud / GKE** (`https://accounts.google.com`): `subject_pattern` must be an exact 10–30 digit numeric subject ID with no wildcards. The backend does not require `extra_claims`; the UI preset pre-fills an optional `email` row.
+   - **Terraform Cloud** (`https://app.terraform.io`): `subject_pattern` must match `organization:<org>:`, and `extra_claims` must include a non-empty `terraform_organization_id` (not required to be numeric).
+5. To authorize MCP scopes for ID-JAG or IdP-federated `client_credentials` exchanges, add the desired Kilo workload or MCP scope(s) to the policy's `extra_claims.scope`. Once `extra_claims.scope` names any Kilo workload or MCP scope, it acts as an allowlist across all of them, so include `kilo-gateway:inference` as well if the same policy should still authorize inference. Policies without `extra_claims.scope`, or with only non-Kilo customer-defined values, authorize only `kilo-gateway:inference`.
 
 ### Identity Assertion JWT authorization grant
 
