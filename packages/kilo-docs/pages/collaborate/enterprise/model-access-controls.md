@@ -93,8 +93,8 @@ The **Request routing** card controls where requests are routed and how OpenRout
 
 - **Inference region** selects where inference requests are routed: **Global**, **United States**, **European Union**, **Australia**, or **Japan**.
 - **Allow OpenRouter** controls whether requests can be routed through OpenRouter using Kilo credits. Selecting a specific inference region automatically disables **Allow OpenRouter**.
-- To route through OpenRouter with your organization's own OpenRouter key, add that key as a BYOK provider. Requests that use your own provider keys (BYOK) are exempt from these routing rules.
-- Kilo Auto and custom routers send prompt prefixes to a classifier through Kilo's OpenRouter connection to select a model. The classifier obeys the **Inference region**, **Allow OpenRouter**, model and provider access, and **Data collection** policies. When those policies block the classifier request, routers skip classification and may use a fallback model. Selecting a specific model instead of a router avoids this classifier request.
+- To route through OpenRouter with your organization's own OpenRouter key, add that key as a BYOK provider. Requests that use your organization's own provider keys (BYOK) are exempt from these routing rules, including OpenRouter and Vercel AI Gateway keys.
+- Kilo Auto and custom routers send prompt prefixes to a classifier through Kilo's OpenRouter connection, or through the Vercel AI Gateway when an inference region is selected, to select a model. The classifier obeys the **Inference region**, **Allow OpenRouter**, model and provider access, and **Data collection** policies. When those policies block the classifier request, routers skip classification and may use a fallback model. Selecting a specific model instead of a router avoids this classifier request.
 - Routing through OpenRouter is required for these features:
   - Voice transcription
   - Per-request spending limits
