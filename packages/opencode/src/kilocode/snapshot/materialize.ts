@@ -67,7 +67,7 @@ export namespace KiloSnapshotMaterialize {
         .filter((item): item is string => item !== undefined)
         .map(Number)
         .filter(Number.isSafeInteger)
-      if (times.length && Date.now() - Math.max(...times) < 60 * 60 * 1000) return true
+      if (times.length && Date.now() - times.reduce((a, b) => Math.max(a, b), 0) < 60 * 60 * 1000) return true
     }
     const result = yield* input.git(["--git-dir", input.gitdir, "update-ref", snapshotRef(hash), hash])
     if (result.code === 0) return true
