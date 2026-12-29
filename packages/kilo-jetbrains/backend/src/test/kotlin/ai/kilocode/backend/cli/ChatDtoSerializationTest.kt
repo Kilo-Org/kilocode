@@ -102,6 +102,29 @@ class ChatDtoSerializationTest {
 
         val decoded = json.decodeFromString(ChatEventDto.serializer(), encoded) as ChatEventDto.TurnClose
         assertEquals("completed", decoded.reason)
+        assertNull(decoded.error)
+    }
+
+    @Test
+    fun `TurnClose round-trips public failure detail`() {
+        val event: ChatEventDto = ChatEventDto.TurnClose("ses_1", "error", "Model catalog request failed")
+        val encoded = json.encodeToString(ChatEventDto.serializer(), event)
+        assertTrue(encoded.contains(""""error":"Model catalog request failed""""), "Expected error detail in: $encoded")
+
+        val decoded = json.decodeFromString(ChatEventDto.serializer(), encoded) as ChatEventDto.TurnClose
+        assertEquals("ses_1", decoded.sessionID)
+        assertEquals("error", decoded.reason)
+        assertEquals("Model catalog request failed", decoded.error)
+    }
+
+    @Test
+    fun `TurnClose decodes older payload without failure detail`() {
+        val encoded = """{"type":"session.turn.close","sessionID":"ses_1","reason":"error"}"""
+
+        val decoded = json.decodeFromString(ChatEventDto.serializer(), encoded) as ChatEventDto.TurnClose
+        assertEquals("ses_1", decoded.sessionID)
+        assertEquals("error", decoded.reason)
+        assertNull(decoded.error)
     }
 
     @Test

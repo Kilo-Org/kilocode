@@ -151,7 +151,8 @@ import {
 import {
   BACKEND_STARTING_ERROR,
   handleLogin,
-  handleLogout,
+  handleLogoutResult,
+  type LogoutResult,
   handleSetOrganization,
   handleRefreshProfile,
   legacyLogin,
@@ -3329,6 +3330,16 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       case "requestProviders":
         void this.fetchAndSendProviders().catch((err) => console.error("[Kilo New] fetchAndSendProviders failed:", err))
         return true
+      case "modelSelected":
+        if (
+          typeof msg.providerID === "string" &&
+          msg.providerID.length > 0 &&
+          typeof msg.modelID === "string" &&
+          msg.modelID.length > 0
+        ) {
+          this.rememberActiveModel(msg.providerID, msg.modelID)
+        }
+        return true
       case "fetchCustomProviderModels":
         void this.handleFetchCustomProviderModels(msg).catch((err) =>
           console.error("[Kilo New] fetchCustomProviderModels failed:", err),
@@ -5201,6 +5212,16 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.costs.removeMessageCost(id)
   }
 
+  private rememberActiveModel(providerID: string, modelID: string): void {
+    void Promise.resolve(this.extensionContext?.globalState.update("kilo.activeModel", { providerID, modelID })).catch(
+      (err) => console.warn("[Kilo New] Failed to persist active model:", err),
+    )
+  }
+
+  public getActiveModel(): { providerID: string; modelID: string } | undefined {
+    return this.extensionContext?.globalState.get<{ providerID: string; modelID: string }>("kilo.activeModel")
+  }
+
   private async handleSendMessage(
     text: string,
     messageID?: string,
@@ -5217,6 +5238,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     browserFeedback?: BrowserFeedbackData,
     injectedTitle?: string,
   ): Promise<void> {
+    if (providerID && modelID) this.rememberActiveModel(providerID, modelID)
     if (!this.client) {
       this.postMessage({
         type: "sendMessageFailed",
@@ -5803,7 +5825,20 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * so the shared account phase never depends on how late this host's cleanup finishes.
    */
   private async handleSignOut(): Promise<void> {
-    await handleLogout(this.authCtx)
+    const outcome = await handleLogoutResult(this.authCtx)
+    if (outcome === "local_reset") {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("Removed the local Kilo account. Could not confirm all remote revocations."),
+      )
+    } else if (outcome === "still_signed_in") {
+      void vscode.window.showInformationMessage(vscode.l10n.t("A newer Kilo sign-in is active."))
+    }
+  }
+
+  /** Sign out from a VS Code command even if no Kilo webview has started the shared CLI backend yet. */
+  public async signOut(): Promise<LogoutResult> {
+    if (!this.client) await this.connectionService.connect(this.settingsDirectory())
+    return handleLogoutResult(this.authCtx)
   }
 
   private profileCurrent(client: KiloClient): () => boolean {

@@ -284,7 +284,15 @@ export const make = Effect.gen(function* () {
       const signal = Deferred.makeUnsafe<Status>()
       const leader = direct ? signal : Deferred.makeUnsafe<Status>()
       // kilocode_change end
-      const proc = launch(command.command, command.args, opts)
+      // kilocode_change start - cross-spawn >= 7.1.1 throws synchronously on Windows cmd.exe line breaks; fail with PlatformError instead of defecting
+      let proc: NodeChildProcess.ChildProcess
+      try {
+        proc = launch(command.command, command.args, opts)
+      } catch (err) {
+        resume(Effect.fail(toPlatformError("spawn", toError(err), command)))
+        return
+      }
+      // kilocode_change end
       tapStdio(proc) // kilocode_change - must run in the same tick as spawn
       let end = false
       let exit: Status | undefined // kilocode_change

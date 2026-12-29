@@ -1201,6 +1201,7 @@ class SessionModelTest : BasePlatformTestCase() {
     }
 
     fun `test header snapshot totals assistant cost only`() {
+        model.setDollarsVisible(true)
         model.model = "kilo/gpt-5"
         model.upsertMessage(msg("u1", "user", cost = 10.0))
         model.upsertMessage(msg("a1", "assistant", cost = 0.25))
@@ -1209,6 +1210,21 @@ class SessionModelTest : BasePlatformTestCase() {
         assertTrue(model.header.visible)
         assertEquals(1.0, model.header.cost)
         assertTrue(model.header.canCompact)
+    }
+
+    fun `test header hides dollar cost until visibility permits it and keeps token usage`() {
+        model.model = "kilo/gpt-5"
+        model.upsertMessage(msg("a1", "assistant", cost = 0.25, tokens = TokensDto(200, 100, 0, 0, 0)))
+
+        assertNull(model.header.cost)
+        assertEquals(300L, model.header.context?.tokens)
+
+        model.setDollarsVisible(true)
+        assertEquals(0.25, model.header.cost)
+
+        model.setDollarsVisible(false)
+        assertNull(model.header.cost)
+        assertEquals(300L, model.header.context?.tokens)
     }
 
     fun `test header snapshot uses last assistant tokens and model limit`() {

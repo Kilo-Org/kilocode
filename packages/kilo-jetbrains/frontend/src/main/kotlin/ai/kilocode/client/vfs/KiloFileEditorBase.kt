@@ -3,16 +3,13 @@ package ai.kilocode.client.vfs
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.fileEditor.FileEditorStateLevel
-import com.intellij.openapi.util.CheckedDisposable
 import com.intellij.openapi.util.UserDataHolderBase
 import java.beans.PropertyChangeListener
 import java.beans.PropertyChangeSupport
 
-abstract class KiloFileEditorBase : UserDataHolderBase(), FileEditor, CheckedDisposable {
+abstract class KiloFileEditorBase : UserDataHolderBase(), FileEditor {
     private var disposed = false
     private val support = PropertyChangeSupport(this)
-
-    override fun isDisposed(): Boolean = disposed
 
     override fun dispose() {
         disposed = true

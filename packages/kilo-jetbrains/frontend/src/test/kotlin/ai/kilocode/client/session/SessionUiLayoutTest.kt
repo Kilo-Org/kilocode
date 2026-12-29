@@ -219,6 +219,38 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertNull((header.layout as BorderLayout).getLayoutComponent(BorderLayout.SOUTH))
     }
 
+    fun `test todo active title shows only while the session works`() {
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Busy("Working"))
+            controller().model.setTodos(
+                listOf(
+                    TodoDto("Rebuild plugin ZIP", "in_progress", "high"),
+                    TodoDto("Verify output", "pending", "medium"),
+                ),
+            )
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+        assertTrue(toolbar.isVisible)
+        assertTrue(toolbar.currentVisible())
+
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Idle)
+        }
+        pumpEdt()
+
+        assertTrue(toolbar.isVisible)
+        assertFalse(toolbar.currentVisible())
+        assertEquals("0/2", toolbar.countText())
+
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Busy("Working"))
+        }
+        pumpEdt()
+
+        assertTrue(toolbar.currentVisible())
+    }
+
     fun `test next prompt hides completed todos until a new todo list arrives`() {
         showMessages()
         ApplicationManager.getApplication().invokeAndWait {

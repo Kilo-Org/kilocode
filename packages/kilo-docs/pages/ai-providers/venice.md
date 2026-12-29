@@ -20,7 +20,7 @@ Kilo Code supports Venice AI through the native Venice provider. Venice offers p
 {% tabs %}
 {% tab label="VSCode" %}
 
-Open **Settings** (gear icon) and go to the **Providers** tab to add Venice AI and enter your API key.
+Open **Settings** (gear icon) and go to the **Providers** tab. Click **Show more providers**, then select **Venice AI** and enter your API key.
 
 The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 

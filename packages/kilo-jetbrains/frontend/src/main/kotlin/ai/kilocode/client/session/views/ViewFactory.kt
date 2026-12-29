@@ -13,7 +13,9 @@ import ai.kilocode.client.session.views.tool.SearchToolView
 import ai.kilocode.client.session.views.tool.ShellToolView
 import ai.kilocode.client.session.views.tool.TaskToolView
 import ai.kilocode.client.session.views.tool.ToolView
+import ai.kilocode.client.session.ui.SessionLayout
 import ai.kilocode.client.session.ui.selection.SessionSelection
+import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.model.Compaction
 import ai.kilocode.client.session.model.Content
 import ai.kilocode.client.session.model.FileAttachment
@@ -24,6 +26,7 @@ import ai.kilocode.client.session.model.StepFinish
 import ai.kilocode.client.session.model.Text
 import ai.kilocode.client.session.model.Tool
 import ai.kilocode.client.session.views.todo.TodoWriteView
+import com.intellij.util.concurrency.annotations.RequiresEdt
 
 /**
  * Creates the appropriate [PartView] for a given [Content] subtype.
@@ -70,6 +73,7 @@ object ViewFactory {
         is Reasoning -> ReasoningView(content, openFile = openFile, openUrl = openUrl, selection = selection, live = live)
         is FileAttachment -> AttachmentView(content, openAttachment)
         is Tool -> when {
+            content.denial != null -> ToolErrorView(content)
             TodoWriteView.canRender(content) -> TodoWriteView(content)
             PlanExitView.canRender(content) -> PlanExitView(content, openFile, openUrl, selection)
             QuestionResultView.canRender(content) -> QuestionResultView(content, selection)
@@ -136,6 +140,8 @@ object ViewFactory {
      */
     fun shouldReplace(view: PartView, content: Content): Boolean {
         if (content !is Tool) return false
+        if (content.denial != null) return view !is ToolErrorView
+        if (view is ToolErrorView) return true
         if (view is TodoWriteView) return !TodoWriteView.canRender(content)
         if (view !is TodoWriteView && TodoWriteView.canRender(content)) return true
         if (view is PlanExitView) return !PlanExitView.canRender(content)
@@ -158,4 +164,25 @@ object ViewFactory {
         if (view is ToolView) return QuestionResultView.canRender(content)
         return false
     }
+}
+
+/** Keep the refusal at the tool's slot, outside collapsible bodies and the turn's final error. */
+private class ToolErrorView(tool: Tool) : PartView() {
+    override val contentId = tool.id
+    private val error = MessageErrorView()
+
+    init {
+        isOpaque = false
+        layout = SessionLayout()
+        add(error)
+        update(tool)
+    }
+
+    @RequiresEdt
+    override fun update(content: Content) {
+        if (content is Tool) error.setText(content.denial.orEmpty())
+    }
+
+    @RequiresEdt
+    override fun applyStyle(style: SessionEditorStyle) = error.applyStyle(style)
 }

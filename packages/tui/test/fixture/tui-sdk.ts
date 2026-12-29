@@ -59,14 +59,17 @@ export function createEventSource() {
   }
 }
 
-export type FetchHandler = (url: URL) => Response | Promise<Response> | undefined
+export type FetchHandler = (url: URL, request: Request) => Response | undefined | Promise<Response | undefined> // kilocode_change
 
 export function createFetch(override?: FetchHandler, events?: ReturnType<typeof createEventSource>) {
   const session = [] as URL[]
-  const fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(input instanceof Request ? input.url : String(input))
+  // kilocode_change start - expose the request body for approval reply assertions
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const url = new URL(request.url)
+    // kilocode_change end
     if (url.pathname === "/session") session.push(url)
-    const overridden = await override?.(url)
+    const overridden = await override?.(url, request) // kilocode_change
     if (overridden) return overridden
     if (url.pathname === "/api/event" && events) return events.response()
 
@@ -90,6 +93,7 @@ export function createFetch(override?: FetchHandler, events?: ReturnType<typeof 
     // kilocode_change start - Kilo bootstrap endpoints
     if (["/network", "/background-process", "/config/warnings"].includes(url.pathname)) return json([])
     if (["/permission", "/question"].includes(url.pathname)) return json([])
+    if (url.pathname === "/permission/policy") return json({ status: "personal" })
     if (url.pathname === "/indexing/status")
       return json({ state: "Disabled", message: "Indexing disabled.", processedFiles: 0, totalFiles: 0, percent: 0 })
     // kilocode_change end

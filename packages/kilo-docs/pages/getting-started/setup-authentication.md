@@ -15,6 +15,15 @@ When you install Kilo Code, you'll be prompted to sign in or create a free accou
 The extension prompts you to sign in when you first open Kilo Code in VS Code. Click **Sign In** and complete the browser-based flow. Sign-in applies across extension surfaces, including the sidebar and Agent Manager.
 
 {% /tab %}
+{% tab label="JetBrains" %}
+
+1. Open **Settings → Tools → Kilo Code**
+2. Open **User Profile**
+3. Click **Login with Kilo Code** and complete the browser-based sign-in flow
+
+The **User Profile** view also shows a sign-in URL and code that you can open in a browser on another device.
+
+{% /tab %}
 {% tab label="CLI" %}
 
 Run the account login command and follow the browser-based sign-in flow:
@@ -69,6 +78,7 @@ If your account belongs to an organization that requires authorization or single
 
 - When you run `kilo account login`, you must authorize a required organization to finish signing in.
 - In VS Code and the TUI, sign-in completes in a fail-closed organization-required state until you select and authorize the organization in the VS Code **Profile** selector, the TUI sign-in prompt, or `/teams`.
+- In JetBrains, organization-scoped features stay blocked until you select and authorize the organization in **User Profile**.
 - If authorization of an optional default organization is not completed, the CLI remains signed in to your personal account and prints the command to authorize the organization later.
 
 ## Switch organizations
@@ -84,6 +94,14 @@ If you belong to one or more Kilo organizations, you can choose which organizati
 When approval is required, an inline challenge card shows the status and provides **Open Browser** and **Cancel**. For a device-code challenge, the card also shows a copyable code and a countdown. Remote VS Code windows use device-code authorization and forward approval links to your local browser.
 
 The selector remembers the organization for the current workspace so that workspace's CLI restores it the next time it starts. Signing out clears the workspace choice. A new window or workspace without a saved choice starts from the account's last selected window organization. Organizations you switch away from are cached locally, so returning to an organization you already authorized does not open the browser again.
+
+### JetBrains
+
+1. Open **Settings → Tools → Kilo Code** and open **User Profile**.
+2. Use the organization selector to choose an organization or **Personal Account**. The **User Profile** view shows **Select an organization** when a required selection is still missing. If your account is restricted to an organization, organization policy applies to the account and **Personal Account** is unavailable.
+3. Approve the organization change in your browser when prompted, or use the device code shown in the plugin when Kilo cannot open a browser.
+
+Organization policy controls what the plugin allows locally, including permissions, unrestricted mode, telemetry, and local inference credentials. See [Organization-managed policies](/docs/code-with-ai/platforms/jetbrains#organization-managed-policies) for the JetBrains behavior.
 
 ### CLI
 
@@ -154,9 +172,10 @@ Organization bot keys (`kilo_bot_...`) are inference-only keys for shared organi
 
 1. Go to `https://app.kilo.ai/organizations/<org-id>/service-accounts` (replace `<org-id>` with your organization ID), or open your organization in [app.kilo.ai](https://app.kilo.ai) and select **Service Accounts**.
 2. Open the Service Account card and find **API Keys (`kilo_bot_`)**.
-3. Click **Mint Bot Key**.
+3. Enter a required **Key Name** for the key.
 4. Choose an expiration from 1 to 365 days. The default is 90 days.
-5. Copy the key. It is shown only once.
+5. Click **Mint Bot Key**.
+6. Copy the key. It is shown only once.
 
 Bot keys are scoped to `kilo-gateway:inference` and can be revoked individually. An organization can have up to 100 active bot keys. Keys bill to the organization under the Service Account's daily and monthly spend limits, which block further paid inference requests when exceeded without suspending the Service Account. Because keys belong to the Service Account, they keep working if the admin who created them leaves the organization. See [Organization Service Accounts](/docs/gateway/oauth#organization-service-accounts).
 
@@ -219,6 +238,14 @@ These are just a few examples! Kilo Code supports many more providers including 
 5. Choose your model
 
 These settings apply across the extension, including the sidebar and Agent Manager. Agent Manager does not need separate provider or Kilo CLI authentication setup.
+
+{% /tab %}
+{% tab label="JetBrains" %}
+
+1. Open **Settings → Tools → Kilo Code**
+2. Go to the **Providers** tab
+3. Select your provider and enter your API key
+4. Choose your model in **Models**
 
 {% /tab %}
 {% tab label="CLI" %}

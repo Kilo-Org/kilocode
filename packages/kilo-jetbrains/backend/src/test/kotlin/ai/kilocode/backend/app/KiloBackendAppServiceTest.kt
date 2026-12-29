@@ -425,6 +425,31 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `failed policy refresh rejects an unsaved telemetry opt-out and keeps collection off`() = runBlocking {
+        mock.config = """{"experimental":{"openTelemetry":true}}"""
+        val svc = create()
+        svc.connect()
+        withTimeout(5_000) {
+            svc.appState.first { it is KiloAppState.Ready && it.data.config.telemetry == true }
+        }
+
+        mock.policyStatus = 503
+        val failure = assertFailsWith<LoadFailure> { svc.setTelemetryLevel(false) }
+        assertEquals("telemetry", failure.error.resource)
+        assertEquals("unavailable", failure.error.detail)
+        assertNull(mock.lastTelemetryLevelBody)
+        assertFalse(ready(svc).data.policy.telemetry)
+        assertEquals(false, svc.config?.telemetry)
+
+        mock.policyStatus = 200
+        svc.retry()
+        assertEquals(true, svc.config?.telemetry)
+        svc.setTelemetryLevel(false)
+        assertEquals("""{"enabled":false}""", mock.lastTelemetryLevelBody)
+        assertEquals(false, svc.config?.telemetry)
+    }
+
+    @Test
     fun `core telemetry save updates state even when config reads fail`() = runBlocking {
         mock.config = """{"model":"initial","experimental":{"openTelemetry":true}}"""
         val svc = create()
@@ -631,6 +656,149 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `organization challenge uses the exact pending attempt before publishing the fresh profile`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"attempt_2","kind":"device",
+            "url":"https://example.test/device","completeUrl":"https://example.test/confirm","code":"SAFE"}"""
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_2"}"""
+        mock.policy = """{"status":"active","organization":"org_2","revision":0,"unrestricted":false}"""
+        val result = svc.setOrganization("org_2", device = true) { challenge ->
+            assertEquals("org_1", svc.profile?.currentOrgId)
+            assertEquals("https://example.test/confirm", challenge.verificationUrl)
+            assertEquals("SAFE", challenge.code)
+            assertEquals("attempt_2", challenge.attemptID)
+            assertNull(mock.lastOrganizationComplete)
+        }
+        assertEquals("""{"organizationId":"org_2","flow":"device"}""", mock.lastOrganizationSetBody)
+        assertEquals("""{"attemptID":"attempt_2"}""", mock.lastOrganizationComplete)
+        assertEquals("org_2", result?.currentOrgId)
+        withTimeout(5_000) { svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_2" } }
+        assertEquals(0L, appStateDto(svc.appState.value).policy.revision)
+    }
+
+    @Test
+    fun `stale policy refresh from previous organization context is discarded`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        mock.policy = """{"status":"active","organization":"org_1","revision":1,"unrestricted":false}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        withTimeout(5_000) {
+            svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_1" }
+        }
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mock.policyEntered = entered
+        mock.policyRelease = release
+        val stale = async(Dispatchers.IO) { svc.refreshPolicy() }
+        val seen = mutableListOf<Pair<String, Long?>>()
+        var watch: Job? = null
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the pre-switch policy refresh never reached the server")
+            mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_2"}"""
+            mock.policy = """{"status":"active","organization":"org_2","revision":2,"unrestricted":false}"""
+            mock.policyEntered = null
+            mock.policyRelease = null
+            svc.setOrganization("org_2")
+            watch = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+                svc.appState.collect { state ->
+                    if (state is KiloAppState.Ready) {
+                        synchronized(seen) { seen.add(state.data.policy.organization.orEmpty() to state.data.policy.revision) }
+                    }
+                }
+            }
+            val baseline = synchronized(seen) { seen.size }
+            release.countDown()
+            withTimeout(5_000) {
+                svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_2" }
+            }
+            delay(100)
+            val publishedStale = synchronized(seen) {
+                seen.drop(baseline).any { it.first == "org_1" && it.second == 1L }
+            }
+            assertFalse(publishedStale, "the stale org_1 policy revision was published after the organization switch")
+        } finally {
+            mock.policyEntered = null
+            mock.policyRelease = null
+            release.countDown()
+            watch?.cancel()
+        }
+        stale.await()
+        val state = assertIs<KiloAppState.Ready>(svc.appState.value)
+        assertEquals("org_2", state.data.policy.organization)
+        assertEquals(2L, state.data.policy.revision)
+    }
+
+    @Test
+    fun `declined and cancelled organization challenges preserve the confirmed account`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        val before = mock.requestCount("/kilo/profile")
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"opaque/1","kind":"browser","url":"https://example.test/confirm"}"""
+        mock.organizationCompleteStatus = 409
+        for (reason in listOf("denied", "cancelled")) {
+            mock.organizationCompleteResponse = """{"error":"$reason"}"""
+            val failure = assertFailsWith<LoadFailure> {
+                svc.setOrganization("org_2") { challenge ->
+                    assertNull(challenge.code)
+                    if (reason == "cancelled") assertTrue(svc.cancelOrganization(requireNotNull(challenge.attemptID)))
+                }
+            }
+            assertEquals(reason, failure.error.detail)
+            assertEquals("org_1", svc.profile?.currentOrgId)
+        }
+        assertEquals("/kilo/organization?scope=policy&attemptID=opaque%2F1", mock.lastOrganizationCancel)
+        assertEquals(before, mock.requestCount("/kilo/profile"))
+    }
+
+    @Test
+    fun `cancelling a consent flow cannot hang on an unresponsive organization delete`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"exact/1","kind":"browser","url":"https://example.test/confirm"}"""
+        val gate = CountDownLatch(1)
+        mock.cancelRelease = gate
+        val started = CompletableDeferred<Unit>()
+        val switch = launch(Dispatchers.Default) {
+            svc.setOrganization("org") {
+                started.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        try {
+            withTimeout(10_000) {
+                started.await()
+                switch.cancel()
+                switch.join()
+            }
+            assertTrue(switch.isCancelled)
+            assertEquals("/kilo/organization?scope=policy&attemptID=exact%2F1", mock.lastOrganizationCancel)
+            assertNull(mock.lastOrganizationComplete)
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test
+    fun `organization delete honors the Core boolean and rate limiting has a typed reason`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.cancelBody = "false"
+        assertFalse(svc.cancelOrganization("retired"))
+        mock.organizationSetStatus = 429
+        mock.organizationSetResponseBody = "{}"
+        assertEquals("rate_limited", assertFailsWith<LoadFailure> { svc.setOrganization("org") }.error.detail)
+    }
+
+    @Test
     fun `set organization sends explicit null body for personal account`() = runBlocking {
         val svc = create()
         svc.connect()
@@ -703,6 +871,21 @@ class KiloBackendAppServiceTest {
         val err = svc.appState.value as KiloAppState.Error
         assertEquals("Failed to load required data", err.message)
         assertTrue(err.errors.any { it.resource == "config" })
+        val capture = withTimeout(5_000) { mock.captured.await() }
+        assertContains(capture, "Backend Load Failed")
+        assertFalse(capture.contains("internal"))
+    }
+
+    @Test
+    fun `a restricted organization suppresses telemetry even before the app is ready`() = runBlocking {
+        mock.configStatus = 400
+        mock.policy = """{"status":"active","organization":"org","revision":3,"unrestricted":true,
+            "client_configuration":{"disable_telemetry":true}}"""
+        val svc = create()
+        svc.connect()
+        withTimeout(10_000) { svc.appState.first { it is KiloAppState.Error } }
+        assertTrue(log.awaitMessage { it.contains("Skipping Backend Load Failed: telemetry blocked by policy") })
+        assertFalse(mock.captured.isCompleted)
     }
 
     @Test

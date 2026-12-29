@@ -1,4 +1,4 @@
-import { resolveClientContext, type ClientContextResult } from "@kilocode/kilo-gateway"
+import { HEADER_ORGANIZATIONID, resolveClientContext, type ClientContextResult } from "@kilocode/kilo-gateway"
 import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID, sign } from "node:crypto"
 import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -36,6 +36,8 @@ const INGEST_AUDIENCE = "session-ingest"
 const EVENT_SCOPE = "event-service:events.subscribe"
 const EVENT_AUDIENCE = "event-service"
 const SESSION_READ_SCOPE = HostedOrganizationRepositoryScope
+// Only use a scope the issuer already granted. Not all issuers admit Exa at CLI sign-in.
+const EXA_SCOPE = "kilo-api:exa.search"
 const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE} ${SESSION_READ_SCOPE}`
 const RELAY_SCOPE = `${LIVE_SCOPE} ${INGEST_SCOPE}`
 const ROSTER_SCOPE = "session-ingest:live.register"
@@ -66,9 +68,11 @@ const liveTarget = { scope: LIVE_SCOPE, audience: INGEST_AUDIENCE }
 const rosterTarget = { scope: ROSTER_SCOPE, audience: INGEST_AUDIENCE }
 const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
 const sessionReadTarget = { scope: SESSION_READ_SCOPE, audience: PROFILE_AUDIENCE }
+const exaTarget = { scope: EXA_SCOPE, audience: PROFILE_AUDIENCE }
 
 export type SessionReadRequest =
   | { procedure: "cliSessionsV2.list"; input: { cursor?: string; limit?: number; gitUrl?: string } }
+  | { procedure: "cliSessionsV2.get"; input: { session_id: string } }
   | { procedure: "cliSessionsV2.getSessionMessages" | "cliSessionsV2.getSessionDiff"; input: { session_id: string } }
 const autoRoutingReadTarget = { scope: AUTO_ROUTING_READ_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
 const autoRoutingWriteTarget = { scope: AUTO_ROUTING_WRITE_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
@@ -94,6 +98,7 @@ type Target =
   | typeof rosterTarget
   | typeof eventTarget
   | typeof sessionReadTarget
+  | typeof exaTarget
   | typeof autoRoutingReadTarget
   | typeof autoRoutingWriteTarget
   | typeof autoRoutingDecideTarget
@@ -273,6 +278,7 @@ const Access = z.object({
     LIVE_SCOPE,
     ROSTER_SCOPE,
     SESSION_READ_SCOPE,
+    EXA_SCOPE,
     AUTO_ROUTING_READ_SCOPE,
     AUTO_ROUTING_WRITE_SCOPE,
     AUTO_ROUTING_WORKER_SCOPES.decide,
@@ -337,8 +343,10 @@ const Status = z.discriminatedUnion("active", [
     iss: z.string(),
     client_id: z.literal(CLIENT),
     token_type: z.string().optional(),
-    scope: z.string().refine((scope) => scope.split(" ").includes(PROFILE_SCOPE)),
-
+    scope: z
+      .string()
+      .transform((value) => new Set(value.split(" ")))
+      .refine((scopes) => scopes.has(PROFILE_SCOPE)),
     exp: z.number().int().positive(),
   }),
 ])
@@ -504,7 +512,7 @@ export type AccountClient = {
    */
   silentPolicy: (org: string, grant: Grant, signal: AbortSignal) => Promise<PolicyGrant | undefined>
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
-  status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
+  status: (grant: Grant, signal: AbortSignal, options?: { checkLocalExpiry?: boolean }) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   organizations: (grant: Grant, signal: AbortSignal, refresh?: boolean) => Promise<ClientContextResult>
   balance: (
@@ -522,6 +530,13 @@ export type AccountClient = {
     dispatchSignal?: () => AbortSignal,
   ) => Promise<Response>
   autoRouting: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  exa: (
+    grant: Grant,
+    organization: string | undefined,
+    body: string,
+    signal: AbortSignal,
+    check: () => void,
+  ) => Promise<Response | undefined>
   sessionRead: (
     grant: Grant,
     policy: PolicyGrant | undefined,
@@ -583,6 +598,7 @@ export function client(
     | "balance"
     | "org-balance"
     | "session-read"
+    | "exa"
     | "gateway"
     | "ingest"
     | "policy"
@@ -599,6 +615,7 @@ export function client(
     balance: profileTarget,
     "org-balance": profileTarget,
     "session-read": sessionReadTarget,
+    exa: exaTarget,
     gateway: gatewayTarget,
     ingest: ingestTarget,
     policy: policyTarget,
@@ -613,9 +630,28 @@ export function client(
   }
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
-  type ScopedEntry = Mint | { state: "ready"; token: ScopedToken } | { state: "ingest-consent-required" }
-  // Entries are per destination; a policy entry is also per organization, since a silent policy shares its session.
-  const scoped = new Map<string, { grant: Grant; entries: Map<string, ScopedEntry> }>()
+  type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
+  type Binding = {
+    grant: Grant
+    entries: Map<string, ScopedEntry>
+    scopes?: ReadonlySet<string>
+    refused?: Map<string, OAuthError>
+  }
+  const scoped = new Map<string, Binding>()
+
+  function bindingFor(grant: Grant): Binding {
+    const current = scoped.get(grant.sid)
+    if (
+      current &&
+      current.grant.refresh === grant.refresh &&
+      current.grant.key === grant.key &&
+      current.grant.sub === grant.sub
+    )
+      return current
+    const binding = { grant, entries: new Map<string, ScopedEntry>() }
+    scoped.set(grant.sid, binding)
+    return binding
+  }
 
   function forget(sid?: string) {
     if (sid !== undefined) {
@@ -638,6 +674,7 @@ export function client(
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
     body.set("client_id", CLIENT)
+    let proofNonce = dpopNonce
     for (let attempt = 0; ; attempt++) {
       const response = await request(url, {
         method: "POST",
@@ -645,7 +682,7 @@ export function client(
         redirect: "error",
         ...utsFetchOptions,
         signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
-        headers: device ? { DPoP: device.proof(url, dpopNonce) } : undefined,
+        headers: device ? { DPoP: device.proof(url, proofNonce) } : undefined,
       } satisfies BunFetchRequestInit)
       const nonce = device ? response.headers.get("DPoP-Nonce") : null
       if (nonce) dpopNonce = nonce
@@ -653,7 +690,11 @@ export function client(
       const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
       const code = parsed.success ? parsed.data.error : "request_failed"
       // A nonce challenge is answered once with a fresh proof; a second challenge surfaces as the error.
-      if (nonce && attempt === 0 && response.status === 400 && code === "use_dpop_nonce") continue
+      if (nonce && attempt === 0 && response.status === 400 && code === "use_dpop_nonce") {
+        // Another request can rotate the shared nonce while this challenge's body is being read.
+        proofNonce = nonce
+        continue
+      }
       const retry = retryAfter(response.headers.get("Retry-After"))
       if (
         response.status === 429 &&
@@ -887,16 +928,21 @@ export function client(
     return complete(await deviceLogin(grantScope, undefined, device, display, signal))
   }
 
-  async function status(grant: Grant, signal: AbortSignal) {
+  async function status(grant: Grant, signal: AbortSignal, options?: { checkLocalExpiry?: boolean }) {
+    const binding = bindingFor(grant)
     const result = checked(
       Status,
       await json(await post("/introspect", new URLSearchParams({ token: grant.refresh }), signal, signer(grant.key)).catch((error: unknown) => {
         throw scopedRequestFailure(error)
       })),
     )
-    if (!result.active || result.exp <= Date.now() / 1000) return false
+    if (!result.active) return false
     if (result.iss !== where.issuer || result.sid !== grant.sid || result.sub !== grant.sub)
       throw new AccountError("Unexpected Kilo grant binding")
+    if (options?.checkLocalExpiry !== false && result.exp <= Date.now() / 1000) return false
+    // Introspection names the entire refresh grant. A token response only names its one selected scope.
+    binding.scopes = result.scope
+    binding.refused?.clear()
     return true
   }
 
@@ -930,6 +976,39 @@ export function client(
                     ? PROFILE_AUDIENCE
                     : CLOUD_AGENT_AUDIENCE,
               }
+    const binding = bindingFor(grant)
+    // Share refusals across consumers of one scope, never across organizations. Policy is a silent
+    // organization mint that UTS authorizes from the primary grant, not a held personal scope.
+    const key = bound === undefined ? target.scope : target.scope + ":" + bound
+    const refused = binding.refused?.get(key)
+    if (refused || (destination !== "policy" && binding.scopes && !binding.scopes.has(target.scope))) {
+      throw scopeFailure(refused)
+    }
+
+    function scopeFailure(error?: OAuthError) {
+      if (destination === "gateway") return new GatewayReauthorizationRequired()
+      if (destination === "ingest") return new SessionIngestReauthorizationRequired()
+      if (destination === "events") return new EventsReauthorizationRequired()
+      if (destination.startsWith("auto-routing")) return new AutoRoutingReauthorizationRequired()
+      if (destination === "session-read")
+        return new AccountError(
+          bound !== undefined && !sent
+            ? "Authorize the selected organization again to read cloud sessions."
+            : "Reconnect your Kilo account to read cloud sessions.",
+          "reconnect_required",
+        )
+      if (hostedScopes.some((scope) => scope === destination) || destination === SESSION_READ_SCOPE)
+        return new AccountError(
+          bound === undefined
+            ? "Sign out of Kilo and sign in again to authorize hosted sessions"
+            : "Authorize the selected organization again to use hosted sessions",
+          "reconnect_required",
+        )
+      if (destination === "live" || destination === "roster" || destination === "registration")
+        return new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
+      return error ?? new AccountError("Kilo has not authorized this operation", "reconnect_required")
+    }
+
     // The account grant names the organization it mints for; an organization grant repeats its own binding.
     const params = tokenParams(
       {
@@ -946,21 +1025,17 @@ export function client(
       org: issuedOrg,
       expiresAt,
     } = await tokens(params, signer(grant.key), signal, target).catch((error: unknown) => {
-      if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
-        throw new GatewayReauthorizationRequired()
+      if (error instanceof OAuthError && issuerRefusal(error) === "invalid_scope") {
+        // Dedicated grants and freshly enrolled accounts can mint before any introspection.
+        // Remember only definitive refusals, even for one-use credentials whose tokens cannot be cached.
+        if (!signal.aborted) (binding.refused ??= new Map()).set(key, error)
+        throw scopeFailure(error)
       }
       if (
         error instanceof OAuthError &&
         (hostedScopes.some((scope) => scope === destination) || destination === SESSION_READ_SCOPE)
       ) {
-          if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
-          throw new AccountError(
-            bound === undefined
-              ? "Sign out of Kilo and sign in again to authorize hosted sessions"
-              : "Authorize the selected organization again to use hosted sessions",
-            "reconnect_required",
-          )
-        }
+        if (error.code === "invalid_grant" && bound !== undefined && !sent) throw scopeFailure()
         if (error.code === "interaction_required") {
           throw new AccountError(
             "Authorize the selected organization to use hosted sessions",
@@ -971,30 +1046,12 @@ export function client(
           throw new AccountError("Kilo refused hosted session access", "denied")
         }
       }
-      if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
-        throw new SessionIngestReauthorizationRequired()
-      }
-      if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
-        throw new EventsReauthorizationRequired()
-      }
-      if (
-        typeof destination === "string" &&
-        destination.startsWith("auto-routing") &&
-        error instanceof OAuthError
-      ) {
-        if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
+      if (destination.startsWith("auto-routing") && error instanceof OAuthError) {
         if (error.status === 403 || error.code === "invalid_target")
           throw new AccountError("Kilo refused auto-routing access for this account", "denied")
       }
       if (destination === "session-read" && error instanceof OAuthError) {
-        if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
-          throw new AccountError(
-            bound !== undefined && !sent
-              ? "Authorize the selected organization again to read cloud sessions."
-              : "Reconnect your Kilo account to read cloud sessions.",
-            "reconnect_required",
-          )
-        }
+        if (error.code === "invalid_grant" && bound !== undefined && !sent) throw scopeFailure()
         if (error.code === "interaction_required")
           throw new AccountError("Authorize the selected organization to read cloud sessions.", "organization_access_blocked")
         if (error.status === 403 || error.code === "invalid_target" || error.code === "access_denied")
@@ -1034,17 +1091,7 @@ export function client(
 
   async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal, org?: string, sent = false) {
     signal.throwIfAborted()
-    let binding = scoped.get(grant.sid)
-    if (
-      !binding ||
-      binding.grant.refresh !== grant.refresh ||
-      binding.grant.key !== grant.key ||
-      binding.grant.sub !== grant.sub
-    ) {
-      binding = { grant, entries: new Map() }
-      scoped.set(grant.sid, binding)
-    }
-    const { entries } = binding
+    const { entries, scopes } = bindingFor(grant)
     const slot =
       destination === "policy"
         ? "policy:" + PolicyGrant.parse(grant).org
@@ -1052,8 +1099,12 @@ export function client(
           ? destination + ":" + org
           : destination
     const previous = entries.get(slot)
-    if (previous?.state === "ingest-consent-required") throw new SessionIngestReauthorizationRequired()
-    if (previous?.state === "ready" && previous.token.expiresAt > Date.now() + 1_000) return previous.token
+    if (
+      previous?.state === "ready" &&
+      previous.token.expiresAt > Date.now() + 1_000 &&
+      (destination === "policy" || !scopes || scopes.has(targets[destination].scope))
+    )
+      return previous.token
     let mint: Mint
     if (previous?.state === "minting") mint = previous
     else {
@@ -1066,11 +1117,8 @@ export function client(
         (token) => {
           if (owner.get(slot) === mint) owner.set(slot, { state: "ready", token })
         },
-        (error: unknown) => {
-          if (owner.get(slot) !== mint) return
-          if (error instanceof SessionIngestReauthorizationRequired) {
-            owner.set(slot, { state: "ingest-consent-required" })
-          } else owner.delete(slot)
+        () => {
+          if (owner.get(slot) === mint) owner.delete(slot)
         },
       )
     }
@@ -1322,28 +1370,9 @@ export function client(
     }
   }
 
-  async function sessionRead(
-    grant: Grant,
-    policy: PolicyGrant | undefined,
-    query: SessionReadRequest,
-    signal: AbortSignal,
-    check: () => void,
-  ) {
-    const shared = policy?.refresh === grant.refresh
-    const token = await scopedToken(shared ? grant : policy ?? grant, "session-read", signal, policy?.org, shared)
-    signal.throwIfAborted()
-    check()
-    const url = new URL(`/api/trpc/${query.procedure}`, new URL(where.api).origin)
-    url.searchParams.set("input", JSON.stringify(query.input))
-    const response = await request(url.href, {
-      headers: { Authorization: `Bearer ${token.access}` },
-      redirect: "error",
-      signal,
-      ...utsFetchOptions,
-    } satisfies BunFetchRequestInit)
+  function apiResponse(grant: Grant, slot: string, token: ScopedToken, response: Response, check: () => void) {
     if (response.status === 401 || response.status === 403) {
-      const entries = scoped.get((shared ? grant : policy ?? grant).sid)?.entries
-      const slot = policy ? "session-read:" + policy.org : "session-read"
+      const entries = scoped.get(grant.sid)?.entries
       const current = entries?.get(slot)
       if (current?.state === "ready" && current.token === token) entries?.delete(slot)
     }
@@ -1354,6 +1383,62 @@ export function client(
       throw error
     }
     return response
+  }
+
+  async function exa(
+    grant: Grant,
+    organization: string | undefined,
+    body: string,
+    signal: AbortSignal,
+    check: () => void,
+  ) {
+    // Never probe the token endpoint for an optional capability on an old or unknown grant.
+    if (!bindingFor(grant).scopes?.has(EXA_SCOPE)) return
+    const token = await scopedToken(grant, "exa", signal).catch((error: unknown) => {
+      if (issuerRefusal(error) !== "invalid_scope") throw error
+      return undefined
+    })
+    if (!token) return
+    signal.throwIfAborted()
+    check()
+    const headers = new Headers({
+      Authorization: `Bearer ${token.access}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    })
+    if (organization) headers.set(HEADER_ORGANIZATIONID, organization)
+    const response = await request(new URL(where.api).origin + "/api/exa/search", {
+      method: "POST",
+      body,
+      headers,
+      redirect: "error",
+      signal,
+      ...utsFetchOptions,
+    } satisfies BunFetchRequestInit)
+    return apiResponse(grant, "exa", token, response, check)
+  }
+
+  async function sessionRead(
+    grant: Grant,
+    policy: PolicyGrant | undefined,
+    query: SessionReadRequest,
+    signal: AbortSignal,
+    check: () => void,
+  ) {
+    const shared = policy?.refresh === grant.refresh
+    const source = shared ? grant : policy ?? grant
+    const token = await scopedToken(source, "session-read", signal, policy?.org, shared)
+    signal.throwIfAborted()
+    check()
+    const url = new URL(`/api/trpc/${query.procedure}`, new URL(where.api).origin)
+    url.searchParams.set("input", JSON.stringify(query.input))
+    const response = await request(url.href, {
+      headers: { Authorization: `Bearer ${token.access}` },
+      redirect: "error",
+      signal,
+      ...utsFetchOptions,
+    } satisfies BunFetchRequestInit)
+    return apiResponse(source, policy ? "session-read:" + policy.org : "session-read", token, response, check)
   }
 
   async function autoRouting(
@@ -1477,6 +1562,7 @@ export function client(
     balance,
     gateway,
     autoRouting,
+    exa,
     sessionRead,
     eventTicket,
     ingestCredential,

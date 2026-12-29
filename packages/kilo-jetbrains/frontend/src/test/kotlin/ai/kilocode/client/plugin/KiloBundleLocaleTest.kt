@@ -138,7 +138,7 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
         val base = load("en")
         val keys = base.stringPropertyNames().filter { key ->
             key.startsWith("hosted.workspace.dialog.") || key.startsWith("hosted.workspace.repositories.") ||
-                key.startsWith("hosted.workspace.create.")
+                key.startsWith("hosted.workspace.environments.") || key.startsWith("hosted.workspace.create.")
         } + listOf(
             "hosted.workspace.profiles.failed", "hosted.workspace.repository.required",
             "agentManager.section.label", "agentManager.section.none", "common.retry",

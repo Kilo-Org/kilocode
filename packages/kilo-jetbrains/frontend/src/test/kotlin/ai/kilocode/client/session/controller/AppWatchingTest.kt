@@ -4,6 +4,7 @@ import ai.kilocode.rpc.dto.ConfigWarningDto
 import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.PolicyDto
 
 class AppWatchingTest : SessionControllerTestBase() {
 
@@ -39,6 +40,25 @@ class AppWatchingTest : SessionControllerTestBase() {
         assertEquals(1, appRpc.retries)
         assertEquals(0, projectRpc.reloads)
         assertTrue(events.any { it is SessionControllerEvent.ConnectionChanged.ShowConnecting })
+    }
+
+    fun `test unchanged unavailable policy restores retry after a completed or failed refresh`() {
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, policy = PolicyDto("unavailable"))
+        projectRpc.state.value = workspaceReady()
+        val m = controller()
+        val events = collect(m)
+        flush()
+        for (failure in listOf(null, IllegalStateException("offline"))) {
+            appRpc.retryError = failure
+            events.clear()
+            edt { m.retryConnection() }
+            flush()
+            val updates = events.filterIsInstance<SessionControllerEvent.ConnectionChanged>()
+            assertEquals(SessionControllerEvent.ConnectionChanged.ShowConnecting, updates.first())
+            assertTrue(updates.last() is SessionControllerEvent.ConnectionChanged.ShowWarning)
+        }
+        assertEquals(2, appRpc.retries)
+        assertEquals(0, projectRpc.reloads)
     }
 
     fun `test retry connection reloads workspace when app ready and workspace failed`() {

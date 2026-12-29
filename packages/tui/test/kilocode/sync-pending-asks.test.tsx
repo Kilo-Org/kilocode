@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
-import type { GlobalEvent, PermissionRequest, QuestionRequest, Session } from "@kilocode/sdk/v2"
+import type { GlobalEvent, PermissionManagedState, PermissionRequest, QuestionRequest, Session } from "@kilocode/sdk/v2"
 import { tmpdir } from "../fixture/fixture"
 import { json, mount, wait } from "../cli/cmd/tui/sync-fixture"
 
@@ -49,6 +49,30 @@ function protectedPermission(id: string, sessionID = childID): PermissionRequest
     metadata: { skillShell: true, skill: "deploy", commands: ["git push origin main"] },
     always: [],
   }
+}
+
+type Approval = NonNullable<PermissionRequest["approval"]>
+
+const policyApproval: Approval = {
+  provenance: "organization_policy",
+  capabilities: { always: false, automatic: false },
+  revalidation: { revision: 7 },
+}
+
+const manualApproval: Approval = {
+  provenance: "organization_manual",
+  capabilities: { always: true, automatic: false },
+  revalidation: { revision: 7 },
+}
+
+const localApproval: Approval = {
+  provenance: "local",
+  capabilities: { always: true, automatic: true },
+  revalidation: { revision: 7 },
+}
+
+function approved(id: string, approval: Approval, sessionID = childID): PermissionRequest {
+  return { ...permission(id, sessionID), approval }
 }
 
 function question(id: string, sessionID = childID): QuestionRequest {
@@ -129,7 +153,7 @@ test("evicting a parent session keeps pending child permission and question asks
 test("session sync refetches pending permission and question asks and drops stale ones", async () => {
   await using tmp = await tmpdir()
   await Bun.write(`${tmp.path}/kv.json`, "{}")
-  let pending = { permission: [permission("per_1")], question: [question("que_1")] }
+  let pending = { permission: [approved("per_1", manualApproval)], question: [question("que_1")] }
   const { app, sync } = await mount(
     serveSessions([parent, child], () => pending),
     tmp.path,
@@ -143,6 +167,7 @@ test("session sync refetches pending permission and question asks and drops stal
     await sync.session.sync(childID)
 
     expect(sync.data.permission[childID]).toHaveLength(1)
+    expect(sync.data.permission[childID]?.[0]?.approval).toEqual(manualApproval)
     expect(sync.data.question[childID]).toHaveLength(1)
 
     // A later sync with no pending asks drops the stale entries.
@@ -358,9 +383,161 @@ test("auto mode stores a protected ask delivered by SSE instead of replying", as
         properties: { ...permission("per_managed"), managed: { revision: 7 } },
       }),
     )
-    await wait(() => (sync.data.permission[childID] ?? []).length === 2)
+    emit(
+      wrap({
+        id: "evt_policy",
+        type: "permission.asked",
+        properties: approved("per_policy", policyApproval),
+      }),
+    )
+    emit(
+      wrap({
+        id: "evt_manual",
+        type: "permission.asked",
+        properties: { ...approved("per_manual", manualApproval), managed: { revision: 7 } },
+      }),
+    )
+    await wait(() => (sync.data.permission[childID] ?? []).length === 4)
 
-    // Both requests stay pending for a human decision.
+    // All requests require a human decision.
+    expect(replies).toEqual([])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("auto mode uses approval provenance for recovered asks and leaves automatic replies non-interactive", async () => {
+  await using tmp = await tmpdir()
+  await Bun.write(`${tmp.path}/kv.json`, "{}")
+  const replies: Array<{ id: string; body: Record<string, unknown> }> = []
+  const { app, sync } = await mount(
+    async (url, request) => {
+      const match = url.pathname.match(/^\/permission\/([^/]+)\/reply$/)
+      if (match) {
+        const text = await request.clone().text()
+        replies.push({ id: match.at(1) ?? "", body: text ? JSON.parse(text) : {} })
+        return json(true)
+      }
+      if (url.pathname === "/permission") {
+        return json([
+          permission("per_local"),
+          approved("per_local_revalidation", localApproval),
+          approved("per_policy", policyApproval),
+          { ...approved("per_manual", manualApproval), managed: { revision: 7 } },
+          { ...permission("per_managed"), managed: { revision: 7 } },
+        ])
+      }
+      return serveSessions([parent, child], () => ({}))(url)
+    },
+    tmp.path,
+    { auto: true },
+  )
+
+  try {
+    await wait(() => replies.length === 2)
+
+    expect(replies.map((item) => item.id).sort()).toEqual(["per_local", "per_local_revalidation"])
+    for (const item of replies) {
+      expect(item.body).toEqual({ reply: "once" })
+      expect("interactive" in item.body).toBe(false)
+    }
+
+    const stored = sync.data.permission[childID] ?? []
+    expect(stored.map((item) => item.id).sort()).toEqual(["per_managed", "per_manual", "per_policy"])
+    expect(stored.find((item) => item.id === "per_policy")?.approval).toEqual(policyApproval)
+    expect(stored.find((item) => item.id === "per_manual")?.approval).toEqual(manualApproval)
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("reload recovery keeps manual approval asks visible without replying or changing preferences", async () => {
+  await using tmp = await tmpdir()
+  await Bun.write(`${tmp.path}/kv.json`, JSON.stringify({ animations_enabled: false }))
+  let lists = 0
+  const replies: string[] = []
+  const pending = { ...approved("per_manual", manualApproval), managed: { revision: 7 } }
+  const { app, emit, kv, sync } = await mount(
+    (url) => {
+      const match = url.pathname.match(/^\/permission\/([^/]+)\/reply$/)
+      if (match) {
+        replies.push(match.at(1) ?? "")
+        return json(true)
+      }
+      if (url.pathname === "/permission") {
+        lists += 1
+        return json([pending])
+      }
+      return serveSessions([parent, child], () => ({}))(url)
+    },
+    tmp.path,
+    { auto: true },
+  )
+
+  try {
+    await wait(() => (sync.data.permission[childID] ?? []).length === 1)
+    expect(replies).toEqual([])
+    expect(kv.get("animations_enabled", true)).toBe(false)
+
+    emit(
+      wrap({
+        id: "evt_dispose",
+        type: "server.instance.disposed",
+        properties: { directory },
+      }),
+    )
+    await wait(() => lists >= 2)
+    await wait(() => sync.status === "complete")
+
+    const stored = sync.data.permission[childID] ?? []
+    expect(stored).toHaveLength(1)
+    expect(stored[0]?.approval).toEqual(manualApproval)
+    expect(replies).toEqual([])
+    expect(kv.get("animations_enabled", true)).toBe(false)
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("a republished live ask updates its approval provenance without auto replies", async () => {
+  await using tmp = await tmpdir()
+  await Bun.write(`${tmp.path}/kv.json`, "{}")
+  const replies: string[] = []
+  const { app, emit, sync } = await mount(
+    (url) => {
+      const match = url.pathname.match(/^\/permission\/([^/]+)\/reply$/)
+      if (match) {
+        replies.push(match.at(1) ?? "")
+        return json(true)
+      }
+      return serveSessions([parent, child], () => ({}))(url)
+    },
+    tmp.path,
+    { auto: true },
+  )
+
+  try {
+    const id = "per_republished"
+    emit(
+      wrap({
+        id: "evt_ask",
+        type: "permission.asked",
+        properties: approved(id, manualApproval),
+      }),
+    )
+    await wait(() => (sync.data.permission[childID] ?? []).length === 1)
+
+    emit(
+      wrap({
+        id: "evt_update",
+        type: "permission.asked",
+        properties: { ...approved(id, policyApproval), managed: { revision: 7 } },
+      }),
+    )
+    await wait(() => sync.data.permission[childID]?.[0]?.approval?.provenance === "organization_policy")
+
+    expect(sync.data.permission[childID]).toHaveLength(1)
+    expect(sync.data.permission[childID]?.[0]?.approval).toEqual(policyApproval)
     expect(replies).toEqual([])
   } finally {
     app.renderer.destroy()
@@ -466,6 +643,36 @@ test("auto mode drops a protected ask answered while the SSE stream was down", a
 
     // The recovery must drop it instead of resurrecting an unanswerable prompt.
     expect(sync.data.permission[childID]).toBeUndefined()
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("syncs the permission policy and clears resolved policy errors on refresh", async () => {
+  await using tmp = await tmpdir()
+  await Bun.write(`${tmp.path}/kv.json`, "{}")
+  const bag: { policy: PermissionManagedState } = {
+    policy: { status: "unavailable", organization: "org", reason: "update-required" },
+  }
+  const { app, sync } = await mount((url) => {
+    if (url.pathname === "/permission/policy") return json(bag.policy)
+    return serveSessions([parent, child], () => ({}))(url)
+  }, tmp.path)
+
+  try {
+    expect(sync.data.permission_policy).toEqual(bag.policy)
+    sync.policy.setError(childID, {
+      reason: "policy_update_required",
+      stateReason: "update-required",
+      message: "Update Kilo to use this organization's permission policy.",
+    })
+    expect(sync.policy.error(childID)?.message).toContain("Update Kilo to use this organization's permission policy.")
+
+    bag.policy = { status: "active", organization: "org", revision: 2, unrestricted: true }
+    await sync.bootstrap()
+
+    expect(sync.policy.error(childID)).toBeUndefined()
+    expect(sync.data.permission_policy).toEqual(bag.policy)
   } finally {
     app.renderer.destroy()
   }

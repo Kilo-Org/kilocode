@@ -15,6 +15,7 @@ The Agent Manager is a **full-panel editor tab** built directly into the extensi
 - Setup scripts and `.env` auto-copy on worktree creation
 - Session import from existing branches, external worktrees, or GitHub PR URLs
 - "Continue in Worktree" to promote a sidebar session to the Agent Manager
+- "Continue in Cloud" to copy a worktree's open sessions into a Cloud workspace
 - The same providers, BYOK keys, custom providers, and extension features supported in the sidebar
 
 {% callout type="tip" %}
@@ -357,6 +358,32 @@ Double-click a worktree name to edit its label inline. You can also right-click 
 
 Renaming a worktree changes only the label shown in Agent Manager. It does not rename the underlying git branch.
 
+### Continue in Cloud
+
+**Continue in Cloud** copies a local worktree and its open sessions into a new [Cloud Agent](/docs/code-with-ai/platforms/cloud-agent) workspace so you can keep working from the browser or another device.
+
+1. Right-click a managed worktree in Agent Manager.
+2. Select **Continue in Cloud**.
+
+The action appears only on worktrees. Local sessions are not continued in Cloud.
+
+Kilo copies the worktree's open top-level sessions (maximum 10), including the active session, and makes that session the active session in the Cloud workspace. At least one open session is required. If more than 10 sessions are open, close some sessions and try again. Your local worktree, branch, and sessions stay in place; nothing is deleted or checked out.
+
+Before you start, make sure:
+
+- The worktree has no uncommitted changes. Commit or stash them first.
+- HEAD is on a branch that is pushed to an upstream on a GitHub or GitLab remote, with the remote branch containing the current commit.
+- All selected sessions are idle, with no pending questions or permission requests.
+- You are signed in to Kilo with session sync enabled. See [Sessions & Sharing](/docs/collaborate/sessions-sharing).
+- Your Kilo Cloud balance can cover the new workspace.
+- The sessions are personal sessions. Organization sessions cannot be continued in Cloud yet; create a hosted workspace in the organization instead.
+
+The progress notification is not cancellable and reports three stages: checking the worktree, syncing sessions, and creating the Cloud workspace. You can run only one Continue in Cloud operation at a time; starting another while one is active shows an error.
+
+When it completes, Kilo shows a **Continued in Cloud.** prompt with **Open** and **Copy Link**. It does not open the browser automatically. If Cloud replaced an unavailable mode with a fallback, the prompt names each fallback mode.
+
+If the operation fails, Kilo shows the error with a **Retry** action when retrying can still succeed. Retrying reuses the same request and operation key, so a failed or partially completed attempt does not create a duplicate Cloud workspace. Local precondition failures and definitive Cloud rejections are final; fix the problem and start again to create a new request.
+
 ## Starting and orchestrating sessions from chat
 
 Kilo can start Agent Manager sessions from chat with the `agent_manager` tool. It is available by default only in the VS Code extension because Agent Manager is an extension feature.
@@ -574,11 +601,11 @@ With the **Agent Manager panel** destination, the terminal works like the diff p
 Agent Manager has two separate terminal tab strips:
 
 - **Main terminal tabs** appear alongside the agent session tabs. With the prompt or a main terminal focused, press `Cmd+Shift+T` / `Ctrl+Shift+T` to create another main terminal tab.
-- **Side terminal tabs** appear in the terminal panel. Focus a side terminal, then press `Cmd+Shift+T` / `Ctrl+Shift+T` to create another side terminal. You can also click **+** in the side-terminal strip.
+- **Side terminal tabs** appear in the terminal panel. Focus a side terminal, then press `Cmd+T` / `Ctrl+T` to create another side terminal. `Cmd+Shift+T` / `Ctrl+Shift+T` does nothing while a side terminal is focused. You can also click **+** in the side-terminal strip.
 
-The shortcut follows terminal focus, not panel visibility. A visible side panel with the prompt focused still creates a main terminal tab. Press `Cmd+Shift+[` / `Ctrl+Shift+[` for the previous terminal or `Cmd+Shift+]` / `Ctrl+Shift+]` for the next terminal in the focused terminal strip. Drag tabs to reorder them. Pressing `Cmd+W` / `Ctrl+W` with a focused side terminal closes that terminal when other terminals remain. On the last side terminal, it hides the panel and keeps the shell alive; use its close button or type `exit` to stop it.
+The shortcuts follow terminal focus, not panel visibility. A visible side panel with the prompt focused still creates a main terminal tab. Press `Cmd+Shift+[` / `Ctrl+Shift+[` for the previous terminal or `Cmd+Shift+]` / `Ctrl+Shift+]` for the next terminal in the focused terminal strip. Drag tabs to reorder them. Pressing `Cmd+W` / `Ctrl+W` with a focused side terminal closes that terminal when other terminals remain. On the last side terminal, it hides the panel and keeps the shell alive; use its close button or type `exit` to stop it.
 
-`Cmd+T` / `Ctrl+T` always creates a new agent session tab. It never creates a terminal.
+`Cmd+T` / `Ctrl+T` creates a new agent session tab when the prompt or a main terminal is focused, and another side terminal when a side terminal is focused.
 
 New terminals are named "Terminal N" using the lowest free number, and tabs pick up the live title from the shell or running program, so a dev server or editor names its own tab.
 
@@ -728,12 +755,12 @@ Closing a managed worktree removes it from Agent Manager, deletes its `.kilo/wor
 | `Cmd+Shift+O` | `Ctrl+Shift+O` | Open selected worktree in VS Code |
 | `Cmd+Shift+R` | `Ctrl+Shift+R` | Open pull request panel |
 | `Cmd+Shift+W` | `Ctrl+Shift+W` | Close current worktree |
-| `Cmd+T` | `Ctrl+T` | New agent session tab in worktree |
+| `Cmd+T` | `Ctrl+T` | New agent session tab when the prompt or a main terminal is focused; new side terminal when a side terminal is focused |
 | `Cmd+W` | `Ctrl+W` | Close the focused tab or terminal; the last side terminal hides instead of stopping |
 | `Cmd+Alt+Up` / `Down` | `Ctrl+Alt+Up` / `Down` | Previous / next worktree |
 | `Cmd+Alt+Left` / `Right` | `Ctrl+Alt+Left` / `Right` | Previous / next tab in worktree |
 | `Cmd+/` | `Ctrl+/` | Focus terminal, or hide it when it already has focus |
-| `Cmd+Shift+T` | `Ctrl+Shift+T` | New side terminal when a side terminal is focused; otherwise new main terminal tab |
+| `Cmd+Shift+T` | `Ctrl+Shift+T` | New main terminal tab when the prompt or a main terminal is focused; does nothing when a side terminal is focused |
 | `Cmd+Shift+[` / `]` | `Ctrl+Shift+[` / `]` | Previous / next terminal |
 | `Cmd+D` | `Ctrl+D` | Toggle diff panel |
 | `Cmd+E` | `Ctrl+E` | Run / stop run script |

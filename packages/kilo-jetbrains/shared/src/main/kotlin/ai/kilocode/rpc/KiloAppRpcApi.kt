@@ -156,9 +156,11 @@ interface KiloAppRpcApi : RemoteApi<Unit> {
     /**
      * Switch the active account context.
      * Pass null for personal account, or an organization ID for org context.
-     * Returns the updated profile, or the reason a follow-up profile read did not complete.
+     * Emits an optional consent challenge followed by the confirmed profile or failure.
      */
-    suspend fun setOrganization(organizationId: String?): ProfileSyncDto
+    suspend fun setOrganization(organizationId: String?): Flow<ProfileSyncDto>
+
+    suspend fun cancelOrganization(attemptID: String): Boolean
 
     /** Fire-and-forget behavior telemetry routed through the CLI server. */
     suspend fun captureTelemetry(capture: TelemetryCaptureDto)

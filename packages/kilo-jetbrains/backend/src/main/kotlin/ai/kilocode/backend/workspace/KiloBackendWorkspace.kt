@@ -6,6 +6,7 @@ import ai.kilocode.backend.app.LoadError
 import ai.kilocode.backend.app.SseEvent
 import ai.kilocode.backend.cli.KiloBackendHttpClients
 import ai.kilocode.backend.cli.KiloCliDataParser
+import ai.kilocode.backend.cli.policy
 import ai.kilocode.backend.cli.ResponseFailure
 import ai.kilocode.backend.cli.bodyName
 import ai.kilocode.backend.cli.bodySummary
@@ -114,6 +115,7 @@ class KiloBackendWorkspace(
                 val errors = mutableListOf<LoadError>()
 
                 try {
+                    val status = policy(http, port, directory)
                     coroutineScope {
                         launch {
                             val result = fetchWithRetry("providers") { fetchProviders() }
@@ -179,6 +181,7 @@ class KiloBackendWorkspace(
                         commands = cmd!!,
                         skills = sk!!,
                         warnings = warns,
+                        policy = status,
                     )
                     log.info("Workspace data loaded for $directory")
                 } catch (e: CancellationException) {
@@ -263,9 +266,14 @@ class KiloBackendWorkspace(
     private suspend fun refreshWarnings() {
         val current = _state.value
         if (current !is KiloWorkspaceState.Ready) return
+        val status = policy(http, port, directory)
+        if (_state.value !== current) return
+        if (status != current.policy) {
+            load()
+            return
+        }
         val next = warnings()
-        val latest = _state.value
-        if (latest === current) _state.value = current.copy(warnings = next)
+        _state.compareAndSet(current, current.copy(warnings = next))
     }
 
     // ------ fetch methods ------

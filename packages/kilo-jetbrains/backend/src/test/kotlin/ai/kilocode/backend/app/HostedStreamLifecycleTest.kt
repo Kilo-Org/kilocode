@@ -138,6 +138,25 @@ class HostedStreamLifecycleTest {
     }
 
     @Test
+    fun `hosted failed turn close carries public error detail`() = runBlocking(Dispatchers.Default) {
+        mock.sessionStatuses = """{"ses_cloud":{"type":"idle"}}"""
+        ready()
+        open()
+        fence()
+        next { it is ChatEventDto.Resnapshot && it.phase == "complete" }
+        mock.pushFeed(path, """{"type":"session.turn.open","properties":{"sessionID":"ses_cloud"}}""")
+        next { it is ChatEventDto.TurnOpen && it.sessionID == session }
+        mock.pushFeed(
+            path,
+            """{"type":"session.turn.close","properties":{"sessionID":"ses_cloud","reason":"error","error":"Model catalog request failed"}}""",
+        )
+        val close = next { it is ChatEventDto.TurnClose && it.sessionID == session } as ChatEventDto.TurnClose
+        assertEquals("error", close.reason)
+        assertEquals("Model catalog request failed", close.error)
+        Unit
+    }
+
+    @Test
     fun `completed fence waits for authoritative status before buffered live events`() = runBlocking(Dispatchers.Default) {
         mock.sessionStatuses = """{"ses_cloud":{"type":"idle"}}"""
         ready()

@@ -6,6 +6,7 @@ import { Process } from "@/util/process"
 import * as Managed from "../../../src/kilocode/permission/managed"
 import type { PolicyState } from "../../../src/kilocode/permission/managed-context"
 import { classifyShell } from "../../../src/tool/shell"
+import customer from "../../../../kilo-gateway/test/fixtures/customer-shell-layers.json"
 
 const org = "9d278969-5453-4ae3-a51f-a8d2274a7b56"
 const bashBin = Bun.which("bash") ?? "/bin/bash"
@@ -500,6 +501,54 @@ describe("managed shell policy authorization", () => {
         [allow([{ pattern: "Write-Output *", action: "allow" }], "allow")],
       ),
     ).toMatchObject({ ask: true })
+  })
+
+  test("keeps customer All OS ask fallback plus Git and Windows Get-Content layers independent", async () => {
+    const bash = (command: string) => ({ kind: "bash" as const, commands: [command], uncertain: false })
+    const ps = (command: string) => ({
+      kind: "powershell" as const,
+      edition: "unix" as const,
+      commands: [command],
+      uncertain: false,
+    })
+    expect(
+      await authorize(
+        { permission: "bash", patterns: ["git status --short"], managedShell: bash("git status --short") },
+        customer.layers,
+      ),
+    ).toMatchObject({ ask: false, enforced: true })
+    expect(
+      await authorize(
+        { permission: "bash", patterns: ["git show --stat"], managedShell: ps("git show --stat") },
+        customer.layers,
+      ),
+    ).toMatchObject({ ask: false, enforced: true })
+    expect(
+      await authorize(
+        {
+          permission: "bash",
+          patterns: ["Get-Content src/allowed.txt"],
+          managedShell: ps("Get-Content src/allowed.txt"),
+        },
+        customer.layers,
+      ),
+    ).toMatchObject({ ask: true, enforced: true })
+    expect(
+      await authorize(
+        {
+          permission: "bash",
+          patterns: ["Get-Content src/allowed.txt"],
+          managedShell: ps("Get-Content src/allowed.txt"),
+        },
+        [customer.layers[1]],
+      ),
+    ).toMatchObject({ ask: false, enforced: true })
+    expect(
+      await authorize(
+        { permission: "bash", patterns: ["Write-Output hello"], managedShell: ps("Write-Output hello") },
+        customer.layers,
+      ),
+    ).toMatchObject({ ask: true, enforced: true })
   })
 
   test("enforces alias conflicts on parsed PowerShell commands without rewriting executable paths or arguments", async () => {

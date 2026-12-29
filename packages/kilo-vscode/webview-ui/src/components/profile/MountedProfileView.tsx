@@ -18,6 +18,7 @@ const MountedProfileView: Component<MountedProfileViewProps> = (props) => {
     <ProfileView
       profileData={server.profileData()}
       profileStatus={props.profileStatus}
+      profileLoading={server.profileLoading()}
       providerUsage={server.providerUsage()}
       providerUsageLoading={server.providerUsageLoading()}
       providerUsageError={server.providerUsageError()}

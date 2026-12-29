@@ -25,6 +25,29 @@ export type Rule = typeof Rule.Type
 export const Ruleset = Schema.Array(Rule).annotate({ identifier: "PermissionRuleset" })
 export type Ruleset = typeof Ruleset.Type
 
+// kilocode_change start
+export const RequestApproval = Schema.Struct({
+  provenance: Schema.Literals(["organization_policy", "organization_manual", "local"]),
+  capabilities: Schema.Struct({
+    always: Schema.Boolean.annotate({
+      description: "Whether a persistent local approval rule may be saved for this request.",
+    }),
+    automatic: Schema.Boolean.annotate({
+      description: "Whether a non-interactive automatic approval reply is permitted for this request.",
+    }),
+  }),
+  revalidation: optional(
+    Schema.Struct({ revision: NonNegativeInt }).annotate({
+      description: "Organization policy revision that must still match before execution.",
+    }),
+  ),
+}).annotate({
+  identifier: "PermissionRequestApproval",
+  description: "Coarse approval provenance and capabilities without policy rules or pattern details.",
+})
+export type RequestApproval = typeof RequestApproval.Type
+// kilocode_change end
+
 const RequestFields = {
   // kilocode_change - managed capability is assigned by the server, not an ask input
   id: ID,
@@ -40,9 +63,10 @@ export const Request = Schema.Struct({
   ...RequestFields,
   managed: optional(
     Schema.Struct({ revision: NonNegativeInt }).annotate({
-      description: "Requires an interactive, one-time approval under the organization policy.",
+      description: "Requires an interactive human approval under the organization policy.",
     }),
   ),
+  approval: optional(RequestApproval),
 }).annotate({ identifier: "PermissionRequest" })
 // kilocode_change end
 export type Request = typeof Request.Type

@@ -1,11 +1,13 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
-import { createBearerHttpClient } from "@/kilocode/cloud/http"
-import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
-import { readBoundedJson } from "@/kilocode/cloud/response-json"
+import { managedAccountOperation } from "@/kilocode/account/http"
+import { serveAccount } from "@/kilocode/account/serve"
 import * as ManagedPermission from "@/kilocode/permission/managed-context"
+import { SessionHost } from "@/kilocode/session-hosting"
+import { readAuthorizedTenant } from "@/kilocode/session-hosting/authorized"
 import type { SessionID } from "@/session/schema"
 import type { Storage } from "@/storage/storage"
+import { decodeCloudSessionResult } from "@kilocode/kilo-gateway"
 import type { SessionVisibility } from "@opencode-ai/schema/kilocode/session-visibility"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
@@ -16,11 +18,17 @@ const Org = z
   .transform((id) => id.toLowerCase())
   .nullable()
 const Record = z.object({ organization: Org })
-const Cloud = z.object({ session_id: z.string(), organization_id: Org })
-const Envelope = z.object({ result: z.object({ data: z.union([Cloud, z.object({ json: Cloud })]) }) })
+const CloudSession = z.object({ session_id: z.string(), organization_id: Org })
 const unavailable = { status: "unavailable" } as const
+const accessWindowMs = 60_000
+const hostedBudget = "3 seconds"
 const key = (id: SessionID) => ["session-visibility", createHash("sha256").update(id).digest("hex")]
 const uncertain = new Set<SessionID>()
+const contextRevision = () =>
+  Effect.try({
+    try: () => `${serveAccount.revision()}:${serveAccount.windowScope()}`,
+    catch: () => undefined,
+  }).pipe(Effect.orElseSucceed(() => undefined))
 
 export const organization = (storage: Storage.Interface, id: SessionID) =>
   storage.read<unknown>(key(id)).pipe(
@@ -57,28 +65,6 @@ export const observe = Effect.fn("SessionVisibility.observe")(function* (
   yield* remember(storage, id, undefined)
 })
 
-export const cloudScope = Effect.fn("SessionVisibility.cloudScope")(function* (id: string, bearer: string) {
-  const result = yield* Effect.tryPromise(async () => {
-    const input = new URLSearchParams({ input: JSON.stringify({ session_id: id }) })
-    const response = await createBearerHttpClient({ origin: resolveKiloApiOrigin(), apiKey: bearer }).request({
-      method: "GET",
-      path: `/api/trpc/cliSessionsV2.get?${input}`,
-      headers: { accept: "application/json" },
-      timeoutMs: 5_000,
-    })
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined)
-      return undefined
-    }
-    const parsed = Envelope.safeParse(await readBoundedJson(response, 256 * 1024))
-    if (!parsed.success) return undefined
-    const data = parsed.data.result.data
-    const row = "json" in data ? data.json : data
-    return row.session_id === id ? row.organization_id : undefined
-  }).pipe(Effect.result)
-  return result._tag === "Success" ? result.success : undefined
-})
-
 export const decide = Effect.fn("SessionVisibility.decide")(function* (
   org: string | null | undefined,
   auth: Auth.Interface,
@@ -90,6 +76,8 @@ export const decide = Effect.fn("SessionVisibility.decide")(function* (
   const policy = yield* ManagedPermission.resolve(auth, cfg, org)
   if (policy.status !== "active" && policy.status !== "disabled") return unavailable
   if (policy.organization !== org || policy.expiresAt <= Date.now()) return unavailable
+  const owner = ManagedPermission.attribution(policy)
+  if (owner && !owner.current()) return unavailable
   if (bearer !== undefined && !policy.matchesBearer(bearer)) return unavailable
   if (policy.status === "active" && policy.policy.policy.client_configuration?.hide_session_dollar_values === true) {
     return { status: "restricted" }
@@ -115,10 +103,56 @@ export const forSessions = Effect.fn("SessionVisibility.forSessions")(function* 
   return Number.isFinite(expiresAt) ? { status: "visible", expiresAt } : { status: "visible" }
 })
 
+const cloudHistory = Effect.fn("SessionVisibility.cloudHistory")(function* (id: string) {
+  const result = yield* managedAccountOperation((account, signal) =>
+    account.readSessions([{ procedure: "cliSessionsV2.get", input: { session_id: id } }], signal),
+  ).pipe(Effect.result)
+  if (result._tag === "Failure") return undefined
+  const decoded = yield* Effect.try({
+    try: () => decodeCloudSessionResult(result.success.results.at(0)),
+    catch: () => undefined,
+  }).pipe(Effect.orElseSucceed(() => undefined))
+  const session = CloudSession.safeParse(decoded)
+  if (!session.success || session.data.session_id !== id) return undefined
+  const organization = result.success.organization === null ? null : result.success.organization.toLowerCase()
+  if (session.data.organization_id !== organization) return undefined
+  return {
+    organization,
+    expiresAt: Date.now() + accessWindowMs,
+    check: result.success.check,
+  }
+})
+
 export const forCloud = Effect.fn("SessionVisibility.forCloud")(function* (
-  _id: string,
-  _auth: Auth.Interface,
-  _cfg: Config.Interface,
+  id: string,
+  auth: Auth.Interface,
+  cfg: Config.Interface,
 ) {
-  return unavailable
+  yield* Effect.tryPromise({ try: () => serveAccount.settleWindow(), catch: () => undefined }).pipe(
+    Effect.orElseSucceed(() => undefined),
+  )
+  const before = yield* contextRevision()
+  const host = yield* SessionHost.Service
+  const hosted = yield* readAuthorizedTenant(host.registry.providers, id).pipe(
+    Effect.timeoutOrElse({ duration: hostedBudget, orElse: () => Effect.succeed(undefined) }),
+  )
+  const access = hosted ?? (yield* cloudHistory(id))
+  if (!access) return unavailable
+  const result = yield* decide(access.organization, auth, cfg)
+  if (result.status === "unavailable") return unavailable
+  const after = yield* contextRevision()
+  if (after !== before) return unavailable
+  if (access.check) {
+    const current = yield* Effect.try({
+      try: () => {
+        access.check?.()
+        return true
+      },
+      catch: () => false,
+    }).pipe(Effect.orElseSucceed(() => false))
+    if (!current) return unavailable
+  }
+  if (result.status === "restricted") return result
+  const expiresAt = result.expiresAt === undefined ? access.expiresAt : Math.min(result.expiresAt, access.expiresAt)
+  return { status: "visible", expiresAt } as const
 })

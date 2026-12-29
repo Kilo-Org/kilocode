@@ -234,7 +234,7 @@ const cutSchema = z
 // diffs only. Returns undefined when the cut message is not in the export.
 // Applied client-side as well as by ingest so an older server that ignores
 // upToMessageId cannot replay post-cut edits.
-function cutSessionExport(data: unknown, cut: string) {
+export function cutSessionExport(data: unknown, cut: string) {
   const parsed = cutSchema.safeParse(data)
   if (!parsed.success) return
   if (!parsed.data.messages.some((msg) => msg.info.id === cut)) return

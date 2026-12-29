@@ -5,7 +5,8 @@ import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.base.SettingsRow
 import ai.kilocode.client.settings.base.SettingsRows
 import ai.kilocode.client.settings.base.SettingsToggle
-import ai.kilocode.client.ui.UiStyle
+import ai.kilocode.client.settings.base.SettingsPanel
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.log.LogConfig
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.platform.ide.productMode.IdeProductMode
@@ -13,12 +14,9 @@ import com.intellij.ui.TitledSeparator
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.util.ui.JBUI
-import java.awt.BorderLayout
 import javax.swing.DefaultComboBoxModel
-import javax.swing.JPanel
 
-internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLayout()) {
+internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() {
     data class Values(
         val level: LogConfig.LogLevel,
         val mode: LogConfig.ContentMode,
@@ -45,7 +43,6 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
         refreshTelemetry(telemetryEnabled)
 
         val rows = SettingsRows().apply {
-            border = JBUI.Borders.empty(UiStyle.Gap.pad(), UiStyle.Gap.lg())
             row(TitledSeparator(KiloBundle.message("settings.advanced.telemetry.title")))
             row(SettingsRow(
                 KiloBundle.message("settings.advanced.telemetry.enabled.title"),
@@ -76,7 +73,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
                 indexWorktrees,
             ))
         }
-        add(rows, BorderLayout.CENTER)
+        setContent(rows)
     }
 
     fun modified(): Boolean {
@@ -145,8 +142,16 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
 
     /** Refresh consent from the backend without discarding a choice or an in-flight write. */
     @RequiresEdt
-    fun refreshTelemetry(value: Boolean?) {
+    fun refreshTelemetry(value: Boolean?, policy: PolicyDto = PolicyDto()) {
+        top.restriction(policy, KiloBundle.message("policy.telemetry").takeIf { policy.disableTelemetry })
         if (telemetryPending) return
+        if (!policy.telemetry) {
+            telemetry.isEnabled = false
+            telemetry.isSelected = false
+            telemetryTouched = false
+            saved = saved.copy(telemetry = false)
+            return
+        }
         telemetry.isEnabled = value != null
         if (value == null) {
             telemetry.isSelected = saved.telemetry
@@ -160,12 +165,12 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
 
     /** Reconcile the switch even when the effective level differs from the requested preference. */
     @RequiresEdt
-    fun finishTelemetry(value: Boolean?, previous: Boolean) {
+    fun finishTelemetry(value: Boolean?, previous: Boolean, policy: PolicyDto) {
         telemetryPending = false
         saved = saved.copy(telemetry = value ?: previous)
         telemetryTouched = false
         telemetry.isSelected = saved.telemetry
-        refreshTelemetry(value)
+        refreshTelemetry(value, policy)
     }
 
     private fun current(): Values = Values(

@@ -15,7 +15,11 @@ import ai.kilocode.client.session.views.base.PartView
 import ai.kilocode.client.session.views.tool.FileLinkLabel
 import ai.kilocode.client.ui.md.MdCommon
 import ai.kilocode.rpc.dto.DiffFileDto
+import ai.kilocode.rpc.dto.ManagedPermissionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
+import ai.kilocode.rpc.dto.PermissionApprovalCapabilitiesDto
+import ai.kilocode.rpc.dto.PermissionApprovalDto
+import ai.kilocode.rpc.dto.PermissionApprovalRevalidationDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
@@ -23,6 +27,7 @@ import com.intellij.openapi.editor.DefaultLanguageHighlighterColors
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
 import java.awt.Container
 import javax.swing.AbstractButton
@@ -353,6 +358,147 @@ class PermissionViewTest : BasePlatformTestCase() {
         assertFalse("Should not contain rules title, got: $text", text.contains("Auto-approve Rules"))
         assertFalse(view.rulesForTest().isVisible)
         assertEquals("Allow once", view.runButtonForTest().text)
+    }
+
+    fun `test managed promotion clears retained rule decisions and allows only manual once or reject`() {
+        val request = permissionWithRules("perm1", listOf("git *"))
+        view.show(request)
+        val rules = view.rulesForTest()
+        rules.toggle()
+        rules.approveButtonsForTest().single().doClick()
+        assertTrue(rules.anyDecided())
+
+        val managed = request.copy(managed = ManagedPermissionDto(0))
+        view.show(managed)
+        val note = view.managedNoteForTest()
+        assertTrue(note.isVisible)
+        assertTrue(allText(note).contains("Your organization requires a one-time approval"))
+        assertTrue(allText(view).contains("Your organization requires a one-time approval"))
+        assertFalse(textAreas(view).any { it.isVisible && it.text.contains("Your organization requires") })
+        assertFalse(rules.isVisible)
+        assertFalse(rules.anyDecided())
+        assertEquals("Allow once", view.runButtonForTest().text)
+        view.runButtonForTest().doClick()
+        assertEquals(PermissionReplyDto("once", interactive = true), replies.single().second)
+        assertNull(replies.single().third)
+
+        view.show(managed.copy(state = PermissionRequestState.ERROR, message = "Still pending"))
+        view.denyButtonForTest().doClick()
+        assertEquals(PermissionReplyDto("reject"), replies.last().second)
+        assertNull(replies.last().third)
+        view.show(request.copy(id = "next"))
+        assertFalse(allText(view).contains("Your organization"))
+        assertFalse(note.isVisible)
+        assertNull(note.parent)
+        assertTrue(rules.isVisible)
+    }
+
+    fun `test approval provenance separates manual, policy, and local cards`() {
+        val manual = Permission(
+            id = "perm_manual",
+            sessionId = "ses",
+            name = "read",
+            patterns = listOf("src/allowed.txt"),
+            always = listOf("src/allowed.txt"),
+            meta = PermissionMeta(ruleDecisions = listOf(PermissionRuleCandidate("src/allowed.txt"))),
+            approval = PermissionApprovalDto(
+                provenance = "organization_manual",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(0),
+            ),
+        )
+
+        view.show(manual, automatic = false)
+        val note = view.managedNoteForTest()
+        assertTrue(note.isVisible)
+        assertTrue(
+            allText(note).contains("Your organization has disabled automatic approval, so this action needs your approval."),
+        )
+        assertFalse(allText(view).contains("one-time approval"))
+        assertFalse(view.rulesForTest().isVisible)
+        view.runButtonForTest().doClick()
+        assertEquals(PermissionReplyDto("once", interactive = true), replies.single().second)
+
+        val policy = manual.copy(
+            id = "perm_policy",
+            approval = PermissionApprovalDto(
+                provenance = "organization_policy",
+                capabilities = PermissionApprovalCapabilitiesDto(always = false, automatic = false),
+            ),
+        )
+        view.show(policy)
+        assertTrue(allText(view).contains("Your organization requires a one-time approval"))
+        assertFalse(allText(view).contains("disabled automatic approval"))
+        assertFalse(view.rulesForTest().isVisible)
+
+        val local = manual.copy(
+            id = "perm_local",
+            approval = PermissionApprovalDto(
+                provenance = "local",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = true),
+                revalidation = PermissionApprovalRevalidationDto(12),
+            ),
+        )
+        view.show(local)
+        assertFalse(allText(view).contains("Your organization"))
+        assertFalse(note.isVisible)
+        assertTrue(view.rulesForTest().isVisible)
+        assertEquals("Allow once", view.runButtonForTest().text)
+    }
+
+    fun `test refreshed approval updates note and rule choices for the same request`() {
+        val local = permissionWithRules("perm_swap", listOf("git *")).copy(
+            approval = PermissionApprovalDto(
+                provenance = "local",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = true),
+                revalidation = PermissionApprovalRevalidationDto(4),
+            ),
+        )
+        view.show(local)
+        val note = view.managedNoteForTest()
+        assertFalse(note.isVisible)
+        assertTrue(view.rulesForTest().isVisible)
+
+        val manual = local.copy(
+            approval = PermissionApprovalDto(
+                provenance = "organization_manual",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(4),
+            ),
+        )
+        view.show(manual, automatic = false)
+        assertTrue(note.isVisible)
+        assertTrue(allText(note).contains("disabled automatic approval"))
+        assertFalse(view.rulesForTest().isVisible)
+
+        val policy = local.copy(
+            approval = PermissionApprovalDto(
+                provenance = "organization_policy",
+                capabilities = PermissionApprovalCapabilitiesDto(always = false, automatic = false),
+            ),
+        )
+        view.show(policy)
+        assertTrue(note.isVisible)
+        assertTrue(allText(note).contains("one-time approval"))
+        assertFalse(view.rulesForTest().isVisible)
+
+        val unknown = local.copy(
+            approval = PermissionApprovalDto(
+                provenance = "future",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = true),
+            ),
+        )
+        view.show(unknown)
+        assertTrue(note.isVisible)
+        assertTrue(allText(note).contains("one-time approval"))
+        assertFalse(view.rulesForTest().isVisible)
+
+        view.hideView()
+        assertFalse(note.isVisible)
+        assertNull(note.parent)
+        view.show(local)
+        assertFalse(note.isVisible)
+        assertTrue(view.rulesForTest().isVisible)
     }
 
     fun `test hosted permission card offers no always rules`() {
@@ -1342,6 +1488,14 @@ class PermissionViewTest : BasePlatformTestCase() {
     private fun buttons(root: Container): List<AbstractButton> = root.components.flatMap { comp ->
         val item = if (comp is AbstractButton) listOf(comp) else emptyList()
         if (comp is Container) item + buttons(comp) else item
+    }
+
+    private fun textAreas(root: Container): List<JBTextArea> = buildList {
+        fun visit(component: java.awt.Component) {
+            if (component is JBTextArea) add(component)
+            if (component is Container) component.components.forEach(::visit)
+        }
+        visit(root)
     }
 
     private fun allText(root: Container): String = buildString {

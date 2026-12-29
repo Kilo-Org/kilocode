@@ -13,9 +13,6 @@ If no `.kilocodeignore` file exists, Kilo Code can access all files in the works
 
 ## Quick Start
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 The primary mechanism for controlling file access is the **permission system** in `kilo.jsonc`. You define tool-level permissions with glob patterns:
 
 ```json
@@ -38,35 +35,6 @@ You can also exclude paths from the file watcher separately using `watcher.ignor
   }
 }
 ```
-
-{% /tab %}
-{% tab label="CLI" %}
-
-The primary mechanism for controlling file access is the **permission system** in `kilo.jsonc`. You define tool-level permissions with glob patterns:
-
-```json
-{
-  "permission": {
-    "read": { "*": "allow", "*.env": "deny" },
-    "edit": { "*": "allow", "dist/**": "deny" }
-  }
-}
-```
-
-If you have an existing `.kilocodeignore` file, it is still supported. The **IgnoreMigrator** automatically converts `.kilocodeignore` patterns into permission `deny` rules on `read` and `edit` tools, so your existing rules continue to work without manual changes.
-
-You can also exclude paths from the file watcher separately using `watcher.ignore`:
-
-```json
-{
-  "watcher": {
-    "ignore": ["tmp/**", "logs/**"]
-  }
-}
-```
-
-{% /tab %}
-{% /tabs %}
 
 ## Pattern Rules
 
@@ -81,9 +49,6 @@ Patterns are evaluated relative to the workspace root.
 
 ## What It Affects
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 File access is controlled through **permission-based access control**. Each tool (`read`, `edit`, `glob`, `grep`, `write`, `bash`, etc.) has its own permission rules evaluated against glob patterns.
 
 In addition to your explicit permission rules:
@@ -93,28 +58,9 @@ In addition to your explicit permission rules:
 - **`.gitignore` and `.ignore` files** are also respected when listing and searching files.
 
 If a file is denied by a permission rule, the tool will report that access was blocked.
-
-{% /tab %}
-{% tab label="CLI" %}
-
-File access is controlled through **permission-based access control**. Each tool (`read`, `edit`, `glob`, `grep`, `write`, `bash`, etc.) has its own permission rules evaluated against glob patterns.
-
-In addition to your explicit permission rules:
-
-- **Hardcoded directory ignores** — 27 directories are always skipped (e.g. `node_modules`, `.git`, `dist`, `build`, `.cache`, `__pycache__`, `vendor`, and others).
-- **Hardcoded file pattern ignores** — 11 file patterns are always skipped (e.g. lock files, binary artifacts).
-- **`.gitignore` and `.ignore` files** are also respected when listing and searching files.
-
-If a file is denied by a permission rule, the tool will report that access was blocked.
-
-{% /tab %}
-{% /tabs %}
 
 ## Configuration Details
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 ### Permission Rules
 
 Permission rules are defined per-tool in `kilo.jsonc`. Patterns are evaluated in order — the last matching rule wins:
@@ -151,49 +97,6 @@ The `watcher.ignore` setting controls which paths the file watcher skips. This i
   }
 }
 ```
-
-{% /tab %}
-{% tab label="CLI" %}
-
-### Permission Rules
-
-Permission rules are defined per-tool in `kilo.jsonc`. Patterns are evaluated in order — the last matching rule wins:
-
-```json
-{
-  "permission": {
-    "read": {
-      "*": "allow",
-      "*.env": "deny",
-      "secrets/**": "deny"
-    },
-    "edit": {
-      "*": "allow",
-      "dist/**": "deny",
-      "*.lock": "deny"
-    }
-  }
-}
-```
-
-### Migrating from .kilocodeignore
-
-If you already have a `.kilocodeignore` file, you don't need to do anything — the IgnoreMigrator reads your existing patterns and applies them as `deny` rules on `read` and `edit` tools automatically. You can optionally move your rules into `kilo.jsonc` for more granular control (e.g. denying edits but allowing reads).
-
-### File Watcher Exclusions
-
-The `watcher.ignore` setting controls which paths the file watcher skips. This is separate from tool permissions and only affects change detection:
-
-```json
-{
-  "watcher": {
-    "ignore": ["tmp/**", "logs/**", ".build/**"]
-  }
-}
-```
-
-{% /tab %}
-{% /tabs %}
 
 ## Checkpoints vs .kilocodeignore
 

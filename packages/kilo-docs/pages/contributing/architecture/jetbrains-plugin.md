@@ -60,23 +60,27 @@ Frontend calls RPC from coroutines, not Event Dispatch Thread (EDT). Swing creat
 
 ## Bundled CLI lifecycle
 
-Backend extracts the bundled `kilo-cli.zip` resource from the plugin JAR into a version- and platform-scoped directory under the IntelliJ system path:
+Release builds pin the CLI version and download it at runtime by default (`kilo.cli.pinned=true`, `kilo.cli.bundled=false`). A separate bundled build (`-Pkilo.cli.bundled=true`) embeds the pinned platform archives as a `kilo-cli.zip` resource in the plugin JAR for offline extraction, while local development builds (`-Pkilo.cli.pinned=false`) stage the local repo CLI as `kilo-cli.zip`.
+
+When an embedded `kilo-cli.zip` resource is present, the backend extracts it into a version- and platform-scoped directory under the IntelliJ system path:
 
 ```text
 <PathManager.getSystemPath()>/kilo/repo-cli/<cli-version>/<platform>/bin/kilo
 <PathManager.getSystemPath()>/kilo/repo-cli/<cli-version>/<platform>/bin/kilo.exe   # Windows
 ```
 
-`<platform>` combines OS and CPU architecture, such as `darwin-arm64` or `linux-x64`. Extraction writes a `.complete` marker next to the platform directory. The cached binary is reused only when both the executable and the `.complete` marker exist; the reinstall flow can force re-extraction even when the cache is complete. Extraction also prunes stale version directories under `kilo/repo-cli/`. When no bundled archive is available, the downloader falls back to the pinned CLI cache under `<PathManager.getSystemPath()>/kilo/cli/<cli-version>/<platform>/bin/kilo` (`kilo.exe` on Windows), verifies the archive SHA-256, and records the digest in its `.complete` marker.
+`<platform>` combines OS and CPU architecture, such as `darwin-arm64` or `linux-x64`. Extraction writes a `.complete` marker next to the platform directory. The cached binary is reused only when both the executable and the `.complete` marker exist; the reinstall flow can force re-extraction even when the cache is complete. Extraction also prunes stale version directories under `kilo/repo-cli/`.
+
+When no embedded archive is available (the default release build), the downloader uses the pinned CLI cache under `<PathManager.getSystemPath()>/kilo/cli/<cli-version>/<platform>/bin/kilo` (`kilo.exe` on Windows), verifies the archive SHA-256, and records the digest in its `.complete` marker. The cache is reused only when both the executable and a valid `.complete` digest marker exist; the reinstall flow can force re-download even when the cache is complete, and successful resolution prunes stale cached versions under `kilo/cli/`.
 
 This editor-owned child is separate from detached local daemon managed by `kilo daemon`.
 
 | Area | Behavior |
 |---|---|
-| Spawn | Runs extracted binary as `kilo serve --port 0` |
+| Spawn | Runs resolved binary as `kilo serve --port 0` |
 | Port | CLI server prefers `4096`, then asks OS for free port; backend reads listening line from stdout |
 | Authentication | Generates random 32-byte hex password and passes `KILO_SERVER_PASSWORD`; username defaults to `kilo` |
-| Environment | Sets JetBrains client/platform metadata, question tool enablement, telemetry level, Claude Code disable flag, and default edit/bash ask permissions unless overridden |
+| Environment | Sets JetBrains client/platform/version metadata, `KILO_ENABLE_QUESTION_TOOL=true`, managed-account capability, pinned channel DB override (`KILO_DISABLE_CHANNEL_DB=true` for pinned builds), parent PID watchdog (`KILO_PARENT_PID`), Claude Code disable flag unless compatibility is enabled, and telemetry off in dev mode (production inherits environment telemetry); does not inject permission config, so edit/bash ask defaults come from the CLI's client-keyed defaults |
 | Ownership | Backend app service owns CLI manager and connection lifecycle |
 | Shutdown | Kills process descendants, then process; uses forced termination after timeout when needed |
 

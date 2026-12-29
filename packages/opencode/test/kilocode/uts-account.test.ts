@@ -90,6 +90,119 @@ function transport(fn: (request: Request) => Response | Promise<Response>) {
   return async (url: string, init: RequestInit) => fn(new Request(url, init))
 }
 
+function introspection(scopes: string[]) {
+  return Response.json({
+    active: true,
+    token_type: "refresh_token",
+    iss: issuer,
+    client_id: "kilo-cli",
+    sub,
+    sid,
+    scope: scopes.join(" "),
+    exp: Math.floor(Date.now() / 1000) + 600,
+  })
+}
+
+test("an older grant never probes missing scopes and still supports its gateway and silent policy mints", async () => {
+  const org = randomUUID()
+  const mints: string[] = []
+  const oauth = client("development", transport(async (request) => {
+    const path = new URL(request.url).pathname
+    if (path === "/introspect") return introspection([scope, gatewayScope, `${sessionReadScope}.other`])
+    if (path === "/api/v1/models") return Response.json({ data: [] })
+    const form = await request.formData()
+    const requested = String(form.get("scope"))
+    mints.push(requested)
+    if (requested === gatewayScope) return tokens(undefined, {}, "kilo-gateway")
+    if (requested === policyScope && form.get("org") === org) return tokens(undefined, { scope: policyScope, org })
+    return failure("invalid_scope")
+  }))
+  expect(await oauth.status(grant, signal)).toBe(true)
+  for (let i = 0; i < 2; i++) {
+    await expect(oauth.sessionRead(grant, undefined, { procedure: "cliSessionsV2.list", input: {} }, signal, () => {}))
+      .rejects.toMatchObject({ reason: "reconnect_required" })
+    await expect(oauth.hostedCredential(grant, undefined, HostedScopes.read, signal))
+      .rejects.toMatchObject({ reason: "reconnect_required" })
+    await expect(oauth.ingestCredential(grant, signal)).rejects.toThrow("reconnect session sync")
+    await expect(oauth.liveConnectCredential(grant, signal)).rejects.toMatchObject({ reason: "reconnect_required" })
+    await expect(oauth.registerRelaySession(grant, { sessionId: "ses_fixture" }, signal, () => {}))
+      .rejects.toMatchObject({ reason: "reconnect_required" })
+    await expect(oauth.autoRouting(grant, "http://localhost:3000/api/auto-routing/custom-routers", {}, signal, () => {}))
+      .rejects.toMatchObject({ reason: "reconnect_required" })
+    expect(await oauth.exa(grant, undefined, "{}", signal, () => {})).toBeUndefined()
+  }
+  expect(await oauth.silentPolicy(org, grant, signal)).toEqual({ ...grant, org })
+  const gateway = await oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {})
+  expect(await gateway.json()).toEqual({ data: [] })
+  expect(mints).toEqual([policyScope, gatewayScope])
+})
+
+test("only definitive scope refusals latch, including non-cacheable tickets, until the grant changes", async () => {
+  const base = managedEventServiceBase("development")
+  if (!base) throw new Error("No development event endpoint")
+  let requests = 0
+  const oauth = client("development", transport((request) => {
+    if (request.url === base + "/connect-ticket") return Response.json({ ticket: "accepted" })
+    requests++
+    if (requests === 1) return failure("temporarily_unavailable", 503)
+    if (requests === 2) return failure("invalid_scope")
+    return tokens(undefined, {}, "event-service")
+  }))
+  await expect(oauth.eventTicket(grant, base, signal, () => {})).rejects.toMatchObject({ reason: "unavailable" })
+  for (let i = 0; i < 2; i++)
+    await expect(oauth.eventTicket({ ...grant }, base, signal, () => {})).rejects.toThrow("sessions you are viewing")
+  expect(requests).toBe(2)
+  const renewed = { ...grant, refresh: refreshOf(sid) }
+  expect(await (await oauth.eventTicket(renewed, base, signal, () => {})).json()).toEqual({ ticket: "accepted" })
+  expect(requests).toBe(3)
+})
+
+test("Exa requires a positive grant, pins the personal bearer and bills the managed organization", async () => {
+  const exa = "kilo-api:exa.search"
+  const org = randomUUID()
+  const body = JSON.stringify({ query: "fixture" })
+  let refused = true
+  let mints = 0
+  const receivers: Array<string | null> = []
+  const oauth = client("development", async (url, init: BunFetchRequestInit) => {
+    const request = new Request(url, init)
+    if (url === issuer + "/introspect") return introspection([scope, exa])
+    if (url === issuer + "/token") {
+      const form = await request.formData()
+      expect(form.get("scope")).toBe(exa)
+      expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
+      expect(form.has("org")).toBe(false)
+      mints++
+      if (refused) return failure("invalid_scope")
+      return tokens(undefined, { scope: exa })
+    }
+    expect(url).toBe("http://localhost:3000/api/exa/search")
+    expect(request.method).toBe("POST")
+    expect(request.redirect).toBe("error")
+    expect(init.verbose).toBe(false)
+    expect(init.tls?.rejectUnauthorized).toBe(true)
+    expect(await request.text()).toBe(body)
+    const claims = JSON.parse(Buffer.from(request.headers.get("authorization")?.split(".").at(1) ?? "", "base64url").toString())
+    expect(claims).toMatchObject({ scope: exa, aud: "kilo-api", sid, sub })
+    receivers.push(request.headers.get(HEADER_ORGANIZATIONID))
+    return Response.json({ results: [] })
+  })
+  expect(await oauth.exa(grant, undefined, body, signal, () => {})).toBeUndefined()
+  expect(mints).toBe(0)
+  expect(await oauth.status(grant, signal)).toBe(true)
+  expect(await oauth.exa(grant, undefined, body, signal, () => {})).toBeUndefined()
+  refused = false
+  expect(await oauth.exa(grant, undefined, body, signal, () => {})).toBeUndefined()
+  expect(mints).toBe(1)
+  expect(await oauth.status(grant, signal)).toBe(true)
+  for (const selected of [org, undefined]) {
+    const response = await oauth.exa(grant, selected, body, signal, () => {})
+    expect(await response?.json()).toEqual({ results: [] })
+  }
+  expect(mints).toBe(2)
+  expect(receivers).toEqual([org, null])
+})
+
 test("keeps personal, shared organization and dedicated organization cloud session credentials separate", async () => {
   const orgA = randomUUID()
   const orgB = randomUUID()
@@ -147,11 +260,13 @@ test("rejects old or incorrectly bound cloud session grants without dispatching 
   const policy = { ...grant, org, sid: policySid, refresh: refreshOf(policySid) }
   let outcome: "invalid_scope" | "invalid_grant" | "interaction_required" | "wrong_org" = "invalid_scope"
   let reads = 0
+  let requests = 0
   const oauth = client("development", transport((request) => {
     if (new URL(request.url).pathname !== "/token") {
       reads++
       return Response.json({})
     }
+    requests++
     if (outcome === "wrong_org") return tokens(undefined, { scope: sessionReadScope, sid: policySid })
     return Response.json({ error: outcome }, { status: 400 })
   }))
@@ -162,6 +277,10 @@ test("rejects old or incorrectly bound cloud session grants without dispatching 
     reason: "reconnect_required",
     message: "Authorize the selected organization again to read cloud sessions.",
   })
+  await expect(run()).rejects.toMatchObject({ reason: "reconnect_required" })
+  await expect(run(policy)).rejects.toMatchObject({ reason: "reconnect_required" })
+  expect(requests).toBe(2)
+  oauth.forget()
   outcome = "invalid_grant"
   await expect(run(policy)).rejects.toMatchObject({
     reason: "reconnect_required",
@@ -265,6 +384,12 @@ test("mints fresh hosted credentials from personal, shared, and dedicated organi
     message: "Authorize the selected organization again to use hosted sessions",
   })
   failure = "interaction_required"
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "reconnect_required",
+  })
+  await expect(oauth.hostedCredential(grant, { ...grant, org: randomUUID() }, HostedScopes.delete, signal))
+    .rejects.toMatchObject({ reason: "organization_access_blocked" })
+  oauth.forget(grant.sid)
   await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
     reason: "organization_access_blocked",
     message: "Authorize the selected organization to use hosted sessions",
@@ -1282,6 +1407,35 @@ test("introspect accepts active response when optional token_type is omitted (RF
   await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
 })
 
+test("status validates grant binding before local expiry and distinguishes active:false from local clock skew", async () => {
+  let reply: Record<string, unknown> = {
+    active: true,
+    sub,
+    sid,
+    iss: issuer,
+    client_id: "kilo-cli",
+    scope,
+    exp: Math.floor(Date.now() / 1000) - 10,
+  }
+  const oauth = client("development", transport((request) => {
+    expect(request.url).toBe(issuer + "/introspect")
+    return Response.json(reply)
+  }))
+
+  // Fast local clock: unusable for normal reads, but NOT authoritatively inactive for destructive retirement.
+  expect(await oauth.status(grant, signal)).toBe(false)
+  expect(await oauth.status(grant, signal, { checkLocalExpiry: false })).toBe(true)
+
+  // Binding mismatch with a past exp must fail closed instead of returning false.
+  reply = { ...reply, sub: "different-subject" }
+  await expect(oauth.status(grant, signal)).rejects.toThrow("Unexpected Kilo grant binding")
+  await expect(oauth.status(grant, signal, { checkLocalExpiry: false })).rejects.toThrow("Unexpected Kilo grant binding")
+
+  // Explicit issuer active:false is authoritatively inactive.
+  reply = { active: false }
+  expect(await oauth.status(grant, signal, { checkLocalExpiry: false })).toBe(false)
+})
+
 test("caches the issuer DPoP-Nonce and sends it in later proofs (RFC 9449 section 8)", async () => {
   const nonces: Array<string | undefined> = []
   const oauth = client("development", transport((request) => {
@@ -1312,6 +1466,33 @@ test("answers one use_dpop_nonce challenge with a fresh proof carrying the issue
     { nonce: "fresh-nonce", refresh: grant.refresh },
   ])
   expect(proofs[0]?.jti).not.toBe(proofs[1]?.jti)
+})
+
+test("a concurrent introspection cannot overwrite the challenge nonce on a pending retry", async () => {
+  const reading = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const proofs: Array<{ jti: string; nonce?: string }> = []
+  const oauth = client("development", transport((request) => {
+    proofs.push(proof(request))
+    if (proofs.length !== 1)
+      return Response.json({ active: false }, { headers: { "DPoP-Nonce": "other" } })
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        reading.resolve()
+        await release.promise
+        controller.enqueue(new TextEncoder().encode('{"error":"use_dpop_nonce"}'))
+        controller.close()
+      },
+    }, { highWaterMark: 0 })
+    return new Response(stream, { status: 400, headers: { "DPoP-Nonce": "challenge" } })
+  }))
+  const first = oauth.status(grant, signal)
+  await reading.promise
+  expect(await oauth.status(grant, signal)).toBe(false)
+  release.resolve()
+  expect(await first).toBe(false)
+  expect(proofs.map((item) => item.nonce)).toEqual([undefined, "challenge", "challenge"])
+  expect(new Set(proofs.map((item) => item.jti)).size).toBe(3)
 })
 
 test("surfaces a repeated use_dpop_nonce challenge after one retry", async () => {
@@ -1462,7 +1643,7 @@ test("the managed Gateway fences organization scope for catalog and chat without
           sid,
           client_id: "kilo-cli",
           token_type: "refresh_token",
-          scope,
+          scope: `${scope} ${gatewayScope}`,
           exp: Math.floor(Date.now() / 1000) + 600,
         })
       }
@@ -1770,7 +1951,7 @@ test.skipIf(process.platform !== "linux")("policy checks share an issuer mint an
     if (String(input) === `${issuer}/introspect`) {
       return Response.json({
         active: true, iss: issuer, sub, sid, client_id: "kilo-cli", token_type: "refresh_token",
-        scope, exp: Math.floor(Date.now() / 1000) + 600,
+        scope: `${scope} ${gatewayScope}`, exp: Math.floor(Date.now() / 1000) + 600,
       })
     }
     if (String(input) === "http://localhost:3000/api/profile") {

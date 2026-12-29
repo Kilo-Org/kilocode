@@ -1,3 +1,5 @@
+import type { PermissionApproval } from "../../../../src/shared/permission-approval"
+
 export type PermissionLevel = "allow" | "ask" | "deny"
 
 /** null in a PermissionRule object is a delete sentinel — removes the key from the config */
@@ -39,6 +41,7 @@ export interface PermissionRequest {
   patterns: string[]
   always: string[]
   managed?: { revision: number }
+  approval?: PermissionApproval
   args: Record<string, unknown> & {
     rules?: string[]
     diff?: string

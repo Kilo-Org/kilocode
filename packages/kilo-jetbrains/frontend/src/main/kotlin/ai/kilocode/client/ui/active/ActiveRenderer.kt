@@ -570,10 +570,16 @@ internal class ActiveBadgeCell : JBLabel(), ActiveHitCell {
      * [JBLabel]'s own foreground is a UIResource that does not inherit from the transparent stack it sits
      * in, so a count would otherwise be unreadable on a selected row.
      */
-    fun update(badge: ActiveBadge, color: Color? = null, time: Long = UiTimers.now(), hovered: Boolean = false) {
+    fun update(
+        badge: ActiveBadge,
+        color: Color? = null,
+        time: Long = UiTimers.now(),
+        hovered: Boolean = false,
+        animated: Boolean = false,
+    ) {
         this.badge = badge
         cellId = badge.id.orEmpty()
-        val next = animationFrame(badge.icon, time) ?: pill(badge)
+        val next = (if (animated) badge.icon else animationFrame(badge.icon, time)) ?: pill(badge)
         // Both branches answer with the instance already installed when nothing changed, so a repaint
         // of an unchanged row does not churn the label's icon.
         if (icon !== next) icon = next
@@ -657,4 +663,11 @@ private class ActiveWrapText : JBTextArea() {
         setSize(old)
         return Dimension(width, height)
     }
+
+    /**
+     * A renderer text area is paint-only. Without this its caret's delayed visibility pass calls
+     * `scrollRectToVisible` with stale renderer bounds and scrolls the owning list's viewport away
+     * from the row that was deliberately revealed.
+     */
+    override fun scrollRectToVisible(rect: Rectangle) = Unit
 }

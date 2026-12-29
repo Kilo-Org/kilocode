@@ -3,6 +3,7 @@ import { Client, type PostHogPolicy, type Scope } from "./client.js"
 import { Conda } from "./conda.js"
 import { Identity } from "./identity.js"
 import { TelemetryEvent } from "./events.js"
+import { sanitizeClientFailure, type ClientFailureInput } from "./client-failure.js"
 
 export interface TelemetryProperties {
   appName: string
@@ -418,6 +419,22 @@ export namespace Telemetry {
   // Errors
   export function trackError(error: string, scope: Scope | null, context?: string) {
     track(TelemetryEvent.ERROR, { error, context }, scope)
+  }
+
+  /**
+   * One bounded, PII-free client flow failure. Fire-and-forget: never throws,
+   * and the existing consent gate (config, KILO_TELEMETRY_LEVEL=off, host
+   * telemetry setting) drops it when telemetry is off.
+   */
+  export function trackClientFailure(input: ClientFailureInput, scope: Scope | null = neutral): boolean {
+    try {
+      if (!isEnabled()) return false
+      const clean = sanitizeClientFailure(input, props.appVersion)
+      if (!clean) return false
+      return track(TelemetryEvent.CLIENT_FAILURE, clean, scope) === true
+    } catch {
+      return false
+    }
   }
 
   // Feedback

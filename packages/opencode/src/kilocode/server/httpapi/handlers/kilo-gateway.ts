@@ -1,5 +1,6 @@
 import {
   CloudSessionReadError,
+  buildKiloHeaders,
   decodeCloudSessionDiff,
   decodeCloudSessionExport,
   decodeCloudSessionResult,
@@ -8,7 +9,7 @@ import {
   normalizeCloudSessions,
 } from "@kilocode/kilo-gateway"
 import { Effect, Schema } from "effect"
-import { HttpServerRequest } from "effect/unstable/http"
+import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import {
@@ -18,7 +19,7 @@ import {
   CloudSessionInvalidResponse,
 } from "../groups/kilo-gateway"
 import { CloudSessionImportInProcess } from "../../import-cloud-session-in-process"
-import type { SessionReadRequest } from "@/kilocode/account/uts"
+import { AccountError, GatewayReauthorizationRequired, type SessionReadRequest } from "@/kilocode/account/uts"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
 import { serveAccount, accountFailure } from "@/kilocode/account/serve"
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer"
@@ -27,6 +28,12 @@ import { legacyKiloPresent } from "@/kilocode/account/legacy-presence"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { gatewayBase } from "@/kilocode/provider/uts-gateway"
+import {
+  accountContextFailureReason,
+  catalogFailureReason,
+  failureReasonForError,
+  trackClientFlowFailure,
+} from "@/kilocode/client-flow-telemetry"
 import { disconnect } from "@/kilocode/server/sse"
 import z from "zod"
 
@@ -45,9 +52,25 @@ function readSessions(queries: readonly SessionReadRequest[]) {
   )
 }
 
+function transcriptionFailure(error: unknown) {
+  if (error instanceof GatewayReauthorizationRequired) return new HttpApiError.Unauthorized({})
+  if (!(error instanceof AccountError)) return new HttpApiError.BadRequest({})
+  if (error.reason === "inactive" || error.reason === "reconnect_required" || error.reason === "revocation_pending")
+    return new HttpApiError.Unauthorized({})
+  if (error.reason === "not_available_in_this_mode")
+    return new AccountUnavailable({ error: "not_available_in_this_mode" })
+  if (error.reason === "organization_access_blocked")
+    return new AccountContextError({ reason: "organization_access_blocked", message: error.message })
+  return new HttpApiError.BadRequest({})
+}
+
 function organizationFailure(error: unknown) {
-  if (error instanceof AccountContextError) return error
+  if (error instanceof AccountContextError) {
+    trackClientFlowFailure("org_switch", accountContextFailureReason(error.reason), 409)
+    return error
+  }
   const failure = accountFailure(error)
+  trackClientFlowFailure("org_switch", failure.reason, failure.reason === "inactive" ? 401 : 409)
   if (failure.reason === "inactive") return new HttpApiError.Unauthorized({})
   return new ManagedAccountApiError({ error: failure.reason, retryAfterSeconds: failure.retryAfterSeconds })
 }
@@ -88,19 +111,36 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           organization: undefined,
         }
       }).pipe(
-        Effect.mapError((error) =>
-          error.error === "not_available_in_this_mode" ? new AccountUnavailable({ error: error.error }) : error,
-        ),
+        Effect.mapError((error) => {
+          trackClientFlowFailure(
+            "profile_load",
+            failureReasonForError(error.error),
+            error.error === "not_available_in_this_mode" ? 403 : 409,
+          )
+          return error.error === "not_available_in_this_mode"
+            ? new AccountUnavailable({ error: error.error })
+            : error
+        }),
       )
       if (!("profile" in result)) {
         if (
           result.state.state === "signed_out" ||
           (result.state.state === "failed" && result.state.reason === "inactive")
-        )
+        ) {
+          trackClientFlowFailure(
+            "profile_load",
+            result.state.state === "signed_out" ? "signed_out" : "inactive",
+            401,
+          )
           return yield* new HttpApiError.Unauthorized({})
-        if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode")
+        }
+        if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode") {
+          trackClientFlowFailure("profile_load", result.state.reason, 403)
           return yield* new AccountUnavailable({ error: result.state.reason })
+        }
         const state = result.state
+        if (state.state === "failed") trackClientFlowFailure("profile_load", state.reason, 409)
+        if (state.state === "pending") trackClientFlowFailure("profile_load", "sign_in_in_progress", 409)
         return yield* new ManagedAccountApiError(
           state.state === "pending"
             ? { error: "pending" }
@@ -181,8 +221,10 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       kind: "image" | "transcription",
     ) {
       const { state } = yield* Effect.promise(() => serveAccount.read())
-      if (state.state !== "signed_in" || state.version === undefined)
+      if (state.state !== "signed_in" || state.version === undefined) {
+        trackClientFlowFailure("model_catalog", catalogFailureReason(state), 401)
         return yield* Effect.fail(new HttpApiError.Unauthorized({}))
+      }
       const version = state.version
       const result = yield* Effect.promise(() => {
         const managed = {
@@ -191,10 +233,16 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
         }
         return kind === "image" ? fetchKiloImageModels({ managed }) : fetchKiloTranscriptionModels({ managed })
       })
-      if (result.error)
+      if (result.error) {
+        trackClientFlowFailure(
+          "model_catalog",
+          result.error.kind === "unauthorized" ? "unauthorized" : "catalog_unavailable",
+          result.error.kind === "unauthorized" ? 401 : 400,
+        )
         return yield* Effect.fail(
           result.error.kind === "unauthorized" ? new HttpApiError.Unauthorized({}) : new HttpApiError.BadRequest({}),
         )
+      }
       return result.models
     })
 
@@ -211,14 +259,41 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       return yield* denyUnsupportedKiloOperation
     })
 
-    const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (_ctx: {
-      payload: typeof AudioTranscriptionsBody.Type
-    }) {
+    const notifications = Effect.fn("KiloGatewayHttpApi.notifications")(function* () {
       return yield* denyUnsupportedKiloOperation
     })
 
-    const notifications = Effect.fn("KiloGatewayHttpApi.notifications")(function* () {
-      return yield* denyUnsupportedKiloOperation
+    const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (ctx: {
+      payload: typeof AudioTranscriptionsBody.Type
+    }) {
+      const { state } = yield* Effect.promise(() => serveAccount.read())
+      if (state.state !== "signed_in" || state.version === undefined) {
+        if (state.state === "failed" && state.reason === "not_available_in_this_mode")
+          return yield* new AccountUnavailable({ error: "not_available_in_this_mode" })
+        return yield* new HttpApiError.Unauthorized({})
+      }
+      const version = state.version
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const timeout = AbortSignal.timeout(300_000)
+      const signal = request.source instanceof Request ? AbortSignal.any([request.source.signal, timeout]) : timeout
+      const response = yield* Effect.tryPromise({
+        try: () =>
+          serveAccount.gateway(version, `${gatewayBase()}/audio/transcriptions`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...buildKiloHeaders(),
+            },
+            signal,
+            body: JSON.stringify(ctx.payload),
+          }),
+        catch: transcriptionFailure,
+      })
+      const text = yield* Effect.promise(() => response.text())
+      return HttpServerResponse.raw(text, {
+        status: response.status,
+        contentType: response.headers.get("Content-Type") ?? "application/json",
+      })
     })
 
     const organization = Effect.fn("KiloGatewayHttpApi.organization")(function* (ctx: {
@@ -313,7 +388,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       const id = sessionID.safeParse(ctx.payload.sessionId)
       if (!id.success) return yield* new HttpApiError.BadRequest({})
       const input = { session_id: id.data }
-      const { results: [messages, diff], organization, check } = yield* readSessions([
+      const { results: [messages, diff], organization, owner, check } = yield* readSessions([
         { procedure: "cliSessionsV2.getSessionMessages", input },
         { procedure: "cliSessionsV2.getSessionDiff", input },
       ])
@@ -321,7 +396,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
         ...decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data),
         sessionDiff: decodeCloudSessionDiff(decodeCloudSessionResult(diff)),
       }))
-      return yield* CloudSessionImportInProcess.importSession(data, organization, check).pipe(
+      return yield* CloudSessionImportInProcess.importSession(data, organization, check, owner).pipe(
         Effect.mapError((error) => {
           if (error instanceof CloudSessionImportInProcess.Unauthorized) return new HttpApiError.Unauthorized({})
           if (error instanceof CloudSessionImportInProcess.AccountChanged)

@@ -503,6 +503,16 @@ export const SessionProvider: ParentComponent = (props) => {
     return getSelected(preferences(), environment(), id, agentForScope(id))
   }
 
+  let published = ""
+  createEffect(() => {
+    const model = selected()
+    if (!model) return
+    const key = `${model.providerID}/${model.modelID}`
+    if (key === published) return
+    published = key
+    vscode.postMessage({ type: "modelSelected", providerID: model.providerID, modelID: model.modelID })
+  })
+
   function pushRecent(selection: ModelSelection) {
     const key = `${selection.providerID}/${selection.modelID}`
     const filtered = store.recentModels.filter((r) => `${r.providerID}/${r.modelID}` !== key)
