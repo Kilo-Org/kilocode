@@ -71,28 +71,37 @@ The **Organization** page is your central hub for team management and organizati
 
 Visibility into your team's AI consumption and costs through the **Usage** page. See [Analytics](/docs/collaborate/teams/analytics) for full details.
 
-### Overview metrics
+### Usage tabs
 
-Five summary cards reflect the selected scope and time period:
+The **Usage** page is organized into tabs, which depend on your organization's plan:
 
-- **Cost** - Total cost for the selected time period
-- **Requests** - Number of API requests made
-- **Avg Cost / Req** - Average cost per individual request
-- **Tokens** - Total tokens processed (input + output)
-- **Active Users** - Number of team members who made requests
+- **Enterprise organizations** - See the **Overview**, **Feature adoption**, and **AI usage** tabs.
+- **Non-Enterprise organizations** - See a single **Usage** tab.
+- **Compute charges** - A separate tab that separates Cloud Agent compute charges from model inference; it is not a section of the detailed usage report.
+- **Spend alerts** - A separate tab for configuring and reviewing spending alerts.
+
+### Filters & Controls
+
+The **Filters & Controls** toolbar appears above the report on wide screens and opens as a sidebar drawer on narrow screens. Its controls depend on the report:
+
+- **Scope** - Choose which usage data to view
+- **Period** - Choose the time period
+- On the detailed usage report, **Accounts**, **Cost Basis**, and **Filters** are also available
 
 ### Scope selector
 
 Use the **Scope** selector to choose which usage data to view:
 
 - **My Usage** - Your own usage only
-- **Page organization** - Usage for the organization you are currently viewing
+- **Organization name** - Usage for the organization you are currently viewing, shown by name
 - **Child organizations** - Usage for a child organization under the current organization
 - **All Organizations** - Combined usage across all organizations; available to parent organizations
 
+In a personal context, the selector shows **Personal**, individual organizations, and **All Usage**.
+
 ### Time period filters
 
-Select from five time period options:
+Select from five **Period** options:
 
 - **Today** - Usage for the current day
 - **Yesterday** - Usage for the previous day
@@ -100,13 +109,13 @@ Select from five time period options:
 - **Past Month** - Last 30 days of usage
 - **Past Year** - Last 365 days of usage
 
-### Data breakdown views
+### Detailed usage report
 
+- **Summary cards** - **Cost**, **Requests**, **Avg Cost / Req**, **Tokens**, and **Active Users** (only for organization-wide views) reflect the selected scope and time period
 - **Trends** chart - Usage over time for the selected scope and period
-- **Breakdown charts** - Usage split by **Features**, **Models**, **Projects**, and, for organization-wide scopes, **Users**
-- **Detailed usage table** - Itemized usage rows that you can filter, group, and change granularity; select **Export CSV** to download the table
+- **Breakdown charts** - Usage split by **Features**, **Models**, **Projects**, and **Users**
+- **Detailed Breakdown** table - Itemized usage rows that you can filter, group, and change granularity; select **Download CSV** to download the table
 - **By Project** - Usage grouped by project, with project names parsed from the `origin` remote in `.git/config` or set in `.kilo/config.json`
-- **Compute usage** - Cloud Agent compute usage appears in its own dashboard section, separate from model inference
 
 ### Role access
 

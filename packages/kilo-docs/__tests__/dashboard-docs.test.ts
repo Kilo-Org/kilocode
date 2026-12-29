@@ -122,17 +122,29 @@ describe("dashboard usage documentation", () => {
 
     const usage = page.slice(start, end)
 
-    expect(usage).toContain("- **Cost**")
-    expect(usage).toContain("- **Requests**")
-    expect(usage).toContain("- **Avg Cost / Req**")
-    expect(usage).toContain("- **Tokens**")
-    expect(usage).toContain("- **Active Users**")
+    expect(usage).toContain(
+      "- **Enterprise organizations** - See the **Overview**, **Feature adoption**, and **AI usage** tabs.",
+    )
+    expect(usage).toContain("- **Non-Enterprise organizations** - See a single **Usage** tab.")
+    expect(usage).toContain("- **Compute charges** - A separate tab")
+    expect(usage).toContain("separates Cloud Agent compute charges from model inference")
+    expect(usage).toContain("- **Spend alerts** - A separate tab")
+    expect(usage).not.toContain(
+      "Compute usage** - Cloud Agent compute usage appears in its own dashboard section",
+    )
+
+    expect(usage).toContain("### Filters & Controls")
+    expect(usage).toContain("- **Scope** - Choose which usage data to view")
+    expect(usage).toContain("- **Period** - Choose the time period")
+    expect(usage).toContain("**Accounts**, **Cost Basis**, and **Filters** are also available")
+    expect(usage).toContain("sidebar drawer")
 
     expect(usage).toContain("- **My Usage**")
-    expect(usage).toContain("- **Page organization**")
+    expect(usage).toContain("shown by name")
     expect(usage).toContain("- **Child organizations**")
     expect(usage).toContain("- **All Organizations**")
-    expect(usage).not.toContain("Only my usage")
+    expect(usage).toContain("**Personal**, individual organizations, and **All Usage**")
+    expect(usage).not.toContain("- **Page organization**")
 
     expect(usage).toContain("- **Today**")
     expect(usage).toContain("- **Yesterday**")
@@ -141,12 +153,21 @@ describe("dashboard usage documentation", () => {
     expect(usage).toContain("- **Past Year**")
     expect(usage).not.toContain("- **All** - Complete usage history")
 
+    expect(usage).toContain("**Summary cards**")
+    expect(usage).toContain("**Cost**")
+    expect(usage).toContain("**Requests**")
+    expect(usage).toContain("**Avg Cost / Req**")
+    expect(usage).toContain("**Tokens**")
+    expect(usage).toContain("**Active Users** (only for organization-wide views)")
     expect(usage).toContain("**Trends** chart")
     expect(usage).toContain("**Features**")
     expect(usage).toContain("**Models**")
     expect(usage).toContain("**Projects**")
     expect(usage).toContain("**Users**")
-    expect(usage).toContain("**Export CSV**")
+    expect(usage).toContain("**Detailed Breakdown** table")
+    expect(usage).toContain("**Download CSV**")
+    expect(usage).not.toContain("**Export CSV**")
+    expect(usage).not.toContain("Detailed usage table")
     expect(usage).not.toContain("By Day")
     expect(usage).not.toContain("By Model & Day")
 
