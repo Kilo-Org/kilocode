@@ -24,12 +24,12 @@ This information lets Kilo show your recent sessions and continue right from the
 
 ## Continue where you left off
 
-1. Open Cloud Agents → Recent Sessions and select the session you want to resume.
+1. Open **Cloud** → **Sessions** in the web sidebar, or open the **Agents** tab on mobile, and select the session you want to resume.
 2. The chat will load with your previous messages and context so the agent can keep going without re-explaining your task.
 
 ### Resume on another device
 
-Web and mobile session screens track the session and the message on screen, so you can pick the same session up somewhere else. Use the **Copy link** action in the session header to copy a link to the current position, then open that link on another device to land on the same message.
+Web and mobile session screens track the session and the message on screen, so you can pick the same session up somewhere else. On the web, use the **Copy link** action in the session header. On mobile, open the **Context usage** sheet from the session header and use **Copy link** there. Then open that link on another device to land on the same message.
 
 - A link that points at an older message loads older history, up to a bounded number of pages, to reach it.
 - A link whose recorded message can no longer be reached opens at the end of the transcript.
@@ -53,7 +53,7 @@ You also choose whether the link **includes new messages**:
 - With **Include new messages** off (the default), the link shows a snapshot of the conversation from when you created it.
 - With **Include new messages** on, the link follows the conversation as it continues, for as long as the link lasts.
 
-The same lifetime and new-message options apply when you share a cloud session from the web and when you share an authenticated session through MCP. Creating a replacement link disables the previous link for that session. Reopening the share dialog lets you copy the link that is already displayed instead of creating another one.
+The same lifetime and new-message options apply when you share a cloud session from the web and when you share an authenticated session through MCP. Creating a replacement link disables the previous link for that session. Reopening the share dialog does not show the previous link URL; it only offers to create a replacement link.
 
 Unsharing a session disables its link. Links created before these options were available keep their original lifetime and message behavior; create a new link if you need a different duration or live updates.
 
