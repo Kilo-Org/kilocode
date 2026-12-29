@@ -147,18 +147,49 @@ const defaultCloudUpdatedAt = "2026-12-01T00:05:00.000Z"
 function cloudExport(session: CloudSessionFixture) {
   const created = Date.parse(session.createdAt ?? defaultCloudCreatedAt)
   const updated = Date.parse(session.updatedAt ?? defaultCloudUpdatedAt)
+  const cloudModel = { providerID: "kilo", modelID: "kilo-auto/free" }
+  const cloudPath = { cwd: "/workspace", root: "/workspace" }
   const messages = session.messages.map((message, index) => {
     const time = message.time ?? created + index * 1000
-    return {
-      info: {
-        id: message.id,
-        sessionID: session.id,
-        ...(message.parentID ? { parentID: message.parentID } : {}),
-        role: message.role,
-        time: { created: time, ...(message.role === "assistant" ? { completed: time + 500 } : {}) },
-        ...(message.cost !== undefined ? { cost: message.cost } : {}),
-        ...(message.tokens ? { tokens: message.tokens } : {}),
+    const parentID =
+      message.parentID ??
+      session.messages.slice(0, index).findLast((entry) => entry.role === "user")?.id ??
+      session.messages.find((entry) => entry.role === "user")?.id ??
+      "msg_parent"
+    const tokens = {
+      input: message.tokens?.input ?? 0,
+      output: message.tokens?.output ?? 0,
+      reasoning: message.tokens?.reasoning ?? 0,
+      cache: {
+        read: message.tokens?.cache?.read ?? 0,
+        write: message.tokens?.cache?.write ?? 0,
       },
+    }
+    return {
+      info:
+        message.role === "user"
+          ? {
+              id: message.id,
+              sessionID: session.id,
+              role: "user",
+              time: { created: time },
+              agent: "build",
+              model: cloudModel,
+            }
+          : {
+              id: message.id,
+              sessionID: session.id,
+              parentID,
+              role: "assistant",
+              time: { created: time, completed: time + 500 },
+              modelID: cloudModel.modelID,
+              providerID: cloudModel.providerID,
+              mode: "build",
+              agent: "build",
+              path: cloudPath,
+              cost: message.cost ?? 0,
+              tokens,
+            },
       parts: [
         {
           id: `prt_${message.id}`,
@@ -579,6 +610,7 @@ export function startManagedPolicyFixture(input: {
           return Response.json(body, { status })
         }
         if (!hasScope(scope, sessionReadScope)) return reply(403, { error: "forbidden" })
+        if (organization !== null && !knownOrganizations.has(organization)) return reply(403, { error: "forbidden" })
         if (procedure === "cliSessionsV2.list") {
           const limit = typeof input.limit === "number" && Number.isFinite(input.limit) ? input.limit : 50
           const rows = cloudSessions

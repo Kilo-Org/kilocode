@@ -139,10 +139,38 @@ describe("managed policy fixture cloud history", () => {
       })
       expect(raw.status).toBe(200)
       const exported = (await raw.json()) as {
-        result: { data: { json: { messages: Array<{ info: { cost?: number; tokens?: unknown } }> } } }
+        result: {
+          data: {
+            json: {
+              messages: Array<{
+                info: {
+                  agent?: string
+                  model?: unknown
+                  parentID?: string
+                  modelID?: string
+                  providerID?: string
+                  mode?: string
+                  path?: unknown
+                  cost?: number
+                  tokens?: unknown
+                }
+              }>
+            }
+          }
+        }
       }
-      expect(exported.result.data.json.messages.at(1)?.info.cost).toBe(42.5)
-      expect(exported.result.data.json.messages.at(1)?.info.tokens).toEqual({
+      const messages = exported.result.data.json.messages
+      expect(messages.at(0)?.info.agent).toBe("build")
+      expect(messages.at(0)?.info.model).toEqual({ providerID: "kilo", modelID: "kilo-auto/free" })
+      const assistant = messages.at(1)?.info
+      expect(assistant?.cost).toBe(42.5)
+      expect(assistant?.parentID).toBe("msg_user")
+      expect(assistant?.modelID).toBe("kilo-auto/free")
+      expect(assistant?.providerID).toBe("kilo")
+      expect(assistant?.mode).toBe("build")
+      expect(assistant?.agent).toBe("build")
+      expect(assistant?.path).toEqual({ cwd: "/workspace", root: "/workspace" })
+      expect(assistant?.tokens).toEqual({
         input: 2_000_000,
         output: 1_500_000,
         reasoning: 0,
@@ -184,6 +212,15 @@ describe("managed policy fixture cloud history", () => {
 
       const wrongScope = await trpc(fixture, orgGrant.access_token, "cliSessionsV2.list")
       expect(wrongScope.status).toBe(403)
+
+      const outsiderGrant = await deviceToken(fixture, "00000000-0000-4000-8000-000000000999")
+      const outsiderToken = await mint(fixture, outsiderGrant.refresh_token, orgScope)
+      const outsiderList = await trpc(fixture, outsiderToken.access_token, "cliSessionsV2.list")
+      expect(outsiderList.status).toBe(403)
+      const outsiderGet = await trpc(fixture, outsiderToken.access_token, "cliSessionsV2.get", {
+        session_id: "ses_second_org",
+      })
+      expect(outsiderGet.status).toBe(403)
 
       const calls = fixture.cloudCalls()
       expect(calls.some((call) => call.sessionID === "ses_second_org" && call.status === 403)).toBe(true)
