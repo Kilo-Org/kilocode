@@ -29,12 +29,13 @@ export async function machine() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-migration-")))
   dirs.push(root)
   const paths = {
+    home: path.join(root, "home"),
     data: path.join(root, "data", "kilo"),
     config: path.join(root, "config", "kilo"),
     state: path.join(root, "state", "kilo"),
   }
   await Promise.all(Object.values(paths).map((dir) => mkdir(dir, { recursive: true })))
-  return { root, paths, home: path.join(root, "home"), store: path.join(paths.data, "kilo.db") }
+  return { root, paths, home: paths.home, store: path.join(paths.data, "kilo.db") }
 }
 
 /**

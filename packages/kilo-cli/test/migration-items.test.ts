@@ -12,7 +12,7 @@ const shared = { KILO_DISABLE_CHANNEL_DB: "1" }
 
 test("inspect lists every Kilo-specific item of a v1 machine, with how the move handles it", async () => {
   const profile = await v1Profile()
-  const inventory = await Migration.make({ ...profile.paths, home: profile.home }, shared).inspect({})
+  const inventory = await Migration.make(profile.paths, shared).inspect({})
   expect(inventory.items.map((item) => item.id)).toEqual([...itemIDs])
   const byID = new Map(inventory.items.map((item) => [item.id, item]))
   // Each catalog item reports the handling of the catalog, and none is optional.
@@ -45,6 +45,20 @@ test("a machine with only a v1 store finds sessions and nothing else", async () 
   await v1Store(store)
   const inventory = await Migration.make(paths, shared).inspect({})
   expect(inventory.items.map((item) => item.id)).toEqual(["sessions"])
+})
+
+test("account discovery uses only the simulated machine's home", async () => {
+  const first = await machine()
+  const second = await machine()
+  await v1Store(first.store)
+  await v1Store(second.store)
+  const account = MigrationItems.accountStore(first.home, shared)
+  await mkdir(account, { recursive: true })
+  await writeFile(path.join(account, "production.keyring.sqlite"), "sample")
+  const inventory = await Migration.make(first.paths, shared).inspect({})
+  expect(inventory.items.find((item) => item.id === "kilo-account")).toMatchObject({ count: 1, bytes: 6 })
+  const other = await Migration.make(second.paths, shared).inspect({})
+  expect(other.items.map((item) => item.id)).toEqual(["sessions"])
 })
 
 test("the prompt history in v1's fallback state folder is found too", async () => {
