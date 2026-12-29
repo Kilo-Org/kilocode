@@ -40,7 +40,7 @@ Choose **High autonomy** to leave existing permission overrides unchanged and ot
 
 On supported NVIDIA RTX GPUs on Windows and Linux, onboarding offers an optional **Local model** step. Select **Install in the background** to start downloading a recommended model from the public NVIDIA catalog and continue setup while it downloads, or select **Skip** to continue without a local model. **Continue** becomes available after the download starts, and also when no model fits your hardware. If the catalog fails to load, retry or skip the step. See [Local inference](/docs/desktop/features/local-inference) for details.
 
-### 5. Create a workspace
+### 5. Create a workspace {% #5-create-a-workspace %}
 
 A workspace groups one or more folders on your machine. The primary folder is the session's working directory; the agent can also access the other folders. A workspace isn't a filesystem sandbox.
 
