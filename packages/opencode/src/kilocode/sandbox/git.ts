@@ -217,6 +217,11 @@ function unquoted(text: string) {
         out += char
       } else if (quote === '"' && char === "\\") {
         i++
+      } else if (quote === '"' && (char === "`" || (char === "$" && text[i + 1] === "("))) {
+        // POSIX shells still run command substitution inside double quotes,
+        // so keep it visible for the operator check in mutates().
+        out += char === "$" ? "$(" : char
+        if (char === "$") i++
       }
       continue
     }
@@ -290,7 +295,7 @@ function args(text: string) {
 
 export function mutates(text: string) {
   const plain = unquoted(text)
-  if (!plain || /[;&|<>`\n\r]/.test(plain)) return false
+  if (!plain || /[;&|<>`\n\r]|\$\(/.test(plain)) return false
   const values = args(text)
   if (!values) return false
   const options = new Set(["-C", "--git-dir", "--work-tree", "--namespace", "-c"])
