@@ -78,6 +78,13 @@ delete process.env["XAI_API_KEY"]
 delete process.env["DEEPSEEK_API_KEY"]
 delete process.env["FIREWORKS_API_KEY"]
 delete process.env["CEREBRAS_API_KEY"]
+// kilocode_change start - a developer's KILO_API_KEY or Kilo URL overrides must not change test outcomes
+delete process.env["KILO_API_KEY"]
+delete process.env["KILO_AI_GATEWAY_URL"]
+delete process.env["KILO_API_URL"]
+delete process.env["KILO_CLI_UTS_ENVIRONMENT"]
+delete process.env["KILO_ORG_ID"]
+// kilocode_change end
 delete process.env["SAMBANOVA_API_KEY"]
 delete process.env["KILO_SERVER_PASSWORD"]
 delete process.env["KILO_SERVER_USERNAME"]

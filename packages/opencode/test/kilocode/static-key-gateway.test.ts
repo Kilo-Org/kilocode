@@ -333,7 +333,8 @@ it.instance(
       )
       yield* Effect.acquireRelease(
         Effect.promise(() => Log.init({ print: true, level: "DEBUG" })),
-        () => Effect.promise(() => Log.init({ print: false })),
+        // Back to the preload's state: INFO, printing to stderr, no file stream left open.
+        () => Effect.promise(() => Log.init({ print: true, level: "INFO" })),
       )
       const hits: Hit[] = []
       const server = yield* gateway(hits, (path) =>
@@ -397,7 +398,9 @@ it.instance(
       const hits: Hit[] = []
       const server = yield* gateway(hits, (path) =>
         path.endsWith("/models")
-          ? Response.json({ data: [{ ...MODELS.data[0], id: "anthropic/claude", opencode: { ai_sdk_provider: "anthropic" } }] })
+          ? Response.json({
+              data: [{ ...MODELS.data[0], id: "anthropic/claude", opencode: { ai_sdk_provider: "anthropic" } }],
+            })
           : path.includes("messages")
             ? Response.json({
                 id: "m1",

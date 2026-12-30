@@ -191,9 +191,9 @@ KILO_API_KEY=kilo_pat_... kilo run -m kilo/kilo-auto/free "say hello"
 - Use an organization bot key for automation the organization owns.
 - In CI, prefer [workload OIDC token exchange](/docs/collaborate/teams/service-accounts#workload-oidc-token-exchange) with a Service Account. Use a key only if you must.
 
-When `KILO_API_KEY` is set, it is the only Kilo credential the CLI uses, even if you are also signed in. If the key is rejected, the run fails with the reason; it does not fall back to your signed-in account. Unset `KILO_API_KEY` to use your account again. A key run uses the Kilo Gateway model catalog and inference only; organization policy, session sync, and Cloud Agents need a signed-in account.
+When `KILO_API_KEY` is set, it is the only credential the CLI uses for Kilo Gateway model catalog and inference requests, even if you are also signed in. If the key is rejected, the run fails with the reason; it does not fall back to your signed-in account. Unset `KILO_API_KEY` to use your account again. The key covers the model catalog and inference only; organization policy, session sync, and Cloud Agents use your signed-in account and are unavailable without one.
 
-On Kilo's own URLs the CLI accepts only `kilo_pat_...` and `kilo_bot_...` values and refuses a legacy API key before sending any request. When `KILO_AI_GATEWAY_URL` or `KILO_API_URL` points to another host, such as a credential proxy, the CLI does not check the value of `KILO_API_KEY`; it sends it as the bearer token and the proxy decides whether to accept it.
+On Kilo's own hosts the CLI accepts only `kilo_pat_...` and `kilo_bot_...` values and refuses a legacy API key before sending any request. When `KILO_AI_GATEWAY_URL` or `KILO_API_URL` points to another host, such as a credential proxy, the CLI does not check the value of `KILO_API_KEY`; it sends it as the bearer token and the proxy decides whether to accept it.
 
 Run `kilo account status` to see which credential is active. The key is always shown masked:
 

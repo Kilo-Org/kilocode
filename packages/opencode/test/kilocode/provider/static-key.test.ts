@@ -89,7 +89,9 @@ describe("resolveKey", () => {
     ]) {
       expect(resolveKey({ KILO_AI_GATEWAY_URL: url, KILO_API_KEY: "placeholder-123" }).kind).toBe("invalid")
     }
-    expect(resolveKey({ KILO_API_URL: "https://api.kilo.ai/foo", KILO_API_KEY: "placeholder-123" }).kind).toBe("invalid")
+    expect(resolveKey({ KILO_API_URL: "https://api.kilo.ai/foo", KILO_API_KEY: "placeholder-123" }).kind).toBe(
+      "invalid",
+    )
   })
 
   test("the development stack keeps the prefix check against its own gateway", () => {
