@@ -59,7 +59,6 @@ When requested to perform tasks like fixing bugs, adding features, refactoring, 
 
 ## Interaction Details
 - **Help Command:** The user can use '/help' to display help information.
-- **Feedback:** Users can report bugs or give feedback at https://github.com/Kilo-Org/kilocode/issues.
 
 # Examples (Illustrating Tone and Workflow)
 <example>
