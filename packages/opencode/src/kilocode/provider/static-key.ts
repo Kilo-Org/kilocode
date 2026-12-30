@@ -34,12 +34,13 @@ export const messages = {
 
 const MAX_REASON = 200
 
-// A server-supplied reason, made safe to print: the key redacted, control and escape sequences removed, length capped.
+// A server-supplied reason, made safe to print: control and escape sequences removed, the key redacted, length capped.
 function display(value: string, reason?: string) {
+  // Escape sequences are removed before redaction, so one cannot split the key to slip past it.
   const text = (reason ?? "")
-    .replaceAll(value, mask(value))
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .replaceAll(value, mask(value))
     .replace(/\s+/g, " ")
     .trim()
     .replace(/\.+$/, "")

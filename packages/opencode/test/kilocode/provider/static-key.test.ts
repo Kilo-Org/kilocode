@@ -133,6 +133,12 @@ describe("messages.rejected", () => {
     expect(line).toContain("was rejected: bad token kilo_pat_…KW4w.")
   })
 
+  test("redacts a key that an escape sequence splits", () => {
+    const line = messages.rejected(PAT, `bad ${PAT.slice(0, 12)}\u001b[0m${PAT.slice(12)}`)
+    expect(line).not.toContain(PAT)
+    expect(line).toContain("bad kilo_pat_…KW4w")
+  })
+
   test("strips control and escape characters and caps the length", () => {
     const line = messages.rejected(PAT, "line1\n\u001b[31mred\u001b[0m\tend" + "x".repeat(500))
     expect(line).toContain("was rejected: line1 red end")

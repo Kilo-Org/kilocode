@@ -627,7 +627,7 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
         }
         // The key that built this catalog must still be the one in the environment.
         if (!keyed || keyStamp(keyed) !== source.stamp)
-          throw fail("KILO_API_KEY changed since this model was selected. Select the model again.")
+          throw fail("KILO_API_KEY or KILO_ORG_ID changed since this model was selected. Select the model again.")
         if (!pinned(req.url, base)) throw fail("Kilo Gateway request targeted an unexpected endpoint.")
         try {
           const init: RequestInit & { duplex?: "half"; timeout?: false } = {
