@@ -38,13 +38,11 @@ const all = { sessions: { kind: "all" }, backup: false } as const
 async function v1Machine() {
   const box = await machine()
   const work = path.join(box.root, "work")
-  await v1Conversations(box.store, work)
+  const db = await v1Conversations(box.store, work)
+  // Finish the checkpoint on the writer itself. A truncated WAL can disappear during backup on Linux.
+  db.run("PRAGMA journal_mode = DELETE")
   closeAll()
-  // Settles the fixture's writer, which finishes its close after `close()` returns, so later hashes compare the store
-  // as v1 left it.
-  const settle = new SQLite(box.store)
-  settle.run("PRAGMA wal_checkpoint(TRUNCATE)")
-  settle.close()
+  expect(existsSync(`${box.store}-wal`)).toBe(false)
   await writeFile(path.join(box.paths.data, "auth.json"), JSON.stringify({ anthropic: { type: "api", key: "k" } }))
   return { ...box, work }
 }
@@ -166,10 +164,11 @@ test("with a backup, the backup passes before the store is opened, then the move
   const before = await sha(box.store)
   const started = await migration.start({ choices: { ...all, backup: true } })
   expect(started.state).toBe("backing_up")
-  await until(
+  const finished = await until(
     () => migration.status(),
-    (status) => status.state === "done",
+    (status) => status.state === "done" || status.state === "failed",
   )
+  expect(finished).toMatchObject({ state: "done" })
   const states = statuses.map((status) => status.state)
   expect(states.indexOf("backing_up")).toBeLessThan(states.indexOf("restarting"))
   const report = await migration.report()
