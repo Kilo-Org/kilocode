@@ -130,7 +130,9 @@ Kilo stores account metadata and credentials under a per-platform account direct
 |---|---|
 | Linux | `$XDG_DATA_HOME/kilo-uts` (or `~/.local/share/kilo-uts`) |
 | macOS | `~/Library/Application Support/kilo-uts` |
-| Windows | `%LOCALAPPDATA%\kilo-uts` |
+| Windows | `$XDG_DATA_HOME/kilo-uts` when `XDG_DATA_HOME` is set, otherwise `%LOCALAPPDATA%\kilo-uts` |
+
+On Windows, an existing account directory in `%LOCALAPPDATA%\kilo-uts` is not moved automatically when `XDG_DATA_HOME` is set. Unset `XDG_DATA_HOME` to keep using the existing directory, or sign in again to create credentials under the XDG location.
 
 By default, Kilo keeps a vault key in the operating system's credential store—macOS Keychain, Windows Credential Manager, or Linux Secret Service through `gdbus` and `secret-tool`—and stores account credentials encrypted in an owner-only vault in the account directory.
 

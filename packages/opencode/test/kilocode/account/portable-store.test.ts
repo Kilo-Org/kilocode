@@ -12,7 +12,6 @@ import { accountLocation } from "../../../src/kilocode/account/local"
 import { loadMacAccountBackend, nativeCredentials } from "../../../src/kilocode/account/native"
 import { accountStoreVersion, withAccountStore } from "../../../src/kilocode/account/store"
 import { windowsAccountFile, windowsOwnerTrusted } from "../../../src/kilocode/account/windows-path"
-import { windowsLocalAppData } from "../../../src/kilocode/account/windows-shell"
 import { openWindowsBrowser } from "../../../src/kilocode/account/windows-shell"
 import { AccountError } from "../../../src/kilocode/account/uts"
 
@@ -69,6 +68,9 @@ test("account data directory follows each supported platform store", () => {
   expect(normalize(accountLocation("win32", { XDG_DATA_HOME: "C:\\tests\\data" }, "C:\\tests\\home").dir)).toBe(
     "C:/tests/data/kilo-uts",
   )
+  expect(normalize(accountLocation("win32", { XDG_DATA_HOME: "C:/tests/data" }, "C:\\tests\\home").dir)).toBe(
+    "C:/tests/data/kilo-uts",
+  )
   expect(
     normalize(
       accountLocation(
@@ -91,18 +93,21 @@ test("account data directory follows each supported platform store", () => {
   expect(rejected.reason).toBe("store_prerequisite_absent")
 })
 
-test.if(process.platform === "win32")("Windows account store falls back to known LocalAppData without absolute XDG_DATA_HOME", () => {
+test.if(process.platform === "win32")("Windows account store falls back to known LocalAppData for non-local XDG_DATA_HOME values", () => {
   const env = { ...process.env }
   delete env.XDG_DATA_HOME
-  const expected = normalize(win32.join(windowsLocalAppData(), "kilo-uts"))
-  expect(normalize(accountLocation("win32", env).dir)).toBe(expected)
-  expect(normalize(accountLocation("win32", { ...env, XDG_DATA_HOME: "relative" }).dir)).toBe(expected)
+  const expected = normalize(win32.join(env.LOCALAPPDATA ?? win32.join(homedir(), "AppData", "Local"), "kilo-uts"))
+  for (const xdg of [undefined, "relative", "\\\\server\\share", "\\foo", "/c/Users/x", "\\\\?\\C:\\tests\\data"]) {
+    expect(normalize(accountLocation("win32", { ...env, XDG_DATA_HOME: xdg }).dir)).toBe(expected)
+  }
 })
 
 test.if(process.platform === "win32")("an inherited LOCALAPPDATA cannot redirect the account store", () => {
   const env = { ...process.env }
   delete env.XDG_DATA_HOME
   const trusted = accountLocation("win32", env).dir
+  const known = normalize(win32.join(env.LOCALAPPDATA ?? win32.join(homedir(), "AppData", "Local"), "kilo-uts"))
+  expect(normalize(trusted)).toBe(known)
   const injected = win32.join(homedir(), "kilo-injected-appdata")
   const module = new URL("../../../src/kilocode/account/local.ts", import.meta.url).href
   const run = (overrides: Record<string, string>) =>
@@ -117,7 +122,7 @@ test.if(process.platform === "win32")("an inherited LOCALAPPDATA cannot redirect
   const xdg = win32.join(homedir(), "kilo-xdg")
   const scoped = run({ XDG_DATA_HOME: xdg, LOCALAPPDATA: injected, KILO_TEST_HOME: injected, HOME: injected, USERPROFILE: injected })
   expect(scoped.exitCode).toBe(0)
-  expect(scoped.stdout.toString()).toBe(accountLocation("win32", { ...env, XDG_DATA_HOME: xdg }).dir)
+  expect(normalize(scoped.stdout.toString())).toBe(normalize(win32.join(xdg, "kilo-uts")))
 })
 
 for (const platform of ["macOS", "Windows"] as const) {
