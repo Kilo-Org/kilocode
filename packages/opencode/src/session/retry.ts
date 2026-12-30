@@ -38,6 +38,7 @@ const RETRYABLE_MESSAGE_PATTERNS = [
   /^timeout$|\b(?:request|response|connection|network|stream|read) (?:timeout|timed out|time out)\b/i,
   /try your request again|retry your request|resource exhausted|resource_exhausted/i,
   /\btry again (?:later|in\b)|\b(?:currently|temporarily) at capacity\b/i,
+  /no[_\s-]?available[_\s-]?channel|get[_\s-]?channel[_\s-]?failed/i, // kilocode_change - provider-native transient channel errors
 ]
 
 function cap(ms: number) {

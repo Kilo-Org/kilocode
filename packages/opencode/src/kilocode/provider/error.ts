@@ -23,14 +23,23 @@ const terminal = z.looseObject({
 // Envelope-less chat-completions wrapper; checked before `bare` so a
 // nested `error` record wins over bare top-level fields and gateway
 // wrappers keep the specific inner code
-const wrapper = z.looseObject({
-  type: z.undefined().optional(),
-  error: payload,
-})
+const wrapper = z
+  .looseObject({
+    type: z.string().optional(),
+    error: payload,
+  })
+  // A typed frame only counts as an error wrapper when the nested record
+  // actually carries a code or message, so unrelated typed frames with an
+  // empty `error` field are left alone.
+  .refine((body) => body.type === undefined || body.error.code != null || !!body.error.message)
 
-// Bare error object
+// Bare error object, including provider-native shapes that carry their own
+// `type` (e.g. OpenAI-compatible routers returning
+// `{ type: "new_api_error", code: "get_channel_failed", message }`).
+// The nested `error` record keeps the original type so retryable() can
+// still inspect it.
 const bare = z.looseObject({
-  type: z.undefined().optional(),
+  type: z.string().optional(),
   code: z.union([z.string(), z.number(), z.null()]),
   message: z.string(),
 })
@@ -50,12 +59,13 @@ export function frame(body: unknown): Frame {
   return { ...body, error: isRecord(body.error) ? body.error : undefined }
 }
 
-const RETRYABLE = /rate.?limit|too.?many.?requests|rate increased too quickly|exhausted|overload|server|unavailable|timeout/i
+const RETRYABLE =
+  /rate.?limit|too.?many.?requests|rate increased too quickly|exhausted|overload|server|unavailable|timeout|get[_-]?channel[_-]?failed|no.?available.?channel/i
 // Keep free-form message matching narrow: Session.retryable only applied
 // rate-limit phrases to prose; the wider pattern above is for structured
 // code/type fields only
 const RETRYABLE_TEXT =
-  /rate increased too quickly|rate.?limit|too.?many.?requests|try again (?:later|in\b)|(?:currently|temporarily) at capacity|temporarily unavailable/i
+  /rate increased too quickly|rate.?limit|too.?many.?requests|try again (?:later|in\b)|(?:currently|temporarily) at capacity|temporarily unavailable|no available channel/i
 
 // Must stay at least as permissive as the Session.retryable heuristics that
 // applied when these frames still surfaced as NamedError.Unknown, or

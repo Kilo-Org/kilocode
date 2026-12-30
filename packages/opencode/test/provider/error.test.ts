@@ -21,4 +21,38 @@ describe("provider stream errors", () => {
         responseBody: JSON.stringify({ type: "error", error: { message } }),
       })
   })
+
+  test("retries provider-native get_channel_failed errors without the error envelope", () => {
+    const body = {
+      message: "No available channel for model claude-opus-5-5 under group auto (retry) (request id: abc)",
+      type: "new_api_error",
+      param: "",
+      code: "get_channel_failed",
+    }
+    expect(ProviderError.parseStreamError(body)).toEqual({
+      type: "api_error",
+      message: body.message,
+      isRetryable: true,
+      responseBody: JSON.stringify(body),
+    })
+    // Same shape nested under an `error` record.
+    expect(ProviderError.parseStreamError({ type: "new_api_error", error: body })).toMatchObject({
+      type: "api_error",
+      message: body.message,
+      isRetryable: true,
+    })
+  })
+
+  test("surfaces other provider-native errors with their message, not retryable by default", () => {
+    const body = { message: "model not found", type: "new_api_error", code: "model_not_found" }
+    expect(ProviderError.parseStreamError(body)).toMatchObject({
+      type: "api_error",
+      message: "model not found",
+      isRetryable: false,
+    })
+  })
+
+  test("leaves typed frames with an empty error record alone", () => {
+    expect(ProviderError.parseStreamError({ type: "response.created", error: {} })).toBeUndefined()
+  })
 })
