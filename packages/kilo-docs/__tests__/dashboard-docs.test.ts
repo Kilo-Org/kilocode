@@ -75,7 +75,7 @@ describe("dashboard organization overview documentation", () => {
     const page = read()
 
     expect(page).toContain(
-      "- **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, Slack, Linear, and DoltHub for organization workflows, plus Discord when installed.",
+      "- **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, Slack, Linear, and DoltHub for organization workflows, plus existing Discord connections.",
     )
   })
 
@@ -261,7 +261,7 @@ describe("team analytics usage documentation", () => {
     expect(costControls).toContain("selected scope and time period (today, yesterday, past week, month, or year)")
     expect(costControls).toContain("broken down by features, models, projects, and users")
     expect(costControls).toContain(
-      "**Owners**, **Admins**, and **Billing Managers** can view per-user usage data",
+      "**Owners** and **Billing Managers** can view per-user usage data",
     )
     expect(costControls).not.toContain("past week, month, year, or all time")
     expect(costControls).not.toContain("broken down by day, by model and day, or by project")

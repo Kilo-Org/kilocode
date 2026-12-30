@@ -278,7 +278,7 @@ The **Usage** page of the organization dashboard provides:
 
 - Cost, requests, average cost per request, tokens, and active users for the selected scope and time period (today, yesterday, past week, month, or year)
 - Usage broken down by features, models, projects, and users, plus a trends chart, a detailed usage table with CSV export, and a by-project view
-- Per-user attribution — individual usage statistics visible to Owners, Admins, and Billing Managers
+- Per-user attribution — individual usage statistics visible to Owners and Billing Managers
 
 This gives administrators visibility into which team members, models, and projects are driving the majority of spend.
 
@@ -288,7 +288,7 @@ Sign in with ChatGPT requests are included. Filter **Usage → Provider → `ope
 
 ### Administrative permissions
 
-**Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs; **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Owners**, **Admins**, and **Billing Managers** can view per-user usage data.
+**Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs; **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Owners** and **Billing Managers** can view per-user usage data.
 
 ---
 

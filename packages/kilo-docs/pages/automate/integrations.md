@@ -5,7 +5,7 @@ description: "Overview of Kilo Code integrations"
 
 # Kilo Code Integrations
 
-Kilo Integrations lets you connect GitHub or GitLab for repository workflows and DoltHub for Dolt-versioned data. Once connected, Kilo can access authorized resources securely, enabling features like **Code Reviews**, **Cloud Agents**, **Kilo Deploy**, and data workflows through **Kilo Connect**.
+Kilo Integrations lets you connect GitHub, GitLab, and Bitbucket Cloud for repository workflows, Slack and Linear for chat and issue workflows, and DoltHub for Dolt-versioned data. Existing Discord connections remain visible, but Discord is not available for new installations. Once connected, Kilo can access authorized resources securely, enabling features like **Code Reviews**, **Cloud Agents**, **Kilo Deploy**, and data workflows through **Kilo Connect**.
 
 ## Supported Platforms
 
@@ -13,13 +13,17 @@ Kilo Integrations lets you connect GitHub or GitLab for repository workflows and
 |---|---|---|
 | GitHub | GitHub App | [GitHub Setup](#connecting-github) |
 | GitLab | OAuth or PAT | [GitLab Setup](#connecting-gitlab) |
+| Bitbucket Cloud | Workspace Access Token or OAuth | [Bitbucket Setup](#bitbucket) |
+| Slack | Slack OAuth | [Slack Setup](/docs/code-with-ai/platforms/slack#setup) |
+| Linear | Linear OAuth | [Linear Setup](/docs/code-with-ai/platforms/linear#setup) |
 | DoltHub | OAuth | [DoltHub Setup](#connecting-dolthub) |
+| Discord | Existing connections only | Not available for new installations; existing connections remain visible |
 
 ## What You Can Do With Integrations
 
-- **Connect GitHub, GitLab, or DoltHub to Kilo Code** in a few clicks
+- **Connect GitHub, GitLab, Bitbucket Cloud, Slack, Linear, or DoltHub to Kilo Code** in a few clicks
 - **Enable advanced features** like Cloud Agents, Code Reviews, and Kilo Deploy
-- **Authorize GitHub or GitLab repository access** so Kilo can analyze and work with your code
+- **Authorize GitHub, GitLab, or Bitbucket repository access** so Kilo can analyze and work with your code
 - **Query Dolt-versioned data** and authorize DoltHub access for Gas Town Wasteland
 
 ## Prerequisites
