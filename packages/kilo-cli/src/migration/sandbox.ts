@@ -166,13 +166,16 @@ async function copyFolder(from: string, to: string, tally: Tally, keep: (file: s
       continue
     }
     const bytes = await readFile(source)
-    const existing = await readFile(path.join(to, entry.name)).catch(() => undefined)
+    const target = path.join(to, entry.name)
+    const existing = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
     if (existing === undefined) {
-      await writeAtomic(path.join(to, entry.name), bytes)
+      await writeAtomic(target, bytes)
       tally.converted++
       continue
     }
-    if (existing.equals(bytes)) tally.converted++
+    if ((await readFile(target)).equals(bytes)) tally.converted++
     else {
       tally.kept.count++
       keep(source)

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { MigrationSandbox } from "../src/migration/sandbox"
 import { cleanup, machine, sandboxPolicy, sha256 } from "./lib/v1-machine"
@@ -88,6 +88,20 @@ test("running it again changes nothing and reports the same, and a setting v2 al
   expect(second).toEqual(first)
   expect(await tree(MigrationSandbox.v2Root(box.paths))).toEqual(copied)
   expect(JSON.parse(await readFile(own, "utf8"))).toMatchObject({ mode: "allow", version: 9 })
+})
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an unreadable preference stays intact", async () => {
+  const box = await machine()
+  await settings(path.dirname(box.paths.state), [])
+  const own = path.join(MigrationSandbox.v2Root(box.paths), "preference", `${sha256(work)}.json`)
+  await mkdir(path.dirname(own), { recursive: true })
+  await writeFile(own, "true", { mode: 0 })
+  try {
+    await expect(MigrationSandbox.convert(box.paths, [])).rejects.toMatchObject({ code: "EACCES" })
+  } finally {
+    await chmod(own, 0o600)
+  }
+  expect(await readFile(own, "utf8")).toBe("true")
 })
 
 test("v1's fallback folder wins once it exists, and the folder v1 wasn't using is named, not copied", async () => {
