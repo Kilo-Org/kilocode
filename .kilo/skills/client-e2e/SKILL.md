@@ -43,11 +43,14 @@ env -u DISPLAY bun run e2e:vscode -- --artifacts /tmp/kilo-vscode-matrix < /dev/
 
 ## Discover scenarios and select
 
-The shared catalog has 106 Bash cases and an 11-case zsh selection (`SHELL`, `BIN-04-`, `CFG-16-`, `RL-01-`). `--list` never needs Docker or a build:
+The shared catalog has 106 Bash cases and an 11-case shell selection (`SHELL`, `BIN-04-`, `CFG-16-`, `RL-01-`). CLI/TUI supports it for bash, zsh, sh, dash and ksh; JetBrains supports `--zsh`. `--list` never needs Docker or a build:
 
 ```bash
 bun run e2e:cli -- --list
 bun run e2e:cli -- --list --zsh
+bun run e2e:cli -- --list --sh
+bun run e2e:cli -- --list --dash
+bun run e2e:cli -- --list --ksh
 bun run e2e:vscode -- --list
 bun run e2e:jetbrains -- --list
 bun run e2e:jetbrains -- --list --zsh
@@ -56,7 +59,7 @@ bun run e2e:jetbrains -- --list --zsh
 - **Selectors:** exact scenario ID (`BIN-01-neutral`), group name (`CFG`, `BIN`, `TOOL`, `SHELL`, `KEYS`, `MCP`, `CUSTOM`, `CUSTOMER`, `RELOAD`), or an ID prefix ending in `-` (`CFG-16-`). CLI/TUI and VS Code split comma-separated values as well as space-separated tokens; JetBrains requires separate space-separated tokens (`CFG,BIN` is rejected with exit `2`). Use `--` before selectors when mixing with options.
 - **`--list` output:** CLI/TUI and JetBrains print matching scenario IDs; VS Code prints `id`, `group`, and `title` rows.
 - **Unknown selectors or empty selector tokens** fail with exit `2` before any Docker or build work; with no selectors the default catalog runs.
-- **`--zsh`** is supported by CLI/TUI and JetBrains. With no selectors it selects the 11-case zsh group; pass explicit selectors after `--` to override.
+- **`--zsh`** is supported by CLI/TUI and JetBrains; CLI/TUI also accepts **`--sh`**, **`--dash`** and **`--ksh`**. With no selectors each selects the 11-case shell group for that interpreter; pass explicit selectors after `--` to override.
 - VS Code also accepts `--only <selectors>` or `KILO_MANAGED_POLICY_E2E_ONLY`.
 
 ## Flags and environment
@@ -68,6 +71,7 @@ bun run e2e:jetbrains -- --list --zsh
 | `--artifacts <dir>` | all | Output root or directory (override default; per-client layout below) |
 | `--platform <target>` | all | Override Docker/build target: CLI/TUI accepts `linux/arm64`, `linux/amd64`, `linux-arm64`, `linux-x64`, `amd64`, `arm64`, `x64`; VS Code accepts `linux/arm64`, `linux/amd64`, `linux/x64`, `amd64`, `arm64`, `x64`; JetBrains accepts only `linux/arm64` or `linux/amd64` |
 | `--zsh` | CLI/TUI, JetBrains | Run the zsh selection |
+| `--sh`, `--dash`, `--ksh` | CLI/TUI | Run the shell selection with that interpreter |
 | `--only <selectors>` | VS Code | Comma-separated selectors (may be repeated) |
 | `--native` | VS Code | Legacy host-display runner instead of Docker |
 | `--accept-consent` | JetBrains | Run the allowlisted first-run consent bootstrap |

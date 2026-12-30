@@ -118,12 +118,14 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         sessions = KiloSessionService(project, coroutines.scope, rpc)
         controller = WorktreeSessionListController(sessions, DIR, coroutines.scope)
         manager = FakeManager()
+        edt { service<PendingWorktreePrompt>().loadState(PendingWorktreePrompt.State()) }
         // Most tests inspect the session list, so the shared panel starts from a stored "visible".
         panel = view(stored = true)
     }
 
     override fun tearDown() {
         try {
+            edt { service<PendingWorktreePrompt>().loadState(PendingWorktreePrompt.State()) }
             TestDialogManager.setTestDialog(TestDialog.DEFAULT)
             coroutines.close(::pump)
         } finally {
@@ -147,6 +149,20 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
             load = load,
             save = { saves += it },
         )
+    }
+
+    fun `test showing a panel retries startup that began while hidden`() {
+        edt { service<PendingWorktreePrompt>().put(DIR, DIR, PendingPrompt("initial prompt")) }
+        val view = view()
+        edt {
+            assertEquals(1, manager.starts)
+            val shown = WorktreeSessionEditorPanel::class.java.getDeclaredMethod("onShown").apply { isAccessible = true }
+            shown.invoke(view)
+        }
+        edt {
+            assertEquals(1, manager.starts)
+            assertEquals(1, manager.retries)
+        }
     }
 
     fun `test panel builds splitter toolbar list and right component`() {
@@ -1232,6 +1248,8 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         moveHost = { id, dir, surface -> moves += Triple(id, dir, surface) },
     ) {
         var newCount = 0
+        var starts = 0
+        var retries = 0
         var pending = false
         var kinds = emptyMap<String, SessionActivityKind>()
         var live = emptyMap<String, String>()
@@ -1248,6 +1266,14 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         var baseValue = false
 
         override fun base(): Boolean = baseValue
+
+        override fun start() {
+            starts++
+        }
+
+        override fun retryStartIfNeeded() {
+            retries++
+        }
 
         override fun hasPendingNew(): Boolean = pending
 

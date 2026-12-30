@@ -45,6 +45,8 @@ Local history actions also let you rename, export, or delete a session. Cloud hi
 
 Cloud history requires a signed-in Kilo account with access to the sessions. If you are working in an organization, authorize the selected organization when prompted. Cloud sessions load in pages grouped by date. Select **Load more** to fetch the next page.
 
+Organizations can enable the **Hide session costs** client configuration policy to hide dollar amounts in sessions. This is a presentation control; metering and raw usage data are unchanged. See [Groups](/docs/collaborate/enterprise/groups) for organization policy configuration.
+
 If a Cloud page fails to load, Kilo shows the failure in the list and keeps any rows already loaded. Temporary failures show **Retry**, which retries the page without discarding the loaded rows. Other failures show an actionable message for the specific cause: sign in to Kilo, reconnect your account or reauthorize the organization, authorize the selected organization, update Kilo for cloud sessions in this mode, note that the account lacks permission to view them, update Kilo or contact support for invalid data, or note that the session is no longer available. Changing accounts, connections, or workspaces reloads the Cloud list and rechecks the repository filter.
 
 ### Preview and import cloud sessions in VS Code

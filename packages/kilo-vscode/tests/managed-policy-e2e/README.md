@@ -33,7 +33,7 @@ The legacy native host runner (uses `DISPLAY`, `@vscode/test-electron`, and the 
 bun run e2e:vscode -- --native BIN-01-neutral
 ```
 
-Selectors match exact scenario IDs, groups, or ID prefixes ending in `-`. Unknown selectors, flags, or platforms fail with exit code `2` before Docker starts. The runner uses the shared 106-case Bash catalog (the 11-case zsh group is used by CLI/TUI and JetBrains).
+Selectors match exact scenario IDs, groups, or ID prefixes ending in `-`. Unknown selectors, flags, or platforms fail with exit code `2` before Docker starts. The runner uses the shared 106-case Bash catalog (the 11-case zsh group is used by CLI/TUI and JetBrains) plus three VS Code-only `HIST` authorized-history scenarios (109 cases total). The `HIST` scenarios drive the real Core `session.cloudVisibility` decision through the loopback fixture's scoped UTS Cloud-history endpoints; `CFG-24` and `RL-01` remain the regression controls in the same packaged lab.
 
 ## Flags and environment
 

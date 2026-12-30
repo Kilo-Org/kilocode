@@ -55,6 +55,9 @@ import ai.kilocode.rpc.dto.PartSourceTextDto
 import ai.kilocode.rpc.dto.ToolApprovalDto
 import ai.kilocode.rpc.dto.ManagedPermissionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
+import ai.kilocode.rpc.dto.PermissionApprovalCapabilitiesDto
+import ai.kilocode.rpc.dto.PermissionApprovalDto
+import ai.kilocode.rpc.dto.PermissionApprovalRevalidationDto
 import ai.kilocode.rpc.dto.PermissionFileDiffDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 import ai.kilocode.rpc.dto.PermissionRequestDto
@@ -1626,6 +1629,7 @@ object KiloCliDataParser {
         val managed = obj["managed"]?.takeUnless { it is JsonNull }?.let {
             ManagedPermissionDto((it.obj()?.get("revision") as? JsonPrimitive)?.longOrNull)
         }
+        val approval = parsePermissionApproval(obj["approval"])
         val metaObj = obj["metadata"].obj()
         val meta = metaObj?.entries?.mapNotNull { (key, value) ->
             val text = value.scalar() ?: return@mapNotNull null
@@ -1633,7 +1637,13 @@ object KiloCliDataParser {
         }?.toMap() ?: emptyMap()
         val path = metaObj.path()
         val diffs = metaObj.permissionDiffs(path)
-        val persist = managed == null && meta["disableAlways"] != "true"
+        val persist = when {
+            approval != null ->
+                approval.provenance in APPROVAL_PROVENANCES &&
+                    approval.capabilities.always &&
+                    meta["disableAlways"] != "true"
+            else -> managed == null && meta["disableAlways"] != "true"
+        }
         val always = obj["always"].arr()?.takeIf { persist }.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
         val rawRules = if (persist) metaObj.ruleDecisions() else emptyList()
         val rules = rawRules.map { it.pattern }
@@ -1653,6 +1663,7 @@ object KiloCliDataParser {
             fileDiffs = diffs,
             skillCommands = metaObj.skillCommands(),
             managed = managed,
+            approval = approval,
         )
     }
 
@@ -2133,6 +2144,25 @@ private fun JsonObject?.path(): String? {
 private fun JsonObject?.skillCommands(): List<String> {
     if (this == null) return emptyList()
     return this["commands"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+}
+
+private val APPROVAL_PROVENANCES = setOf("organization_policy", "organization_manual", "local")
+
+private fun parsePermissionApproval(raw: JsonElement?): PermissionApprovalDto? {
+    if (raw == null || raw is JsonNull) return null
+    val obj = raw.obj() ?: return PermissionApprovalDto()
+    val caps = obj["capabilities"].obj()
+    val revalidation = obj["revalidation"]?.takeUnless { it is JsonNull }?.obj()?.let {
+        PermissionApprovalRevalidationDto((it["revision"] as? JsonPrimitive)?.longOrNull)
+    }
+    return PermissionApprovalDto(
+        provenance = (obj["provenance"] as? JsonPrimitive)?.contentOrNull ?: "",
+        capabilities = PermissionApprovalCapabilitiesDto(
+            always = (caps?.get("always") as? JsonPrimitive)?.booleanOrNull ?: false,
+            automatic = (caps?.get("automatic") as? JsonPrimitive)?.booleanOrNull ?: false,
+        ),
+        revalidation = revalidation,
+    )
 }
 
 private fun JsonObject?.ruleDecisions(): List<PermissionRuleDecisionDto> {

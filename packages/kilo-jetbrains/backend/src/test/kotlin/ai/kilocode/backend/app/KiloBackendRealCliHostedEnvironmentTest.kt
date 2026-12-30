@@ -3,12 +3,15 @@ package ai.kilocode.backend.app
 import ai.kilocode.backend.cli.CliDownload
 import ai.kilocode.backend.cli.CliServer
 import ai.kilocode.backend.rpc.KiloHostedRpcApiImpl
+import ai.kilocode.backend.rpc.KiloSessionRpcApiImpl
 import ai.kilocode.backend.testing.TestLog
 import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
+import ai.kilocode.rpc.dto.HostedIDs
 import ai.kilocode.rpc.dto.HostedRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentSelectionDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
@@ -258,6 +261,157 @@ class KiloBackendRealCliHostedEnvironmentTest {
         assertFalsePort(cli.port)
     }
 
+    @Test
+    fun `hosted session visibility consumes Core policy decisions across scope changes and expiry`() {
+        assumeTrue(
+            System.getenv("KILO_E2E_REAL_CLI") != null,
+            "set KILO_E2E_REAL_CLI=1 to run the real-CLI hosted visibility end-to-end proof",
+        )
+
+        val repo = repoRoot()
+        val bun = findBun()
+        val root = Files.createTempDirectory("kilo-e2e-visibility").toFile()
+        val home = File(root, "home").apply { mkdirs() }
+        val workspace = File(root, "workspace").apply { mkdirs() }
+        val log = TestLog()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val password = "e2e-${UUID.randomUUID()}"
+        val standIn = StandIn()
+        val cli = CliProcess(password)
+        var service: KiloBackendAppService? = null
+        var leftover = emptyList<Long>()
+
+        fun note(text: String) {
+            println("[e2e-visibility] $text")
+        }
+
+        try {
+            ProcessBuilder("git", "init", "-q", workspace.absolutePath).start().waitFor(30, TimeUnit.SECONDS)
+            standIn.start()
+            note("loopback stand-in origin=${standIn.origin}")
+
+            val env = cliEnv(root, home, standIn.origin)
+            seedManagedAccount(bun, repo, root, env)
+            cli.start(repo, bun, env)
+
+            val svc = KiloBackendAppService.create(scope, FixedCliServer(cli.port, password), log)
+            service = svc
+            val api = KiloSessionRpcApiImpl(appOverride = svc, log = log)
+            val orgSession = HostedIDs.session("kilo-cloud", Environment.WORKSPACE, Environment.SESSION)
+            val personalSession = HostedIDs.session("kilo-cloud", Environment.WORKSPACE, Environment.PERSONAL_SESSION)
+
+            runBlocking {
+                svc.connect()
+                awaitReady(svc, APP_READY_TIMEOUT_MS, log)
+                assertNotNull(svc.setOrganization(Account.ORG_A))
+                awaitReady(svc, APP_READY_TIMEOUT_MS, log)
+
+                standIn.setPolicy("permissive")
+                val now = System.currentTimeMillis()
+                val permitted = api.visibility(orgSession, "/hosted")
+                assertEquals(SessionVisibilityStatusDto.VISIBLE, permitted.status)
+                assertNotNull(permitted.expiresAt)
+                assertTrue(permitted.expiresAt!! > now && permitted.expiresAt!! <= now + 61_000)
+                assertTrue(standIn.hostedSessionReads.any { it == "/kilo/session/${Environment.SESSION} org=${Account.ORG_A}" })
+                note("permitted organization-hosted visibility=${permitted.status} expiresAt=${permitted.expiresAt}")
+
+                svc.hosted.retain(orgSession, Account.ORG_A)
+                val messages = svc.hosted.messages(orgSession, Account.ORG_A)
+                val assistant = messages.firstOrNull { it.info.role == "assistant" }
+                assertNotNull(assistant, "hosted transcript must expose the assistant message: $messages")
+                assertEquals(1.25, assistant.info.cost)
+                assertEquals(300L, assistant.info.tokens?.input)
+                assertEquals(200L, assistant.info.tokens?.cacheRead)
+                note("hosted history assistant cost=${assistant.info.cost} tokens=${assistant.info.tokens?.input}/${assistant.info.tokens?.cacheRead}")
+
+                standIn.setPolicy("hidden")
+                reloadPolicy(cli.port, password, workspace)
+                val restricted = api.visibility(orgSession, "/hosted")
+                assertEquals(SessionVisibilityStatusDto.RESTRICTED, restricted.status)
+                assertNull(restricted.expiresAt)
+                assertEquals(1.25, svc.hosted.messages(orgSession, Account.ORG_A).first { it.info.role == "assistant" }.info.cost)
+                note("restricted organization-hosted visibility=${restricted.status} raw payload unchanged")
+
+                standIn.setPolicy("permissive")
+                reloadPolicy(cli.port, password, workspace)
+                assertEquals(SessionVisibilityStatusDto.VISIBLE, api.visibility(orgSession, "/hosted").status)
+
+                assertNotNull(svc.setOrganization(null))
+                awaitReady(svc, APP_READY_TIMEOUT_MS, log)
+                val personalNow = System.currentTimeMillis()
+                val personal = api.visibility(personalSession, "/hosted")
+                assertEquals(SessionVisibilityStatusDto.VISIBLE, personal.status)
+                assertNotNull(personal.expiresAt)
+                assertTrue(personal.expiresAt!! > personalNow && personal.expiresAt!! <= personalNow + 61_000)
+                assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, api.visibility(orgSession, "/hosted").status)
+                note("personal scope: personal=${personal.status} org=${api.visibility(orgSession, "/hosted").status}")
+
+                assertNotNull(svc.setOrganization(Account.ORG_B))
+                awaitReady(svc, APP_READY_TIMEOUT_MS, log)
+                assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, api.visibility(orgSession, "/hosted").status)
+                assertEquals(SessionVisibilityStatusDto.VISIBLE, api.visibility(personalSession, "/hosted").status)
+                note("second organization scope re-evaluated hosted visibility")
+
+                assertNotNull(svc.setOrganization(Account.ORG_A))
+                awaitReady(svc, APP_READY_TIMEOUT_MS, log)
+                standIn.setPolicy("hidden")
+                reloadPolicy(cli.port, password, workspace)
+                assertEquals(SessionVisibilityStatusDto.RESTRICTED, api.visibility(orgSession, "/hosted").status)
+                standIn.setPolicy("permissive")
+                reloadPolicy(cli.port, password, workspace)
+                assertEquals(SessionVisibilityStatusDto.VISIBLE, api.visibility(orgSession, "/hosted").status)
+                note("switching back to the first organization re-evaluated hosted visibility")
+
+                standIn.setPolicy("brief")
+                reloadPolicy(cli.port, password, workspace)
+                val briefNow = System.currentTimeMillis()
+                val brief = api.visibility(orgSession, "/hosted")
+                assertEquals(SessionVisibilityStatusDto.VISIBLE, brief.status)
+                assertNotNull(brief.expiresAt)
+                assertTrue(brief.expiresAt!! > briefNow && brief.expiresAt!! <= briefNow + 4_000)
+                standIn.setPolicy("fail")
+                Thread.sleep((brief.expiresAt!! - System.currentTimeMillis() + 1_500).coerceAtLeast(0))
+                assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, api.visibility(orgSession, "/hosted").status)
+                standIn.setPolicy("permissive")
+                reloadPolicy(cli.port, password, workspace)
+                assertEquals(SessionVisibilityStatusDto.VISIBLE, api.visibility(orgSession, "/hosted").status)
+                note("brief policy expired into unavailable and recovered on the next lookup")
+            }
+        } finally {
+            runCatching { service?.shutdownForUnload() }
+            scope.cancel()
+            leftover = cli.stop()
+            standIn.stop()
+            println("[e2e-visibility] === evidence ===")
+            println("[e2e-visibility] hosted reads: ${standIn.hostedSessionReads.toList()}")
+            println("[e2e-visibility] token mints: ${standIn.mints.toList()}")
+            println("[e2e-visibility] === end evidence ===")
+            root.deleteRecursively()
+        }
+
+        assertTrue(leftover.isNotEmpty(), "the CLI process tree was not recorded for teardown")
+        val alive = leftover.filter { handle -> ProcessHandle.of(handle).map { it.isAlive }.orElse(false) }
+        assertTrue(alive.isEmpty(), "the spawned CLI tree outlived the test: $alive")
+        assertFalsePort(cli.port)
+    }
+
+    private fun reloadPolicy(port: Int, password: String, workspace: File) {
+        val credentials = "kilo:$password".toByteArray().let { Base64.getEncoder().encodeToString(it) }
+        val connection = java.net.URI("http://127.0.0.1:$port/instance/reload")
+            .toURL().openConnection() as java.net.HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 10_000
+        connection.setRequestProperty("Authorization", "Basic $credentials")
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("x-kilo-directory", workspace.absolutePath)
+        connection.outputStream.use { it.write("{}".toByteArray()) }
+        val code = connection.responseCode
+        connection.disconnect()
+        assertEquals(200, code, "instance reload must succeed before visibility is re-read")
+    }
+
     private suspend fun awaitReady(service: KiloBackendAppService, timeoutMs: Long, log: TestLog): KiloAppState.Ready {
         val state = withTimeoutOrNull(timeoutMs) {
             service.appState.first {
@@ -305,7 +459,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
         env["XDG_CONFIG_HOME"] = File(root, "config").apply { mkdirs() }.absolutePath
         env["XDG_CACHE_HOME"] = File(root, "cache").apply { mkdirs() }.absolutePath
         env["XDG_STATE_HOME"] = File(root, "state").apply { mkdirs() }.absolutePath
-        env["KILO_TEST_HOME"] = home.absolutePath
+        env["USERPROFILE"] = home.absolutePath
         env["KILO_DB"] = File(root, "kilo.sqlite").absolutePath
         env["KILO_CLI_UTS_ENVIRONMENT"] = "development"
         env["KILO_CLI_UTS_DEV_ISSUER"] = origin
@@ -482,13 +636,24 @@ class KiloBackendRealCliHostedEnvironmentTest {
             Thread(runnable, "kilo-e2e-env-standin").apply { isDaemon = true }
         }
         private val tokens = ConcurrentHashMap<String, Claim>()
+        private val streams = ConcurrentHashMap.newKeySet<HttpExchange>()
+        @Volatile private var stopped = false
         val cloudCalls = CopyOnWriteArrayList<CloudCall>()
         val mints = CopyOnWriteArrayList<String>()
+        val hostedSessionReads = CopyOnWriteArrayList<String>()
         @Volatile var environmentFailure: String? = null
         @Volatile var createFailure: String? = null
+        @Volatile var policyMode: String = "permissive"
+        @Volatile var policyGeneration: Int = 0
         var origin: String = ""
 
+        fun setPolicy(mode: String) {
+            policyMode = mode
+            policyGeneration++
+        }
+
         fun start() {
+            stopped = false
             val created = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             created.executor = pool
             created.createContext("/", ::handle)
@@ -498,6 +663,9 @@ class KiloBackendRealCliHostedEnvironmentTest {
         }
 
         fun stop() {
+            stopped = true
+            streams.forEach { runCatching { it.close() } }
+            streams.clear()
             server?.stop(0)
             server = null
             pool.shutdownNow()
@@ -560,11 +728,19 @@ class KiloBackendRealCliHostedEnvironmentTest {
             if (method == "GET" && path.startsWith("/api/organizations/") && path.endsWith("/policy/permission")) {
                 val organization = path.removePrefix("/api/organizations/").removeSuffix("/policy/permission")
                 if (claim?.scope != POLICY_SCOPE || claim.org != organization) return json(exchange, 403, """{"error":"forbidden"}""")
+                val mode = policyMode
+                if (mode == "fail") return json(exchange, 503, """{"error":"policy_unavailable"}""")
+                val body = if (mode == "hidden") {
+                    """{"client_configuration":{"hide_session_dollar_values":true}}"""
+                } else {
+                    "{}"
+                }
+                val maxAge = if (mode == "brief") 3 else 60
                 return json(
                     exchange, 200,
-                    """{"schema_version":2,"organization_id":"$organization","revision":1,"max_age_seconds":60,""" +
-                        """"managed":true,"policy":{}}""",
-                    mapOf("etag" to "\"managed-e2e\""),
+                    """{"schema_version":2,"organization_id":"$organization","revision":${policyGeneration + 1},""" +
+                        """"max_age_seconds":$maxAge,"managed":true,"policy":$body}""",
+                    mapOf("etag" to "\"managed-e2e-$policyGeneration-$mode\""),
                 )
             }
             if (method == "POST" && path == "/introspect") {
@@ -573,7 +749,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 return json(
                     exchange, 200,
                     """{"active":true,"iss":"${origin}","sub":"${Account.SUBJECT}","sid":"${Account.SID}",""" +
-                        """"client_id":"kilo-cli","token_type":"refresh_token","scope":"$PROFILE_SCOPE",""" +
+                        """"client_id":"kilo-cli","token_type":"refresh_token","scope":"$PROFILE_SCOPE $READ_SCOPE $WRITE_SCOPE",""" +
                         """"exp":${epoch()}}""",
                 )
             }
@@ -594,6 +770,27 @@ class KiloBackendRealCliHostedEnvironmentTest {
                         """"issued_tokens":[{"access_token":"$access","expires_in":600,"token_type":"Bearer",""" +
                         """"scope":"$scope","audience":"$audience"}]}""",
                 )
+            }
+            if (path == "/kilo/session/${Environment.SESSION}" || path == "/kilo/session/${Environment.SESSION}/message" ||
+                path == "/kilo/session/${Environment.PERSONAL_SESSION}" || path == "/kilo/session/${Environment.PERSONAL_SESSION}/message"
+            ) {
+                if (method != "GET") return json(exchange, 405, """{"error":"method_not_allowed"}""")
+                if (claim == null) return json(exchange, 401, """{"error":"unauthorized"}""")
+                if (claim.org != orgHeader) return json(exchange, 403, """{"error":"organization_mismatch"}""")
+                if (claim.scope != READ_SCOPE) return json(exchange, 403, """{"error":"forbidden"}""")
+                val native = if (path.contains(Environment.PERSONAL_SESSION)) Environment.PERSONAL_SESSION else Environment.SESSION
+                val tenant = if (native == Environment.SESSION) Account.ORG_A else null
+                hostedSessionReads.add("$path org=${claim.org ?: "personal"}")
+                if (claim.org != tenant) return json(exchange, 404, """{"error":"KILO_SESSION_NOT_FOUND"}""")
+                if (path.endsWith("/message")) return json(exchange, 200, TRANSCRIPT_COST)
+                return json(exchange, 200, sessionInfo(native))
+            }
+            if (method == "GET" && path == "/kilo/session/status") {
+                if (claim == null) return json(exchange, 401, """{"error":"unauthorized"}""")
+                return json(exchange, 200, """{"${Environment.SESSION}":{"type":"idle"}}""")
+            }
+            if (method == "GET" && (path == "/kilo/event" || path == "/kilo/cloud-agent/event")) {
+                return stream(exchange, path)
             }
             if (!path.startsWith("/trpc/")) return json(exchange, 404, """{"error":"not_found"}""")
             if (claim == null) return json(exchange, 401, """{"error":"unauthorized"}""")
@@ -639,10 +836,29 @@ class KiloBackendRealCliHostedEnvironmentTest {
                             """"replayed":false}}}""",
                     )
                 }
-                "listHostedWorkspaces" -> json(exchange, 200, """{"result":{"data":{"items":[],"nextCursor":null}}}""")
+                "listHostedWorkspaces" -> json(
+                    exchange, 200,
+                    """{"result":{"data":{"items":[${workspaceSummary()}],"nextCursor":null}}}""",
+                )
+                "getHostedWorkspace" -> json(exchange, 200, """{"result":{"data":${workspaceSummary()}}}""")
                 else -> json(exchange, 404, """{"error":"not_found"}""")
             }
         }
+
+        private fun workspaceSummary(): String =
+            """{"workspaceId":"${Environment.WORKSPACE}","userId":"user_e2e","organizationId":"${Account.ORG_A}",""" +
+                """"name":"Hosted E2E","repositoryProvider":"github","gitUrl":"https://example.invalid/e2e",""" +
+                """"gitBranch":"main","profileId":null,"deletionState":"active","created":100,""" +
+                """"updated":200,"lastActivity":200,"nextSessionCursor":null,"sessions":[""" +
+                """{"kiloSessionId":"${Environment.SESSION}","cloudAgentSessionId":"ca_${Environment.SESSION}",""" +
+                """"workspaceId":"${Environment.WORKSPACE}","userId":"user_e2e","organizationId":"${Account.ORG_A}",""" +
+                """"title":"Hosted E2E","gitUrl":null,"gitBranch":null,"profileId":null,""" +
+                """"createdOnPlatform":"kilo-cli","created":100,"updated":200}]}"""
+
+        private fun sessionInfo(id: String): String =
+            """{"id":"$id","slug":"$id","projectID":"cloud-agent",""" +
+                """"directory":"/cloud-agent/sessions/$id","title":"Hosted E2E","version":"cloud-agent",""" +
+                """"time":{"created":100,"updated":200}}"""
 
         private fun mint(scope: String, organization: String?, audience: String): String {
             val header = base64("""{"alg":"none","typ":"JWT"}""")
@@ -676,6 +892,31 @@ class KiloBackendRealCliHostedEnvironmentTest {
         private fun header(exchange: HttpExchange, name: String): String? =
             exchange.requestHeaders.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
 
+        private fun stream(exchange: HttpExchange, path: String) {
+            exchange.responseHeaders.add("content-type", "text/event-stream")
+            exchange.responseHeaders.add("cache-control", "no-cache, no-transform")
+            exchange.sendResponseHeaders(200, 0)
+            streams.add(exchange)
+            try {
+                val out = exchange.responseBody
+                out.write(": $path open\n\n".toByteArray())
+                if (path == "/kilo/event") out.write("data: ${Environment.FENCE}\n\n".toByteArray())
+                out.flush()
+                while (!stopped) {
+                    Thread.sleep(200)
+                    out.write(": $path keep-alive\n\n".toByteArray())
+                    out.flush()
+                }
+            } catch (err: java.io.IOException) {
+                if (!stopped) hostedSessionReads.add("sse closed: ${err.javaClass.simpleName}")
+            } catch (err: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                streams.remove(exchange)
+                runCatching { exchange.close() }
+            }
+        }
+
         private fun json(exchange: HttpExchange, status: Int, body: String, headers: Map<String, String> = emptyMap()) {
             headers.forEach { exchange.responseHeaders.add(it.key, it.value) }
             exchange.responseHeaders.add("content-type", "application/json")
@@ -700,6 +941,13 @@ class KiloBackendRealCliHostedEnvironmentTest {
         const val PREVIEW_ENVIRONMENT_JSON =
             """{"id":"${Environment.PREVIEW_ID}","name":"Preview environment","description":null,"configurationRevision":7,""" +
                 """"repositories":[{"platform":"github","repoFullName":"${Account.PRIMARY}"}]}"""
+        const val TRANSCRIPT_COST =
+            """[{"info":{"id":"msg_visibility_1","sessionID":"${Environment.SESSION}","role":"assistant",""" +
+                """"time":{"created":1000,"completed":2000},"agent":"code",""" +
+                """"model":{"providerID":"kilo","modelID":"kilo/standin"},"cost":1.25,""" +
+                """"tokens":{"input":300,"output":100,"reasoning":20,"cache":{"read":200,"write":50}}},"parts":[""" +
+                """{"id":"prt_visibility_1","sessionID":"${Environment.SESSION}","messageID":"msg_visibility_1",""" +
+                """"type":"text","text":"hosted history cost"}]}]"""
     }
 
     private object Account {
@@ -739,6 +987,9 @@ class KiloBackendRealCliHostedEnvironmentTest {
         const val PREVIEW_ID = "99999999-9999-4999-8999-999999999991"
         const val WORKSPACE = "worktree_55555555-5555-4555-8555-555555555555"
         const val SESSION = "ses_00000000000000000000000001"
+        const val PERSONAL_SESSION = "ses_00000000000000000000000002"
+        const val FENCE =
+            """{"payload":{"type":"kilo.native.fence","properties":{"fence":3,"generation":2,"snapshotComplete":true}}}"""
     }
 
     private fun HostedWorkspaceEnvironmentSelectionDto.revision(): JsonObject = Json.parseToJsonElement(

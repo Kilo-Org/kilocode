@@ -297,6 +297,51 @@ class KiloSessionRpcApiImplTest {
     }
 
     @Test
+    fun `visibility forwards hosted Cloud approvals, restrictions and failures`() = runBlocking(Dispatchers.Default) {
+        val log = TestLog()
+        val app = app(log)
+        ready(app)
+        val api = KiloSessionRpcApiImpl(appOverride = app, log = log)
+
+        mock.cloudVisibility = """{"status":"visible","expiresAt":1700000000000}"""
+        val visible = api.visibility("hosted:kilo-cloud:ws:sess", "/hosted")
+        assertEquals(SessionVisibilityStatusDto.VISIBLE, visible.status)
+        assertEquals(1700000000000L, visible.expiresAt)
+
+        mock.cloudVisibility = """{"status":"restricted"}"""
+        val restricted = api.visibility("hosted:kilo-cloud:ws:sess", "/hosted")
+        assertEquals(SessionVisibilityStatusDto.RESTRICTED, restricted.status)
+        assertNull(restricted.expiresAt)
+
+        mock.cloudVisibilityStatus = 503
+        val failed = api.visibility("hosted:kilo-cloud:ws:sess", "/hosted")
+        assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, failed.status)
+        assertNull(failed.expiresAt)
+
+        mock.cloudVisibilityStatus = 200
+        mock.cloudVisibility = """{"status":"visible","expiresAt":"soon"}"""
+        val malformed = api.visibility("hosted:kilo-cloud:ws:sess", "/hosted")
+        assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, malformed.status)
+        assertNull(malformed.expiresAt)
+        assertEquals(0, mock.requestCount("/session/hosted:kilo-cloud:ws:sess/visibility"))
+    }
+
+    @Test
+    fun `visibility keeps local sessions on the local route only`() = runBlocking(Dispatchers.Default) {
+        val log = TestLog()
+        val app = app(log)
+        ready(app)
+        mock.sessionVisibility = """{"status":"visible","expiresAt":1700000000000}"""
+        val api = KiloSessionRpcApiImpl(appOverride = app, log = log)
+
+        val local = api.visibility("ses_local", "/worktree")
+
+        assertEquals(SessionVisibilityStatusDto.VISIBLE, local.status)
+        assertTrue(mock.paths.any { URLDecoder.decode(it, "UTF-8").startsWith("/session/ses_local/visibility?directory=/worktree") })
+        assertNull(mock.lastCloudVisibilityPath)
+    }
+
+    @Test
     fun `delete logs deleted session id`() = runBlocking(Dispatchers.Default) {
         val log = TestLog()
         val app = app(log)

@@ -43,4 +43,30 @@ describe("team management documentation", () => {
       "Only Owners and Admins can edit routes for Enterprise organizations where Organization Auto is available",
     )
   })
+
+  it("documents the current profile navigation and member removal flow", () => {
+    expect(teamManagement).toContain(
+      "**Your Organizations**, and select **View details**",
+    )
+    expect(teamManagement).toContain("**Select Edit member** next to the member")
+    expect(teamManagement).toContain("**Click Delete**, then **Confirm**")
+    expect(teamManagement).not.toContain("**Navigate to Organization Tab**")
+    expect(teamManagement).not.toContain("Click \"Remove\" button")
+    expect(teamManagement).not.toContain("Organization tab")
+  })
+
+  it("keeps the sub-organization invite rule out of the SSO-enforced section", () => {
+    const ssoStart = teamManagement.indexOf("### SSO-Enforced Organizations")
+    const removingStart = teamManagement.indexOf("## Removing Team Members")
+    expect(ssoStart).toBeGreaterThan(-1)
+    expect(removingStart).toBeGreaterThan(ssoStart)
+    const ssoSection = teamManagement.slice(ssoStart, removingStart)
+    const inviteRule =
+      "Inviting a member to a sub-organization requires that the invitee is a current human member of the live parent organization, both when the invitation is created and when it is accepted."
+    expect(ssoSection).not.toContain(
+      "Inviting a member to a sub-organization requires",
+    )
+    expect(teamManagement).toContain(inviteRule)
+    expect(teamManagement.split(inviteRule)).toHaveLength(2)
+  })
 })

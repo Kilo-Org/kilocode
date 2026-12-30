@@ -23,7 +23,8 @@ describe("FFF scanning boundaries", () => {
 
   test("blocks broad scans and warns for home/root aliases without blocking scoped file tools", async () => {
     await using tmp = await tmpdir()
-    const home = process.env.KILO_TEST_HOME
+    const home = process.env.HOME
+    const profile = process.env.USERPROFILE
     const disabled = Flag.KILO_DISABLE_FFF
     const create = FileFinder.create
     const calls = { native: 0, walk: 0 }
@@ -36,7 +37,8 @@ describe("FFF scanning boundaries", () => {
     await fs.writeFile(path.join(project, "file.ts"), "needle\n")
     await fs.symlink(tmp.path, alias, kind)
     await fs.symlink(root, link, kind)
-    process.env.KILO_TEST_HOME = tmp.path
+    process.env.HOME = tmp.path
+    process.env.USERPROFILE = tmp.path
     FileFinder.create = () => {
       calls.native++
       return { ok: false, error: "unexpected native index" }
@@ -111,8 +113,10 @@ describe("FFF scanning boundaries", () => {
     } finally {
       FileFinder.create = create
       Flag.KILO_DISABLE_FFF = disabled
-      if (home === undefined) delete process.env.KILO_TEST_HOME
-      if (home !== undefined) process.env.KILO_TEST_HOME = home
+      if (home === undefined) delete process.env.HOME
+      else process.env.HOME = home
+      if (profile === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = profile
     }
   })
 })

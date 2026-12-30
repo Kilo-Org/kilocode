@@ -64,7 +64,8 @@ async function main() {
   process.env.XDG_CACHE_HOME = path.join(msg.root, "cache")
   process.env.XDG_CONFIG_HOME = path.join(msg.root, "config")
   process.env.XDG_STATE_HOME = path.join(msg.root, "state")
-  process.env.KILO_TEST_HOME = path.join(msg.root, "home")
+  process.env.HOME = path.join(msg.root, "home")
+  process.env.USERPROFILE = path.join(msg.root, "home")
 
   const { Path } = await import("@opencode-ai/core/global")
   const { refreshCodexAuth } = await import("../../../src/kilocode/provider/codex-refresh")

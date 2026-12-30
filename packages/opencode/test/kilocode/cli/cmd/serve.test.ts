@@ -26,7 +26,7 @@ function serve(dir: string, args: string[], extra: Record<string, string>) {
         XDG_DATA_HOME: path.join(dir, ".local/share"),
         XDG_STATE_HOME: path.join(dir, ".local/state"),
         XDG_CACHE_HOME: path.join(dir, ".cache"),
-        KILO_TEST_HOME: dir,
+        USERPROFILE: dir,
         KILO_CONFIG_CONTENT: "{}",
         KILO_DISABLE_PROJECT_CONFIG: "1",
         KILO_DISABLE_AUTOUPDATE: "1",

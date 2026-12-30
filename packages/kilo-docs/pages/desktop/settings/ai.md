@@ -44,13 +44,23 @@ To add a provider, select **Add AI Provider** and either:
 
 - **Choose a provider**. **Recommended** lists popular providers you haven't connected yet, such as **Amazon Bedrock**, **Anthropic**, **OpenAI**, **Google**, **OpenRouter**, and **Vercel**. Use **Search providers...** to find any other provider. Depending on the provider, paste its **API key**, enter the credentials it asks for (for example, AWS credentials for Amazon Bedrock), or sign in with an existing subscription. Providers that offer more than one way to connect ask you to select a login method; for example, OpenAI offers **ChatGPT Pro/Plus (browser)**. Signing in opens your browser: confirm the code shown in the dialog, or paste the authorization code back into it and select **Connect**.
 - **Add a custom provider** with **Custom provider** for any OpenAI- or Anthropic-compatible endpoint. To enable a custom AI provider, you'll need:
-    - The **Provider name**
-    - An **API format** (OpenAI Compatible, OpenAI Responses, or Anthropic Messages)
-    - The **Base URL**
-    - An optional **API key** (only needed when the endpoint requires authentication).
-    - The **Model ID(s)** the endpoint exposes. Flag whether each model supports **Reasoning** or **Images**.
+    - The **Provider name**.
+    - An **API format**: **OpenAI Compatible** (the default), **OpenAI Responses**, or **Anthropic Messages**.
+    - A **Base URL** that starts with `http://` or `https://`.
+    - An optional **API key**, only needed when the endpoint requires authentication.
+    - A **Models** list with at least one entry. Each model has a **Model ID**, a required **Context**, an optional **Max output**, and **Reasoning** and **Images** toggles; use the **Remove** action to delete a model. The **All models** toggles turn **Reasoning** or **Images** on or off for every model at once.
 
-    **Advanced settings** adds custom request headers — use `{env:MY_API_TOKEN}` in a header value to pull a secret from the environment.
+    Select **Load models from server** to query the endpoint's model list at `<Base URL>/models`, then search the results and add one or more models. The action is enabled only when the **Base URL** is a valid `http://` or `https://` URL. If loading fails, Kilo shows an actionable error with **Try again**. You can still add models by **Model ID** manually.
+
+    **Context** is required for every model before you can save. Enter a whole number from **256** to **1,048,576** tokens using digits, optional thousands separators, or a `K` suffix (`64K` equals `65,536`). A missing **Context** blocks saving, and Kilo uses the value for conversation compaction.
+
+    When you add a model, Kilo tries to detect its context window automatically from **llama.cpp** and **vLLM** servers. You can also select the detect button beside the **Context** field to retry detection. Detection shows **Context from server** with the detected value or **Context not detected** when the server doesn't report one. **Save** is disabled while detection runs. If the server connection changes, Kilo clears detected contexts and keeps values you entered manually.
+
+    **Max output** is optional. When you set it, enter a whole number from **1** to **1,048,576** tokens that is no more than half the model's **Context**. When you leave it blank, Kilo reserves a fifth of the **Context** for replies, up to **32,000** tokens.
+
+    Before saving, Kilo validates the form: the **Provider name** and an `http://` or `https://` **Base URL** are required, at least one model is required, **Model ID** values must be unique, and token limits must be whole numbers in range.
+
+    **Advanced settings** adds custom request headers. Each header requires both a name and a value, and header names must be unique (case-insensitive). Use `{env:MY_API_TOKEN}` in a header value to pull a secret from the environment.
 
 Hosted models run through the gateway, so signing in is required to use them.
 
@@ -67,13 +77,14 @@ The **Local Model Server** section manages a server that runs models on your own
 **Models** lists the models you've added and lets you configure each one. Select **Add model** and choose:
 
 - **Catalog → Anaconda** — opens the **Anaconda Model Catalog**, where you can browse and download models from Anaconda. See [Model catalog](#model-catalog).
+- **Catalog → NVIDIA** — available on supported NVIDIA RTX GPUs on Windows and Linux; opens the public **NVIDIA Model Catalog**, backed by NVIDIA's local inference recipes.
 - **Import → Local GGUF** — adds a model from a `.gguf` file on disk.
 
 Once you have models, use **Search models** and the source filter (**All models**, **Catalog models**, or **Imported models**) to narrow the list. Each model shows whether it's **Loaded** or **Not loaded**. Its {% svgIcon src="/docs/img/desktop/ellipsis.svg" /%} menu can **Remove from model server** or reveal the file on disk. For a model you downloaded from the catalog, it can also **Delete downloaded model**, which removes the file from your computer; you can download it again later. Expand a catalog model and select **View in catalog** to open its catalog entry.
 
 ### Model catalog
 
-The **Anaconda Model Catalog** lists models available through your Anaconda account. If you aren't signed in, select **Sign in to Anaconda**. Kilo Desktop opens your browser to finish signing in, and the button reads **Waiting for browser…** until you do; select **Cancel** to stop. You can also sign in from [Account](/docs/desktop/settings/general#account).
+The local model server doesn't require a Kilo account. The **Anaconda Model Catalog** lists models available through your Anaconda account. If you aren't signed in, select **Sign in to Anaconda**. Kilo Desktop opens your browser to finish signing in, and the button reads **Waiting for browser…** until you do; select **Cancel** to stop. You can also sign in from [Account](/docs/desktop/settings/general#account).
 
 - **Recommended Models** suggests **Chat & coding** and **Lightweight models** that suit your machine.
 - **Search models** matches names, publishers, descriptions, licenses, tags, and quantizations. The sort button orders the list by **Newest**, **Estimated performance**, **Fastest**, **Largest**, or **Smallest**.
@@ -81,11 +92,13 @@ The **Anaconda Model Catalog** lists models available through your Anaconda acco
 
 Select a model to see its **Details**: a description, **Parameters**, **Context Window**, **License**, **Purpose**, and **Capabilities**. To download it, go to **Add to model server**, choose a quantization (each one shows its file size), and select **Add model**. Kilo Desktop picks the quantization that best fits your hardware by default, and you can't add one that needs more memory than your machine can safely use.
 
+The **NVIDIA Model Catalog** is public and requires no account. It's available on supported NVIDIA RTX GPUs on Windows and Linux and is backed by NVIDIA's local inference recipes.
+
 While the file downloads, the model shows **Downloading** with a percentage; select {% svgIcon src="/docs/img/desktop/x.svg" /%} to cancel. Kilo Desktop retries when the connection drops, and if a download stops, for example because you quit the app, adding the model again continues where it left off. The model shows **Verifying** while Kilo Desktop checks the finished file, and **Added** when it's ready. If a download fails — for example, because there isn't enough disk space — the error appears below the quantization, and you can select **Try again**.
 
 ### Model settings
 
-Select a model to open its settings, grouped into **General**, **Sampling**, and **Advanced** tabs. Every control has an automatic default so you only change what you need. After making a change, you can select the {% svgIcon src="/docs/img/desktop/rotate-ccw.svg" /%} reset button next to a control to return it to the default. Changes save automatically.
+Select a model to open its settings, grouped into **General**, **Sampling**, and **Advanced** tabs. Every control has an automatic default so you only change what you need. Models with a launch recipe, such as NVIDIA catalog models, start from the recipe's defaults for `llama.cpp` flags, context length, and sampling. Your changes override the recipe values, and matching **Extra Arguments** override the recipe flags. After making a change, you can select the {% svgIcon src="/docs/img/desktop/rotate-ccw.svg" /%} reset button next to a control to return it to the default. Changes save automatically.
 
 **General**
 
@@ -104,7 +117,7 @@ Select a model to open its settings, grouped into **General**, **Sampling**, and
 
 **Advanced**
 
-- **Extra Arguments** — pass `llama.cpp` flags exactly as you would on the command line (for example `--n-gpu-layers 99`). Matching flags override the settings in the other tabs; app-managed flags are refused.
+- **Extra Arguments** — pass `llama.cpp` flags exactly as you would on the command line (for example `--n-gpu-layers 99`). Matching flags override the settings in the other tabs and launch recipe defaults; app-managed flags are refused.
 
 ### Runtime settings
 

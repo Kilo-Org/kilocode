@@ -75,8 +75,10 @@ describe("opencode read-only commands (smoke)", () => {
     60_000,
   )
 
-  // `session list` reads the session DB. Fresh KILO_TEST_HOME means
+  // kilocode_change start
+  // `session list` reads the session DB. Fresh HOME means
   // empty DB. Exit 0 with no sessions.
+  // kilocode_change end
   cliIt.live(
     "session list: exits 0",
     ({ opencode }) =>
@@ -114,10 +116,12 @@ describe("opencode read-only commands (smoke)", () => {
     60_000,
   )
 
+  // kilocode_change start
   // `db path` prints the DB file location. Under harness isolation the DB
   // resolves to SQLite's `:memory:` (no on-disk pollution between tests);
-  // in production it'd be a path under KILO_TEST_HOME / XDG_DATA_HOME.
+  // in production it'd be a path under HOME / XDG_DATA_HOME.
   // Accept either form — both prove the resolver ran without crashing.
+  // kilocode_change end
   cliIt.live(
     "db path: exits 0 and prints a path or :memory:",
     ({ opencode }) =>

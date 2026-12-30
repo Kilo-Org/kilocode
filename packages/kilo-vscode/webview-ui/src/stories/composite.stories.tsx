@@ -568,7 +568,34 @@ export const GlobWithPermission: Story = {
 // 2. Permission dock — bash (above chatbox)
 // ---------------------------------------------------------------------------
 
-function approval(req: PermissionRequest) {
+const connectedServer = {
+  connectionState: () => "connected" as const,
+  serverInfo: () => undefined,
+  extensionVersion: () => "1.0.0",
+  errorMessage: () => undefined,
+  errorDetails: () => undefined,
+  isConnected: () => true,
+  profileData: () => null,
+  profileStatus: () => undefined,
+  profileLoading: () => false,
+  providerUsage: () => undefined,
+  providerUsageLoading: () => false,
+  providerUsageError: () => undefined,
+  requestProviderUsage: () => undefined,
+  refreshProviderUsage: () => undefined,
+  deviceAuth: () => ({ status: "idle" as const }),
+  reconnectConfirm: () => undefined,
+  startReconnect: () => undefined,
+  confirmReconnect: () => undefined,
+  startLogin: () => undefined,
+  goToLogin: () => undefined,
+  vscodeLanguage: () => "en",
+  languageOverride: () => undefined,
+  workspaceDirectory: () => "/project",
+  gitInstalled: () => true,
+}
+
+function approval(req: PermissionRequest, height = 300, connected = false) {
   const perms = [req]
   const session = {
     ...mockSessionValue({ id: SESSION_ID, status: "busy", permissions: perms }),
@@ -576,11 +603,21 @@ function approval(req: PermissionRequest) {
   }
   return (
     <StoryProviders permissions={perms} sessionID={SESSION_ID} status="busy" noPadding>
-      <SessionContext.Provider value={session as any}>
-        <div style={{ height: "300px", display: "flex", "flex-direction": "column" }}>
-          <ChatView />
-        </div>
-      </SessionContext.Provider>
+      {connected ? (
+        <ServerContext.Provider value={connectedServer}>
+          <SessionContext.Provider value={session as any}>
+            <div style={{ height: `${height}px`, display: "flex", "flex-direction": "column" }}>
+              <ChatView />
+            </div>
+          </SessionContext.Provider>
+        </ServerContext.Provider>
+      ) : (
+        <SessionContext.Provider value={session as any}>
+          <div style={{ height: `${height}px`, display: "flex", "flex-direction": "column" }}>
+            <ChatView />
+          </div>
+        </SessionContext.Provider>
+      )}
     </StoryProviders>
   )
 }
@@ -592,7 +629,7 @@ export const BashWithPermission: Story = {
 
 export const ManagedApproval: Story = {
   name: "Permission Dock - organization-managed one-time approval",
-  render: () => approval({ ...bashPermission, always: [], managed: { revision: 1 } }),
+  render: () => approval({ ...bashPermission, always: [], managed: { revision: 1 } }, 560, true),
 }
 
 // ---------------------------------------------------------------------------

@@ -17,6 +17,9 @@ import ai.kilocode.client.ui.md.MdCommon
 import ai.kilocode.rpc.dto.DiffFileDto
 import ai.kilocode.rpc.dto.ManagedPermissionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
+import ai.kilocode.rpc.dto.PermissionApprovalCapabilitiesDto
+import ai.kilocode.rpc.dto.PermissionApprovalDto
+import ai.kilocode.rpc.dto.PermissionApprovalRevalidationDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
@@ -388,6 +391,114 @@ class PermissionViewTest : BasePlatformTestCase() {
         assertFalse(note.isVisible)
         assertNull(note.parent)
         assertTrue(rules.isVisible)
+    }
+
+    fun `test approval provenance separates manual, policy, and local cards`() {
+        val manual = Permission(
+            id = "perm_manual",
+            sessionId = "ses",
+            name = "read",
+            patterns = listOf("src/allowed.txt"),
+            always = listOf("src/allowed.txt"),
+            meta = PermissionMeta(ruleDecisions = listOf(PermissionRuleCandidate("src/allowed.txt"))),
+            approval = PermissionApprovalDto(
+                provenance = "organization_manual",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(0),
+            ),
+        )
+
+        view.show(manual, automatic = false)
+        val note = view.managedNoteForTest()
+        assertTrue(note.isVisible)
+        assertTrue(
+            allText(note).contains("Your organization has disabled automatic approval, so this action needs your approval."),
+        )
+        assertFalse(allText(view).contains("one-time approval"))
+        assertFalse(view.rulesForTest().isVisible)
+        view.runButtonForTest().doClick()
+        assertEquals(PermissionReplyDto("once", interactive = true), replies.single().second)
+
+        val policy = manual.copy(
+            id = "perm_policy",
+            approval = PermissionApprovalDto(
+                provenance = "organization_policy",
+                capabilities = PermissionApprovalCapabilitiesDto(always = false, automatic = false),
+            ),
+        )
+        view.show(policy)
+        assertTrue(allText(view).contains("Your organization requires a one-time approval"))
+        assertFalse(allText(view).contains("disabled automatic approval"))
+        assertFalse(view.rulesForTest().isVisible)
+
+        val local = manual.copy(
+            id = "perm_local",
+            approval = PermissionApprovalDto(
+                provenance = "local",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = true),
+                revalidation = PermissionApprovalRevalidationDto(12),
+            ),
+        )
+        view.show(local)
+        assertFalse(allText(view).contains("Your organization"))
+        assertFalse(note.isVisible)
+        assertTrue(view.rulesForTest().isVisible)
+        assertEquals("Allow once", view.runButtonForTest().text)
+    }
+
+    fun `test refreshed approval updates note and rule choices for the same request`() {
+        val local = permissionWithRules("perm_swap", listOf("git *")).copy(
+            approval = PermissionApprovalDto(
+                provenance = "local",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = true),
+                revalidation = PermissionApprovalRevalidationDto(4),
+            ),
+        )
+        view.show(local)
+        val note = view.managedNoteForTest()
+        assertFalse(note.isVisible)
+        assertTrue(view.rulesForTest().isVisible)
+
+        val manual = local.copy(
+            approval = PermissionApprovalDto(
+                provenance = "organization_manual",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = false),
+                revalidation = PermissionApprovalRevalidationDto(4),
+            ),
+        )
+        view.show(manual, automatic = false)
+        assertTrue(note.isVisible)
+        assertTrue(allText(note).contains("disabled automatic approval"))
+        assertFalse(view.rulesForTest().isVisible)
+
+        val policy = local.copy(
+            approval = PermissionApprovalDto(
+                provenance = "organization_policy",
+                capabilities = PermissionApprovalCapabilitiesDto(always = false, automatic = false),
+            ),
+        )
+        view.show(policy)
+        assertTrue(note.isVisible)
+        assertTrue(allText(note).contains("one-time approval"))
+        assertFalse(view.rulesForTest().isVisible)
+
+        val unknown = local.copy(
+            approval = PermissionApprovalDto(
+                provenance = "future",
+                capabilities = PermissionApprovalCapabilitiesDto(always = true, automatic = true),
+            ),
+        )
+        view.show(unknown)
+        assertTrue(note.isVisible)
+        assertTrue(allText(note).contains("one-time approval"))
+        assertFalse(view.rulesForTest().isVisible)
+
+        view.hideView()
+        assertFalse(note.isVisible)
+        assertNull(note.parent)
+        view.show(local)
+        assertFalse(note.isVisible)
+        assertTrue(view.rulesForTest().isVisible)
     }
 
     fun `test hosted permission card offers no always rules`() {

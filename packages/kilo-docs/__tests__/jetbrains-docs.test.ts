@@ -35,6 +35,16 @@ describe("JetBrains documentation", () => {
     expect(cloud).toContain("**Branch or ref**")
     expect(cloud).toContain("**Additional repositories**")
     expect(cloud).toContain("**Cloud profile**")
+    expect(cloud).toContain("**Environment**")
+    expect(cloud).toContain("explicit **None**")
+    expect(cloud).toContain("selected account scope and repository")
+    expect(cloud).toContain("remembers your selection for that repository and scope")
+    expect(cloud).toContain("reloads when the dialog regains focus")
+    expect(cloud).toContain("**Manage environments**")
+    expect(cloud).toContain("cannot combine an environment with additional repositories")
+    expect(cloud).toContain(
+      "loading or the selection is failed, invalid, incompatible, or unavailable",
+    )
     expect(cloud).toContain("**Initial prompt**, **Agent**, and **Model**")
 
     expect(cloud).toContain("Root sessions appear on the left")
@@ -53,6 +63,23 @@ describe("JetBrains documentation", () => {
     expect(cloud).toContain("**Dismiss Unavailable Workspace**")
     expect(cloud).toContain("platform **Delete** shortcut")
     expect(cloud).toContain("dismisses the reference from this IDE")
+  })
+
+  it("documents organization-managed session cost hiding", () => {
+    const policies = section(jetbrains(), "## Organization-managed policies", "\n{% callout")
+
+    expect(policies).toContain("**Hide session costs**")
+    expect(policies).toContain("hides dollar amounts in local and hosted sessions")
+    expect(policies).toContain("including restored session history")
+    expect(policies).toContain("token counts remain visible")
+    expect(policies).toContain("metering and raw usage data are unchanged")
+    expect(policies).toContain("after scope switches, reconnects, and policy expiry")
+    expect(policies).toContain(
+      "fails closed by hiding dollar amounts whenever the policy cannot be verified",
+    )
+    expect(policies).toContain(
+      "[Groups](/docs/collaborate/enterprise/groups#managed-permission-policies)",
+    )
   })
 
   it("documents voice input, the Ctrl+K shortcut, and shared settings", () => {

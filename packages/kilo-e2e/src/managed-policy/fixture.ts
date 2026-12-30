@@ -60,6 +60,7 @@ export type PolicyMode =
       configuration?: Record<string, true>
       maxAgeSeconds?: number
     }
+  | { kind: "disabled"; maxAgeSeconds?: number }
   | { kind: "update-required" }
   | { kind: "unavailable" }
 
@@ -75,6 +76,45 @@ export type ProfileOptions = {
 
 export type McpCall = { server: string; tool: string; arguments: unknown }
 
+type CloudSessionMessageFixture = {
+  id: string
+  role: "user" | "assistant"
+  text?: string
+  parentID?: string
+  time?: number
+  cost?: number
+  tokens?: {
+    input: number
+    output: number
+    reasoning?: number
+    cache?: { read: number; write: number }
+  }
+}
+
+export type CloudSessionFixture = {
+  id: string
+  organization: string | null
+  title: string
+  createdAt?: string
+  updatedAt?: string
+  version?: number
+  messages: CloudSessionMessageFixture[]
+}
+
+export type CloudSessionCall = {
+  procedure: string
+  sessionID?: string
+  organization: string | null
+  scope: string | undefined
+  status: number
+}
+
+export type CloudSessionRawExport = {
+  sessionID: string
+  organization: string | null
+  payload: unknown
+}
+
 export type ManagedPolicyFixture = {
   readonly env: Record<string, string>
   readonly workspace: string
@@ -87,10 +127,13 @@ export type ManagedPolicyFixture = {
   readonly toolResults: () => string[]
   readonly policyFetches: () => number[]
   readonly browserLog: string
+  readonly cloudCalls: () => CloudSessionCall[]
+  readonly cloudExports: () => CloudSessionRawExport[]
   authorizeBrowser: (url: string, outcome: "approve" | "deny") => string
   setPolicy: (policy: PolicyMode) => number
   setScript: (script: ModelStep[]) => void
   setProfile: (profile: ProfileOptions) => void
+  setCloudSessions: (sessions: CloudSessionFixture[]) => void
   resetCounters: () => void
   stop: () => void
 }
@@ -98,6 +141,93 @@ export type ManagedPolicyFixture = {
 const profileScope = "kilo-api:profile.read"
 const policyScope = "kilo-api:permission-policy.read"
 const gatewayScope = "kilo-gateway:inference"
+const sessionReadScope = "kilo-api:cloud-agent.sessions.read"
+const defaultCloudCreatedAt = "2026-12-01T00:00:00.000Z"
+const defaultCloudUpdatedAt = "2026-12-01T00:05:00.000Z"
+
+function cloudExport(session: CloudSessionFixture) {
+  const created = Date.parse(session.createdAt ?? defaultCloudCreatedAt)
+  const updated = Date.parse(session.updatedAt ?? defaultCloudUpdatedAt)
+  const cloudModel = { providerID: "kilo", modelID: "kilo-auto/free" }
+  const cloudPath = { cwd: "/workspace", root: "/workspace" }
+  const used = new Set(session.messages.map((entry) => entry.id))
+  let rootID = `msg_root_${session.id.replaceAll(/[^A-Za-z0-9_]/g, "_")}`
+  while (used.has(rootID)) rootID += "_"
+  const root: CloudSessionMessageFixture = { id: rootID, role: "user", text: "", time: created }
+  const entries = session.messages.some((entry) => entry.role === "user")
+    ? session.messages
+    : [root, ...session.messages]
+  const messages = entries.map((message, index) => {
+    const time = message.time ?? created + index * 1000
+    const parentID =
+      message.parentID ??
+      entries.slice(0, index).findLast((entry) => entry.role === "user")?.id ??
+      entries.find((entry) => entry.role === "user")?.id ??
+      rootID
+    const tokens = {
+      input: message.tokens?.input ?? 0,
+      output: message.tokens?.output ?? 0,
+      reasoning: message.tokens?.reasoning ?? 0,
+      cache: {
+        read: message.tokens?.cache?.read ?? 0,
+        write: message.tokens?.cache?.write ?? 0,
+      },
+    }
+    return {
+      info:
+        message.role === "user"
+          ? {
+              id: message.id,
+              sessionID: session.id,
+              role: "user",
+              time: { created: time },
+              agent: "build",
+              model: cloudModel,
+            }
+          : {
+              id: message.id,
+              sessionID: session.id,
+              parentID,
+              role: "assistant",
+              time: { created: time, completed: time + 500 },
+              modelID: cloudModel.modelID,
+              providerID: cloudModel.providerID,
+              mode: "build",
+              agent: "build",
+              path: cloudPath,
+              cost: message.cost ?? 0,
+              tokens,
+            },
+      parts: [
+        {
+          id: `prt_${message.id}`,
+          sessionID: session.id,
+          messageID: message.id,
+          type: "text",
+          text: message.text ?? "",
+          time: { start: time, end: time + 100 },
+        },
+      ],
+    }
+  })
+  return {
+    info: { id: session.id, slug: session.id, title: session.title, version: "1", time: { created, updated } },
+    messages,
+  }
+}
+
+function cloudTenant(session: CloudSessionFixture) {
+  return session.organization?.toLowerCase() ?? null
+}
+
+function canReadCloud(session: CloudSessionFixture, organization: string | null) {
+  const owner = cloudTenant(session)
+  return owner === null || (organization !== null && owner === organization)
+}
+
+function hasScope(scope: string | undefined, required: string) {
+  return (scope ?? "").split(/\s+/).includes(required)
+}
 
 function sse(lines: unknown[]) {
   return lines.map((line) => `data: ${line === "[DONE]" ? line : JSON.stringify(line)}\n\n`).join("")
@@ -300,12 +430,52 @@ function mcpResponse(
   return undefined
 }
 
+export type ManagedPolicyModel = {
+  id: string
+  name: string
+  context_length: number
+  max_completion_tokens: number
+  supported_parameters: string[]
+  pricing: { prompt: string; completion: string }
+  isFree: boolean
+  opencode?: { family: string }
+}
+
+const managedPolicyModels: ManagedPolicyModel[] = [
+  {
+    id: "kilo-auto/free",
+    name: "Managed Policy Model",
+    context_length: 100_000,
+    max_completion_tokens: 10_000,
+    supported_parameters: ["tools"],
+    pricing: { prompt: "0.001", completion: "0.002" },
+    isFree: false,
+  },
+  {
+    id: "gpt-5-codex",
+    name: "Managed Policy Patch Model",
+    context_length: 100_000,
+    max_completion_tokens: 10_000,
+    supported_parameters: ["tools"],
+    pricing: { prompt: "0.001", completion: "0.002" },
+    isFree: false,
+    opencode: { family: "gpt" },
+  },
+]
+
+export const applyPatchModel = "kilo/gpt-5-codex"
+
+export function managedPolicyModelCatalog(applyPatch = false): ManagedPolicyModel[] {
+  return applyPatch ? managedPolicyModels : managedPolicyModels.filter((model) => model.id !== "gpt-5-codex")
+}
+
 export type FixtureOptions = {
   byok?: boolean
   multiOrganization?: boolean
   localPermission?: Record<string, string | Record<string, string>>
   customTools?: boolean
   stdioMcp?: boolean
+  applyPatch?: boolean
 }
 
 export function startManagedPolicyFixture(input: {
@@ -316,6 +486,7 @@ export function startManagedPolicyFixture(input: {
   const options = input.options ?? {}
   const grants = new Map<string, Grant>()
   const accessTokens = new Map<string, Grant>()
+  const tokenScopes = new Map<string, string>()
   const devices = new Map<string, { org?: string }>()
   const servers: Server[] = []
   let issuer = ""
@@ -327,7 +498,10 @@ export function startManagedPolicyFixture(input: {
   let missing: string[] = []
   let available: string[] = []
   let toolResultSamples: string[] = []
+  let cloudSessions: CloudSessionFixture[] = []
   const policyFetchLog: number[] = []
+  const cloudCalls: CloudSessionCall[] = []
+  const cloudExports: CloudSessionRawExport[] = []
   let profile: ProfileOptions = { hasPersonalAccount: true }
   const authorizationCodes = new Map<string, { org?: string }>()
   const calls: McpCall[] = []
@@ -359,6 +533,7 @@ export function startManagedPolicyFixture(input: {
       ).toString("base64url") +
       ".c2ln"
     accessTokens.set(token, grant)
+    if (scope) tokenScopes.set(token, scope)
     const result = { access_token: token, expires_in: 600, token_type: "Bearer", scope }
     return { ...result, issued_tokens: [{ ...result, audience }] }
   }
@@ -407,7 +582,7 @@ export function startManagedPolicyFixture(input: {
           iss: issuer,
           client_id: "kilo-cli",
           token_type: "refresh_token",
-          scope: profileScope,
+          scope: `${profileScope} ${gatewayScope} session-ingest:live.connect session-ingest:sessions.write ${sessionReadScope}`,
           sub: grant.sub,
           sid: grant.sid,
           exp: Math.floor(Date.now() / 1000) + 600,
@@ -457,20 +632,83 @@ export function startManagedPolicyFixture(input: {
       const grant = accessTokens.get(bearer)
       if (!grant) return Response.json({ error: "unauthorized" }, { status: 401 })
 
-      if (url.pathname === "/api/v1/models") {
-        return Response.json({
-          data: [
-            {
-              id: "kilo-auto/free",
-              name: "Managed Policy Model",
-              context_length: 100_000,
-              max_completion_tokens: 10_000,
-              supported_parameters: ["tools"],
-              pricing: { prompt: "0.001", completion: "0.002" },
-              isFree: false,
+      const trpc = /^\/api\/trpc\/(cliSessionsV2\.[A-Za-z]+)$/.exec(url.pathname)
+      if (trpc) {
+        const procedure = trpc.at(1) ?? ""
+        let input: Record<string, unknown> = {}
+        try {
+          const raw: unknown = JSON.parse(url.searchParams.get("input") ?? "{}")
+          if (raw && typeof raw === "object") {
+            const wrapped = "json" in raw && raw.json && typeof raw.json === "object" ? raw.json : raw
+            if (wrapped && typeof wrapped === "object") input = wrapped as Record<string, unknown>
+          }
+        } catch {
+          input = {}
+        }
+        const sessionID = typeof input.session_id === "string" ? input.session_id : undefined
+        const organization = grant.org?.toLowerCase() ?? null
+        const scope = tokenScopes.get(bearer)
+        const call: CloudSessionCall = {
+          procedure,
+          ...(sessionID ? { sessionID } : {}),
+          organization,
+          scope,
+          status: 500,
+        }
+        cloudCalls.push(call)
+        const reply = (status: number, body: unknown) => {
+          call.status = status
+          return Response.json(body, { status })
+        }
+        if (!hasScope(scope, sessionReadScope)) return reply(403, { error: "forbidden" })
+        if (organization !== null && !knownOrganizations.has(organization)) return reply(403, { error: "forbidden" })
+        if (procedure === "cliSessionsV2.list") {
+          const limit = typeof input.limit === "number" && Number.isFinite(input.limit) ? input.limit : 50
+          const rows = cloudSessions
+            .filter((session) => canReadCloud(session, organization))
+            .sort((a, b) => (b.updatedAt ?? defaultCloudUpdatedAt).localeCompare(a.updatedAt ?? defaultCloudUpdatedAt))
+            .slice(0, Math.max(0, limit))
+            .map((session) => ({
+              session_id: session.id,
+              title: session.title,
+              created_at: session.createdAt ?? defaultCloudCreatedAt,
+              updated_at: session.updatedAt ?? defaultCloudUpdatedAt,
+              version: session.version ?? 1,
+            }))
+          return reply(200, { result: { data: { json: { cliSessions: rows, nextCursor: null } } } })
+        }
+        const session = sessionID ? cloudSessions.find((entry) => entry.id === sessionID) : undefined
+        if (!session) return reply(404, { error: "not_found" })
+        if (!canReadCloud(session, organization)) return reply(403, { error: "forbidden" })
+        if (procedure === "cliSessionsV2.get") {
+          return reply(200, {
+            result: {
+              data: {
+                json: {
+                  session_id: session.id,
+                  organization_id: cloudTenant(session),
+                },
+              },
             },
-          ],
-        })
+          })
+        }
+        if (procedure === "cliSessionsV2.getSessionMessages") {
+          const payload = cloudExport(session)
+          cloudExports.push({
+            sessionID: session.id,
+            organization: session.organization ?? null,
+            payload,
+          })
+          return reply(200, { result: { data: { json: payload } } })
+        }
+        if (procedure === "cliSessionsV2.getSessionDiff") {
+          return reply(200, { result: { data: { json: { kind: "files", files: [] } } } })
+        }
+        return reply(404, { error: "unknown_procedure" })
+      }
+
+      if (url.pathname === "/api/v1/models") {
+        return Response.json({ data: managedPolicyModelCatalog(options.applyPatch) })
       }
       if (url.pathname === "/api/v1/chat/completions") {
         const body = await request.json().catch(() => undefined)
@@ -566,8 +804,13 @@ export function startManagedPolicyFixture(input: {
         const document =
           policy.kind === "update-required"
             ? { ...activePolicyDoc({ kind: "document" }), schema_version: 3 }
-            : activePolicyDoc(policy)
-        const maxAge = policy.kind === "document" && policy.maxAgeSeconds ? policy.maxAgeSeconds : 300
+            : policy.kind === "disabled"
+              ? { schema_version: 1, managed: false, policy: {} }
+              : activePolicyDoc(policy)
+        const maxAge =
+          (policy.kind === "document" || policy.kind === "disabled") && policy.maxAgeSeconds
+            ? policy.maxAgeSeconds
+            : 300
         return Response.json(
           { ...document, organization_id: org, revision, max_age_seconds: maxAge },
           { headers: { etag } },
@@ -663,6 +906,11 @@ export function startManagedPolicyFixture(input: {
   const browserLog = join(input.home, "browser-open.txt")
   const fakeBin = join(input.home, "bin")
   mkdirSync(fakeBin, { recursive: true })
+  if (options.applyPatch) {
+    const configDir = join(input.home, "config", "kilo")
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(join(configDir, "kilo.json"), JSON.stringify({ model: applyPatchModel }, null, 2))
+  }
   const browserShim = '#!/bin/sh\nprintf \'%s\' "$1" > "$KILO_FAKE_BROWSER_LOG"\nexit 0\n'
   for (const name of ["open", "xdg-open"]) {
     const shim = join(fakeBin, name)
@@ -695,11 +943,13 @@ export function startManagedPolicyFixture(input: {
     },
     env: {
       HOME: input.home,
+      USERPROFILE: input.home,
+      APPDATA: join(input.home, "AppData", "Roaming"),
+      LOCALAPPDATA: join(input.home, "AppData", "Local"),
       XDG_CONFIG_HOME: join(input.home, "config"),
       XDG_CACHE_HOME: join(input.home, "cache"),
       XDG_STATE_HOME: join(input.home, "state"),
       XDG_DATA_HOME: join(input.home, "data"),
-      KILO_TEST_HOME: input.home,
       KILO_ACCOUNT_BACKEND: "file",
       KILO_CLI_UTS_ENVIRONMENT: "development",
       KILO_CLI_UTS_DEV_ISSUER: issuer,
@@ -715,7 +965,7 @@ export function startManagedPolicyFixture(input: {
           "@kilocode/kilo-indexing",
           ...(options.customTools ? [pathToFileURL(join(dirname(input.workspace), "plugin.js")).href] : []),
         ],
-        model: "kilo/kilo-auto/free",
+        model: options.applyPatch ? applyPatchModel : "kilo/kilo-auto/free",
         permission: {
           bash: "allow",
           "catalog_*": "allow",
@@ -772,6 +1022,8 @@ export function startManagedPolicyFixture(input: {
     availableTools: () => [...available],
     toolResults: () => [...toolResultSamples],
     policyFetches: () => [...policyFetchLog],
+    cloudCalls: () => cloudCalls.map((call) => ({ ...call })),
+    cloudExports: () => cloudExports.map((entry) => ({ ...entry })),
     setPolicy(next) {
       policy = next
       revision += 1
@@ -783,11 +1035,16 @@ export function startManagedPolicyFixture(input: {
     setProfile(next) {
       profile = next
     },
+    setCloudSessions(next) {
+      cloudSessions = next
+    },
     resetCounters() {
       missing = []
       available = []
       toolResultSamples = []
       policyFetchLog.length = 0
+      cloudCalls.length = 0
+      cloudExports.length = 0
       calls.length = 0
       modelRequests = 0
     },

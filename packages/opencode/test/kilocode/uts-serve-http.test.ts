@@ -562,7 +562,7 @@ test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
             const form = await req.formData()
             return Response.json(
               form.get("token") === refresh
-                ? { ...claims, active: true, token_type: "refresh_token", scope: profileScope }
+                ? { ...claims, active: true, token_type: "refresh_token", scope: `${profileScope} ${gatewayScope}` }
                 : { active: false },
             )
           }
@@ -635,6 +635,8 @@ test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       expect(refused.status).toBe(401)
       expect(forwarded).toBeUndefined()
       refuse = false
+      expect((await transcribe(payload)).status).toBe(401)
+      expect((await request(base, root, "/kilo/auth-status?refresh=true", "GET", undefined, basic(password))).status).toBe(200)
       const ok = await transcribe(payload)
       expect(ok.status).toBe(200)
       expect(await ok.json()).toEqual({ text: "dictated prompt", usage: { total_tokens: 3 } })
@@ -761,7 +763,7 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
       }
       switch (url.pathname) {
         case "/introspect":
-          return Response.json({ ...binding, active: true, token_type: "refresh_token", scope: profileScope })
+          return Response.json({ ...binding, active: true, token_type: "refresh_token", scope: `${profileScope} ${sessionScope}` })
         case "/token": {
           const form = await req.formData()
           const scope = form.get("scope")
@@ -846,6 +848,9 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
     expect(await oldGrant.json()).toMatchObject({ error: "reconnect_required" })
     expect(reads).toEqual([])
     consent = true
+    expect((await host("/kilo/cloud-sessions")).status).toBe(409)
+    expect(sessionMint).toBe(1)
+    expect((await host("/kilo/auth-status?refresh=true")).status).toBe(200)
     const params = new URLSearchParams({ cursor, limit: "50", gitUrl: "https://example.invalid/repo.git" })
     const list = await host(`/kilo/cloud-sessions?${params}`)
     expect(list.status).toBe(200)
@@ -946,7 +951,7 @@ linux("managed HTTP logout retires presence, which follows an external sign-in a
         case "/introspect": {
           const form = await req.formData()
           if (form.get("token") !== current.refresh) return Response.json({ active: false })
-          return Response.json({ ...binding(), active: true, token_type: "refresh_token", scope: profileScope })
+          return Response.json({ ...binding(), active: true, token_type: "refresh_token", scope: `${profileScope} ${eventScope}` })
         }
         case "/device_authorization":
           return Response.json({

@@ -289,6 +289,7 @@ class MockCliServer : AutoCloseable {
     @Volatile var sessionVisibilityStatus = 200
     @Volatile var lastVisibilityPath: String? = null
     @Volatile var cloudVisibility = """{"status":"unavailable"}"""
+    @Volatile var cloudVisibilityStatus = 200
     @Volatile var lastCloudVisibilityPath: String? = null
     @Volatile var sessionStatusesStatus = 200
     @Volatile var cloudSessions = """{"cliSessions":[],"nextCursor":null}"""
@@ -989,7 +990,7 @@ class MockCliServer : AutoCloseable {
                 }
                 bare.matches(Regex("/kilocode/session-visibility/cloud/[^/]+")) && method == "GET" -> {
                     lastCloudVisibilityPath = path
-                    respond(output, 200, cloudVisibility)
+                    respond(output, cloudVisibilityStatus, cloudVisibility)
                 }
                 bare.matches(Regex("/session/ses_[^/]+")) && method == "DELETE" ->
                     respond(output, sessionDeleteStatus, "true")

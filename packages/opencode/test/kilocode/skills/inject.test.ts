@@ -16,10 +16,11 @@ import { SessionID, MessageID } from "@/session/schema"
 import { testEffect } from "../../lib/effect"
 
 // Global (~/.claude) skills are trusted, but Global.Service snapshots the home
-// path when its layer is built, so KILO_TEST_HOME must be set before the runtime
+// path when its layer is built, so HOME must be set before the runtime
 // layer below is constructed — not inside a test body.
 const HOME = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-inject-home-")))
-process.env.KILO_TEST_HOME = HOME
+process.env.HOME = HOME
+process.env.USERPROFILE = HOME
 
 const baseCtx: Omit<Tool.Context, "ask"> = {
   sessionID: SessionID.make("ses_test"),

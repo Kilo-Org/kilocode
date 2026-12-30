@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const page = path.join(root, "pages/gateway/api-reference.md")
 const content = fs.readFileSync(page, "utf8")
+const oauthPage = path.join(root, "pages/gateway/oauth.md")
+const oauthContent = fs.readFileSync(oauthPage, "utf8")
 
 describe("gateway api reference", () => {
   it("documents a strict object currentModel in the auto-routing preview example", () => {
@@ -129,5 +131,122 @@ describe("gateway api reference", () => {
     expect(catalog).toMatch(/models and aliases allowed for that organization/)
     expect(catalog).toMatch(/`defaultModel` falls back to the first allowed model/)
     expect(catalog).toContain("HTTP `409`")
+  })
+
+  it("documents the unauthenticated OpenAPI specification endpoint", () => {
+    const openapi = content.slice(content.indexOf("## OpenAPI specification"), content.indexOf("## Chat completions"))
+    expect(openapi).toContain("OpenAPI 3.1.0")
+    expect(openapi).toContain("GET /openapi.json")
+    expect(openapi).toContain("HEAD /openapi.json")
+    expect(openapi).toContain("https://ai-gateway.kilo.ai/api/v1/openapi.json")
+    expect(openapi).toMatch(/No authentication is required/)
+  })
+
+  it("documents providerOptions rejection across LLM proxy routes, embeddings, and System One", () => {
+    const chat = content.slice(content.indexOf("## Chat completions"), content.indexOf("## Tool calling"))
+    expect(chat).toMatch(/LLM proxy routes \(chat completions, responses, messages, and Gemini\)/)
+    const responses = content.slice(
+      content.indexOf("## OpenAI Responses API"),
+      content.indexOf("## Anthropic Messages API"),
+    )
+    expect(responses).toContain("`providerOptions`")
+    expect(responses).toContain('error_type: "unsupported_field"')
+    const messages = content.slice(content.indexOf("## Anthropic Messages API"), content.indexOf("## Gemini API"))
+    expect(messages).toContain("`providerOptions`")
+    expect(messages).toContain('error_type: "unsupported_field"')
+    const gemini = content.slice(content.indexOf("## Gemini API"), content.indexOf("## TypeSafe System One"))
+    expect(gemini).toContain("`providerOptions`")
+    expect(gemini).toContain('error_type: "unsupported_field"')
+    const embeddings = content.slice(content.indexOf("## Embeddings"), content.indexOf("## List embedding models"))
+    expect(embeddings).toContain("`providerOptions` is not supported")
+    expect(embeddings).toContain('error_type: "unsupported_field"')
+    const systemOne = content.slice(content.indexOf("## TypeSafe System One"), content.indexOf("## List models"))
+    expect(systemOne).toContain("`providerOptions` is not supported")
+    expect(systemOne).toContain('error_type: "unsupported_field"')
+  })
+
+  it("documents Gemini routes with and without the models/ prefix and their OAuth resource rule", () => {
+    const gemini = content.slice(content.indexOf("## Gemini API"), content.indexOf("## TypeSafe System One"))
+    for (const route of [
+      "/api/v1/{model}:generateContent",
+      "/api/v1/{model}:streamGenerateContent",
+      "/api/v1beta/{model}:generateContent",
+      "/api/v1beta/{model}:streamGenerateContent",
+    ]) {
+      expect(gemini).toContain(route)
+    }
+    expect(gemini).toMatch(/no endpoint-specific protected resource metadata documents/)
+    const scopes = oauthContent.slice(
+      oauthContent.indexOf("## Scopes and resource"),
+      oauthContent.indexOf("### Multiple scopes"),
+    )
+    for (const route of [
+      "/api/v1/{model}:generateContent",
+      "/api/v1/{model}:streamGenerateContent",
+      "/api/v1beta/{model}:generateContent",
+      "/api/v1beta/{model}:streamGenerateContent",
+    ]) {
+      expect(scopes).toContain(route)
+    }
+    expect(scopes).toMatch(/do not have endpoint-specific metadata documents/)
+  })
+
+  it("documents the models-by-provider response schema and organization filtering", () => {
+    const section = content.slice(
+      content.indexOf("## List models by provider"),
+      content.indexOf("## List model endpoints"),
+    )
+    const match = section.match(/```json\n(\{[\s\S]*?\})\n```/)
+    expect(match).not.toBeNull()
+    const body = JSON.parse(match![1])
+    expect(body.total_providers).toBe(1)
+    expect(body.total_models).toBe(1)
+    expect(typeof body.generated_at).toBe("string")
+    expect(Array.isArray(body.providers)).toBe(true)
+    const provider = body.providers[0]
+    expect(provider.slug).toBe("anthropic")
+    expect(typeof provider.dataPolicy).toBe("object")
+    expect(Array.isArray(provider.models)).toBe(true)
+    const model = provider.models[0]
+    expect(model.slug).toBe("anthropic/claude-sonnet-4.6")
+    expect(model.name).toBe("Claude Sonnet 4.6")
+    expect(model.context_length).toBe(200000)
+    expect(typeof model.endpoint).toBe("object")
+    for (const field of [
+      "providers",
+      "total_providers",
+      "total_models",
+      "generated_at",
+      "openRouterDenyDataCollection",
+      "openRouterProvisionalProviders",
+      "input_modalities",
+      "output_modalities",
+      "updated_at",
+    ]) {
+      if (field.startsWith("openRouter")) {
+        expect(section).not.toContain(field)
+      } else {
+        expect(section).toContain(field)
+      }
+    }
+    expect(section).toContain("X-KiloCode-OrganizationId")
+    expect(section).not.toMatch(/same fields as `GET \/models`/)
+  })
+
+  it("documents machine-readable paid model auth, data consent, and data collection errors", () => {
+    const errors = content.slice(
+      content.indexOf("### Machine-readable error types"),
+      content.indexOf("### Guardrail errors"),
+    )
+    expect(errors).toMatch(/`paid_model_auth_required`\s*\|\s*`401`/)
+    expect(errors).toContain("PAID_MODEL_AUTH_REQUIRED")
+    expect(errors).toMatch(/`model_data_consent_required`\s*\|\s*`400`/)
+    expect(errors).toContain("x-should-retry: false")
+    expect(errors).toContain("MODEL_DATA_CONSENT_REQUIRED")
+    expect(errors).toContain("metadata.modelId")
+    expect(errors).toContain("metadata.consentUrl")
+    expect(errors).toMatch(/organization bot keys/i)
+    expect(errors).toMatch(/`data_collection_required`\s*\|\s*`400`/)
+    expect(errors).toMatch(/zero data retention/i)
   })
 })

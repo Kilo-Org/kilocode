@@ -289,6 +289,29 @@ describe("member policy schema and evaluator", () => {
     expect(decide(future, { tool: "bash", shell: bash(["pwd"]) }, match)).toBe("deny")
   })
 
+  test.each(["sh", "dash", "ksh"] as const)("applies shared rules, allowed shells and uncertainty to %s", (kind) => {
+    const parsed = policy({
+      schema_version: 2,
+      shell: {
+        allowed_shells: ["bash", kind],
+        fallback: "allow",
+        rules: [
+          { pattern: "git status *", action: "allow" },
+          { pattern: "git diff *", action: "deny" },
+        ],
+      },
+    })
+    const shell = (commands: string[], uncertain = false): PolicyShell => ({ kind, commands, uncertain })
+    expect(decide(parsed, { tool: "bash", shell: shell(["git status -s"]) }, match)).toBe("allow")
+    expect(decide(parsed, { tool: "bash", shell: shell(["git diff --stat"]) }, match)).toBe("deny")
+    expect(decide(parsed, { tool: "bash", shell: shell(["pwd"]) }, match)).toBe("allow")
+    expect(decide(parsed, { tool: "bash", shell: shell(["git status -s"], true) }, match)).toBe("ask")
+    expect(decide(parsed, { tool: "bash", shell: shell(["git diff --stat"], true) }, match)).toBe("deny")
+    expect(decide(parsed, { tool: "bash", shell: shell([]) }, match)).toBe("ask")
+    const denied = policy({ schema_version: 2, shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } })
+    expect(decide(denied, { tool: "bash", shell: shell(["pwd"]) }, match)).toBe("deny")
+  })
+
   test.each([
     ["*Secret*", "Get-Content Secret", "deny"],
     ["*Secret*", "Get-Content secret", "allow"],

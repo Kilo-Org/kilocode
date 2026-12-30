@@ -15,6 +15,7 @@ import ai.kilocode.rpc.dto.MessageTimeDto
 import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.PartTimeDto
+import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProviderDto
 import ai.kilocode.rpc.dto.SessionVisibilityDto
 import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
@@ -96,6 +97,88 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
 
         assertEquals("", panel.costText())
         assertNull(panel.costTip())
+        assertTrue(panel.costLabel().accessibleContext.accessibleName.isNullOrEmpty())
+        assertFalse(panel.costLabel().isVisible)
+        assertEquals("13.7K", panel.inputTokenText())
+        assertEquals("2.5K", panel.outputTokenText())
+    }
+
+    fun `test hides hosted dollar cost when visibility is restricted and keeps tokens`() {
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        val c = hostedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+
+        assertEquals("", panel.costText())
+        assertNull(panel.costTip())
+        assertTrue(panel.costLabel().accessibleContext.accessibleName.isNullOrEmpty())
+        assertFalse(panel.costLabel().isVisible)
+        assertEquals("13.7K", panel.inputTokenText())
+        assertEquals("2.5K", panel.outputTokenText())
+        assertTrue(panel.tokenText().startsWith("Tokens"))
+    }
+
+    fun `test shows hosted nonzero dollar cost when visibility permits it`() {
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, expiresAt = 5_000)
+        val c = hostedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+
+        assertEquals("$0.07", panel.costText())
+        assertEquals("$0.07 spent in this session", panel.costTip())
+        assertEquals("$0.07 spent in this session", panel.costLabel().accessibleContext.accessibleName)
+        assertTrue(panel.costLabel().isVisible)
+        assertEquals("13.7K", panel.inputTokenText())
+    }
+
+    fun `test scope switch refreshes visibility when policy is unchanged`() {
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+        val calls = rpc.visibilityCalls.size
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        appRpc.state.value = appRpc.state.value.copy(
+            profile = ProfileDto(email = "viewer@example.com", currentOrgId = "org_b"),
+        )
+        flush()
+
+        assertTrue(rpc.visibilityCalls.size > calls)
+        assertEquals("", panel.costText())
+        assertNull(panel.costTip())
+        assertTrue(panel.costLabel().accessibleContext.accessibleName.isNullOrEmpty())
+        assertEquals("13.7K", panel.inputTokenText())
+    }
+
+    fun `test reconnect refreshes visibility decision`() {
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+
+        appRpc.state.value = appRpc.state.value.copy(status = ai.kilocode.rpc.dto.KiloAppStatusDto.DISCONNECTED)
+        flush()
+        val calls = rpc.visibilityCalls.size
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        appRpc.state.value = appRpc.state.value.copy(status = ai.kilocode.rpc.dto.KiloAppStatusDto.READY)
+        flush()
+
+        assertTrue(rpc.visibilityCalls.size > calls)
+        assertEquals("", panel.costText())
+        assertEquals("13.7K", panel.inputTokenText())
+    }
+
+    fun `test expired hosted visibility hides dollar cost and keeps tokens until refreshed`() {
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, expiresAt = 1_000)
+        val c = hostedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        timers.advanceBy(1_000)
+        flush()
+
+        assertEquals("", panel.costText())
+        assertNull(panel.costTip())
+        assertTrue(panel.costLabel().accessibleContext.accessibleName.isNullOrEmpty())
+        assertFalse(panel.costLabel().isVisible)
         assertEquals("13.7K", panel.inputTokenText())
     }
 
@@ -904,6 +987,22 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         return c
     }
 
+    private fun hostedHeader(): ai.kilocode.client.session.controller.SessionController {
+        appRpc.state.value = ai.kilocode.rpc.dto.KiloAppStateDto(
+            ai.kilocode.rpc.dto.KiloAppStatusDto.READY,
+            config = ai.kilocode.rpc.dto.ConfigDto(model = "kilo/gpt-5"),
+        )
+        projectRpc.state.value = workspaceReady()
+        val id = "hosted:kilo-cloud:worktree_one:ses_hosted"
+        rpc.session = session(id, title = "Hosted")
+        val c = controller(id)
+        flush()
+        emit(ChatEventDto.SessionUpdated(id, session(id, title = "Hosted title")), flush = false)
+        emit(ChatEventDto.MessageUpdated(id, assistant().copy(sessionID = id)), flush = false)
+        flush()
+        return c
+    }
+
     private fun assistant(
         cost: Double = 0.07,
         tokens: TokensDto = TokensDto(13_700, 2_000, 500, 75, 25),
@@ -1010,5 +1109,11 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
             if (invalidComponent === watched) invalid.add(invalidComponent)
             super.addInvalidComponent(invalidComponent)
         }
+    }
+
+    private fun SessionHeaderPanel.costLabel(): javax.swing.JLabel {
+        val field = SessionHeaderPanel::class.java.getDeclaredField("cost")
+        field.isAccessible = true
+        return field.get(this) as javax.swing.JLabel
     }
 }

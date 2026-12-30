@@ -27,7 +27,7 @@ Using organization credits works exactly like spending [individual credits](/doc
 
 ### Buying Organization Credits
 
-1. **Navigate to Organization tab** in dashboard
+1. **Navigate to your Organization page** (profile page → **Your Organizations** → **View details**) in the dashboard
 2. **Click "Buy More Credits"**
 3. **Select credit amount** ($50, $100, $250, $500, $1000+)
 4. **Complete payment** using saved payment method
@@ -53,7 +53,7 @@ To fill empty seats or remove members ahead of seat deletion, see the [team mana
 
 ### Adding Seats
 
-1. **Go to Organization tab**
+1. **Go to your Organization page** (profile page → **Your Organizations** → **View details**)
 2. **Click "Add Seats"**
 3. **Enter number of additional seats**
 4. **Review pro-rated cost** for current billing cycle
@@ -61,7 +61,7 @@ To fill empty seats or remove members ahead of seat deletion, see the [team mana
 
 ### Removing Seats
 
-1. **Navigate to Organization tab**
+1. **Navigate to your Organization page** (profile page → **Your Organizations** → **View details**)
 2. **Click "Remove Seats"**
 3. **Select seats to remove** (must remove team members first)
 4. **Confirm reduction**

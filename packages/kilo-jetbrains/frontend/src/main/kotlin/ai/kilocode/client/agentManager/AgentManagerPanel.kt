@@ -204,7 +204,7 @@ class AgentManagerPanel(
     private val removedHosted = mutableSetOf<String>()
     private var hostedRun = -1L
     private var deletingHosted: Set<String> = emptySet()
-    private val tree = ActiveTree(
+    private val tree: ActiveTree = ActiveTree(
         KiloBundle.message("worktree.empty"),
         cfg = ActiveConfig(
             hoverActions = true,
@@ -242,6 +242,7 @@ class AgentManagerPanel(
                 touch()
                 ordering.move(move)
                 sync()
+                tree.select(move.key)
             },
             reparent = { row, parent ->
                 parent == null || parent is AgentManagerLayout.Header && row !is AgentManagerLayout.Header
@@ -395,7 +396,7 @@ class AgentManagerPanel(
                 val baseline = creationStamps.remove(previous)
                 val focus = baseline == null || baseline == stamps()
                 if (focus) {
-                    if (tree.select(key, expand = false)) tree.focus()
+                    if (tree.select(key)) tree.focus()
                     item(key)?.takeIf { controller.progress(it.id) == null }?.let { open(it, focus = true) }
                 } else {
                     item(key)?.takeIf { controller.progress(it.id) == null }?.let {
@@ -407,7 +408,7 @@ class AgentManagerPanel(
                 creationStamps[key] = stamps()
                 // Focus the list so the freshly created worktree renders as an active selection rather
                 // than the inactive highlight it would get while focus stays on the toolbar.
-                if (tree.select(key, expand = false)) tree.focus()
+                if (tree.select(key)) tree.focus()
                 item(key)?.takeIf { controller.progress(it.id) == null }?.let { open(it, focus = false) }
             }
         }
@@ -555,7 +556,7 @@ class AgentManagerPanel(
         if (!canMove(key) || ordering.section(section) == null) return
         ordering.move(key, section)
         sync()
-        tree.select(key, expand = false)
+        tree.select(key)
         touch()
     }
 
@@ -640,7 +641,7 @@ class AgentManagerPanel(
         pendingHosted[pending.ref.key] = pending
         ordering.insert(pending.ref.key, section?.takeIf { ordering.section(it) != null })
         sync()
-        tree.select(pending.ref.key, expand = false)
+        tree.select(pending.ref.key)
         tree.focus()
         openHosted(target, pending)
         hostedCs.launch {
@@ -698,7 +699,7 @@ class AgentManagerPanel(
                 sync()
                 target.service<HostedManagementService>().select(workspace.ref, session.id)
                 if (focus) {
-                    tree.select(workspace.ref.key, expand = false)
+                    tree.select(workspace.ref.key)
                     tree.focus()
                     openHosted(target, workspace)
                     closeHostedPending(target, pending)
