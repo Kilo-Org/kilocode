@@ -2,7 +2,8 @@
 // built from the v1 schema fixture. Nothing here reaches a real Kilo folder.
 import { Database as SQLite } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { MigrationItems } from "../../src/migration/items"
@@ -12,13 +13,25 @@ const open: SQLite[] = []
 
 /** Closes every store and removes every machine the tests made; call it in `afterEach`. */
 export async function cleanup() {
-  for (const db of open.splice(0)) db.close()
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  closeAll()
+  // Bun may finalize SQLite handles after close on Windows.
+  if (process.platform === "win32") Bun.gc(true)
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })))
 }
 
 /** Closes the stores still open, as quitting every Kilo app does. */
 export function closeAll() {
   for (const db of open.splice(0)) db.close()
+}
+
+/** Snapshot an idle writer before SQLite checkpoints and removes its WAL on last close. */
+export async function closeWithWal(store: string) {
+  const files = [store, `${store}-wal`]
+  const bytes = await Promise.all(files.map((file) => readFile(file)))
+  closeAll()
+  if (existsSync(files[1])) return
+  await rm(`${store}-shm`, { force: true })
+  await Promise.all(files.map((file, index) => writeFile(file, bytes[index])))
 }
 
 export const day = 86_400_000

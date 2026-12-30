@@ -178,7 +178,7 @@ test("with a backup, the backup passes before the store is opened, then the move
   // The archive holds the store as it was before the move.
   const out = path.join(box.root, "unpacked")
   await mkdir(out)
-  const tar = Bun.spawnSync(["tar", "-xzf", path.join(report.backup!.path, "data", "kilo.db.tar.gz"), "-C", out])
+  const tar = Bun.spawnSync(["tar", "-xzf", "kilo.db.tar.gz", "-C", out], { cwd: path.join(report.backup!.path, "data") })
   expect(tar.exitCode).toBe(0)
   expect(await sha(path.join(out, "kilo.db"))).toBe(before)
 }, 60_000)

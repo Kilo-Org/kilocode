@@ -3,6 +3,7 @@
 import { Database as SQLite } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
+import { execFileSync } from "node:child_process"
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
@@ -100,8 +101,13 @@ test("a failed backup stops the move with the restore steps; kilo migrate --yes 
   // goes beside the Kilo data folder.
   const folder = MigrationBackup.target(box.paths.data)
   const home = path.dirname(box.paths.data)
-  await chmod(home, 0o555)
-  const failed = await migrate(box, "--sessions", "all", "--backup", "--yes").finally(() => chmod(home, 0o755))
+  // Windows chmod does not control directory creation. Deny only adding subdirectories to this fixture parent.
+  if (process.platform === "win32") execFileSync("icacls.exe", [home, "/deny", "*S-1-1-0:(AD)"])
+  else await chmod(home, 0o555)
+  const failed = await migrate(box, "--sessions", "all", "--backup", "--yes").finally(async () => {
+    if (process.platform === "win32") execFileSync("icacls.exe", [home, "/remove:d", "*S-1-1-0"])
+    else await chmod(home, 0o755)
+  })
   expect(failed.code).toBe(1)
   expect(failed.stderr).toContain(
     MigrateCopy.text("migration.failed", { step: MigrateCopy.text("migration.step.backing_up"), message: "" }).split(

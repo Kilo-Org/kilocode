@@ -153,7 +153,7 @@ function readProjects(db: Reader) {
     >(hasDirectories ? "SELECT worktree AS path FROM project UNION SELECT directory AS path FROM project_directory" : "SELECT worktree AS path FROM project")
     .all()
   // The global project of sessions outside any repository has the root as its worktree; it is no project folder.
-  return [...new Set(rows.map((row) => row.path))]
+  return [...new Set(rows.map((row) => path.normalize(row.path)))]
     .filter((dir) => path.isAbsolute(dir) && path.dirname(dir) !== dir)
     .sort()
 }

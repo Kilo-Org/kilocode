@@ -12,7 +12,7 @@ import { MigrationHolders } from "../src/migration/holders"
 import { MigrationBind } from "../src/migration/bind"
 import { MigrationFailure } from "../src/migration/failure"
 import { MigrationTar } from "../src/migration/tar"
-import { cleanup, closeAll, machine, v1Store } from "./lib/v1-machine"
+import { cleanup, closeAll, closeWithWal, machine, v1Store } from "./lib/v1-machine"
 
 afterEach(cleanup)
 
@@ -49,10 +49,11 @@ const shared = { KILO_DISABLE_CHANNEL_DB: "1" }
 const sha = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex")
 
 /** A v1 machine whose v1 apps are closed, with every kind of file the backup copies. */
-async function filled() {
+async function filled(wal = false) {
   const box = await machine()
   await v1Store(box.store)
-  closeAll()
+  if (wal) await closeWithWal(box.store)
+  else closeAll()
   const files: Record<string, string> = {
     [path.join(box.paths.data, "auth.json")]: '{"kilo":{"type":"api","key":"secret"}}',
     [path.join(box.paths.data, "mcp-auth.json")]: "{}",
@@ -121,7 +122,7 @@ test("a rejected progress publication does not poison failure recording", async 
 })
 
 test("the backup holds the store as one gzip tar and plain copies, and leaves the originals byte for byte", async () => {
-  const box = await filled()
+  const box = await filled(true)
   await confirmed(box.paths.data)
   const originals = await Promise.all([box.store, `${box.store}-wal`, ...Object.keys(box.files)].filter(existsSync).map(sha))
   const statuses: KiloMigrationRpc.Status[] = []
@@ -146,7 +147,7 @@ test("the backup holds the store as one gzip tar and plain copies, and leaves th
   expect(await readFile(path.join(folder, "data", "memory", "prj", "project.md"), "utf8")).toBe("# memory")
   expect(await readFile(path.join(folder, "state", "prompt-history.jsonl"), "utf8")).toBe('{"input":"hello"}\n')
   expect(await readFile(path.join(folder, "config", "skills", "review", "SKILL.md"), "utf8")).toBe("# review")
-  expect(await readlink(path.join(folder, "config", "review.md"))).toBe("skills/review/SKILL.md")
+  expect(await readlink(path.join(folder, "config", "review.md"))).toBe(await readlink(path.join(box.paths.config, "review.md")))
   expect(await readFile(path.join(folder, "desktop", "Kilo Desktop", "kilo.jsonc"), "utf8")).toBe('{"mcp":{}}')
   expect(
     await readFile(path.join(folder, "state-parent", "kilo-sandbox-preference", `${"b".repeat(64)}.json`), "utf8"),
@@ -176,12 +177,11 @@ test("the backup holds the store as one gzip tar and plain copies, and leaves th
 }, 60_000)
 
 test("the system tar unpacks the store archive, so a restore needs no Kilo app", async () => {
-  if (process.platform === "win32") return
-  const box = await filled()
+  const box = await filled(true)
   await confirmed(box.paths.data)
   const backup = await Migration.make({ ...box.paths, home: box.home }, shared).backup()
   const out = await mkdtemp(path.join(box.root, "restore-"))
-  const tar = Bun.spawnSync(["tar", "-xzf", path.join(backup.path, "data", "kilo.db.tar.gz"), "-C", out])
+  const tar = Bun.spawnSync(["tar", "-xzf", "kilo.db.tar.gz", "-C", out], { cwd: path.join(backup.path, "data") })
   expect(tar.exitCode).toBe(0)
   expect(await sha(path.join(out, "kilo.db"))).toBe(await sha(box.store))
   expect(await sha(path.join(out, "kilo.db-wal"))).toBe(await sha(`${box.store}-wal`))
@@ -357,8 +357,10 @@ test("a WAL appearing or disappearing during archive readback prevents publicati
 test("a source that cannot be inspected is not a missing optional file", async () => {
   const box = await filled()
   const target = MigrationBackup.target(box.paths.data)
-  const paths = { ...box.paths, config: path.join(box.store, "not-a-directory") }
-  await expect(MigrationBackup.run({ ...box, paths, target, env: shared })).rejects.toMatchObject({ code: "ENOTDIR" })
+  // Windows reports ENOENT for a non-directory ancestor. A malformed path fails on every platform.
+  const windows = process.platform === "win32"
+  const paths = { ...box.paths, config: path.join(box.store, windows ? "bad\0path" : "not-a-directory") }
+  await expect(MigrationBackup.run({ ...box, paths, target, env: shared })).rejects.toMatchObject({ code: windows ? "ERR_INVALID_ARG_VALUE" : "ENOTDIR" })
   expect(existsSync(target)).toBe(false)
 })
 

@@ -562,7 +562,7 @@ function updatedSince(store: string, time: string) {
 
 /** Restore steps that need no Kilo app, with this machine's paths. */
 function readme(input: Input, manifest: Manifest) {
-  const quote = (value: string) => `"${value.replace(/[\\"$`]/g, "\\$&")}"`
+  const quote = (value: string) => `"${value.replace(process.platform === "win32" ? /["$`]/g : /[\\"$`]/g, "\\$&")}"`
   const aside = path.join(path.dirname(input.paths.data), "kilo-restore-aside")
   const store = path.basename(input.store)
   const all = [...manifest.files, ...manifest.links]

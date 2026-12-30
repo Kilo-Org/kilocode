@@ -9,7 +9,8 @@ import { MigrationConvert } from "../src/migration/convert"
 import type { MigrationEngine } from "../src/migration/engine"
 import { MigrationFailure } from "../src/migration/failure"
 import { MigrationRecord } from "../src/migration/record"
-import { cleanup, closeAll, conversationIDs, day, machine, now, v1Conversations } from "./lib/v1-machine"
+import { inheritedEnv } from "./lib/serve"
+import { cleanup, closeAll, closeWithWal, conversationIDs, day, machine, now, v1Conversations } from "./lib/v1-machine"
 
 afterEach(cleanup)
 
@@ -308,7 +309,9 @@ test("an interrupted journal resumes, but never clears events after advancing to
 })
 
 test("refuses before the move is confirmed and past its backup, and kilo.db, its WAL and auth.json stay byte for byte", async () => {
-  const box = await confirmed()
+  const box = await machine()
+  await v1Conversations(box.store, path.join(box.root, "work"))
+  await closeWithWal(box.store)
   await writeFile(path.join(box.paths.data, "auth.json"), JSON.stringify({ openai: { type: "api", key: "authjson-key" } }))
   const files = [box.store, `${box.store}-wal`, path.join(box.paths.data, "auth.json")]
   const before = await Promise.all(files.map(sha))
@@ -338,11 +341,8 @@ test("a server the host starts on a confirmed store converts nothing by itself",
   const box = await confirmed()
   await record(box.paths.data, "failed", "converting")
   using backend = fixture()
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("XDG_") && !/^(OPENCODE|KILO2?)_/.test(key)),
-  )
   const env = {
-    ...inherited,
+    ...inheritedEnv(process.env),
     HOME: box.home,
     USERPROFILE: box.home,
     TMPDIR: path.join(box.root, "tmp"),

@@ -10,7 +10,7 @@ import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
 import { MigrationGate } from "../src/migration/gate"
 import { MigrationRecord } from "../src/migration/record"
-import { cleanup, closeAll, machine, v1Store } from "./lib/v1-machine"
+import { cleanup, closeAll, closeWithWal, machine, v1Store } from "./lib/v1-machine"
 import { inheritedEnv, serveStdio } from "./lib/serve"
 
 afterEach(cleanup)
@@ -155,7 +155,7 @@ test("a machine without v1 data starts and serves normally", async () => {
 test("a server on a machine with v1 data serves only the move, and leaves v1's files as they are", async () => {
   const box = await machine()
   await v1Store(box.store)
-  closeAll()
+  await closeWithWal(box.store)
   const sha = async (file: string) =>
     createHash("sha256")
       .update(await readFile(file))
