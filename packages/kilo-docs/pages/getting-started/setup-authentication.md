@@ -189,11 +189,13 @@ KILO_API_KEY=kilo_pat_... kilo run -m kilo/kilo-auto/free "say hello"
 
 - Use a personal access token for your own scripts and tools.
 - Use an organization bot key for automation the organization owns.
-- In CI, prefer [workload OIDC token exchange](/docs/collaborate/teams/service-accounts#workload-oidc-token-exchange) with a Service Account. Use a key only if you must.
+- In CI, prefer [workload OIDC token exchange](/docs/collaborate/teams/service-accounts#workload-oidc-token-exchange) with a Service Account. You can pass the exchanged access token in `KILO_API_KEY`. Use a long-lived key only if you must.
 
-When `KILO_API_KEY` is set, it is the only credential the CLI uses for Kilo Gateway model catalog and inference requests, even if you are also signed in. If the key is rejected, the run fails with the reason; it does not fall back to your signed-in account. Unset `KILO_API_KEY` to use your account again. The key covers the model catalog and inference only. Organization policy is not applied to a key run, even if you are signed in. Session sync and Cloud Agents use your signed-in account and are unavailable without one.
+When `KILO_API_KEY` is set, it is the only credential the CLI uses for Kilo Gateway requests, even if you are also signed in: the model catalog, chat, image generation, audio transcription, and codebase indexing embeddings. If the key is rejected, the run fails with the reason; it does not fall back to your signed-in account. Unset `KILO_API_KEY` to use your account again.
 
-On Kilo's own hosts the CLI accepts only `kilo_pat_...` and `kilo_bot_...` values and refuses a legacy API key before sending any request. When `KILO_AI_GATEWAY_URL` or `KILO_API_URL` points to another host, such as a credential proxy, the CLI does not check the value of `KILO_API_KEY`; it sends it as the bearer token and the proxy decides whether to accept it.
+A key run does not use your signed-in account for anything else. Organization policy is not applied, and sessions are not added to your account's session history. Custom auto routers, Cloud Agents, and session sync need a signed-in account with `KILO_API_KEY` unset.
+
+On Kilo's own hosts the CLI accepts only personal access tokens (`kilo_pat_...`), bot keys (`kilo_bot_...`), and workload access tokens from the OIDC exchange, and refuses a legacy API key before sending any request. When `KILO_AI_GATEWAY_URL` or `KILO_API_URL` points to another host, such as a credential proxy, the CLI does not check the value of `KILO_API_KEY`; it sends it as the bearer token and the proxy decides whether to accept it.
 
 Run `kilo account status` to see which credential is active. The key is always shown masked:
 
