@@ -15,6 +15,35 @@ import { cleanup, closeAll, machine, v1Store } from "./lib/v1-machine"
 
 afterEach(cleanup)
 
+test("a partial or same-process lock cannot be taken by another backup", async () => {
+  const box = await machine()
+  const file = path.join(box.paths.data, "migration.lock")
+  for (const owner of ["", String(process.pid)]) {
+    await writeFile(file, owner)
+    await expect(Migration.make(box.paths, shared).backup()).rejects.toMatchObject({ code: "busy" })
+    expect(await readFile(file, "utf8")).toBe(owner)
+  }
+})
+
+test("only one contender replaces a dead owner and only its token releases the lock", async () => {
+  const box = await machine()
+  const file = path.join(box.paths.data, "migration.lock")
+  const child = Bun.spawn([process.execPath, "-e", "process.exit(0)"])
+  await child.exited
+  await writeFile(file, String(child.pid))
+  const results = await Promise.allSettled([Migration.lock(box.paths.data), Migration.lock(box.paths.data)])
+  const winners = results.filter((result) => result.status === "fulfilled")
+  expect(winners).toHaveLength(1)
+  expect(results.find((result) => result.status === "rejected")?.reason).toMatchObject({ code: "busy" })
+  const release = winners[0].value
+  await release()
+  const next = await Migration.lock(box.paths.data)
+  await release()
+  await expect(Migration.lock(box.paths.data)).rejects.toMatchObject({ code: "busy" })
+  await next()
+  expect(existsSync(file)).toBe(false)
+})
+
 const shared = { KILO_DISABLE_CHANNEL_DB: "1" }
 const sha = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex")
 

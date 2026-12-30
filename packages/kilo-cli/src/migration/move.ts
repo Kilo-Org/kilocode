@@ -154,6 +154,13 @@ export function make(ctx: Context) {
   }
 
   async function resume(input: { readonly backup?: KiloMigrationRpc.BackupChoice } = {}) {
+    const release = await ctx.lock()
+    await resumeLocked(input.backup).finally(release)
+    void drive()
+    return ctx.status()
+  }
+
+  async function resumeLocked(choice?: KiloMigrationRpc.BackupChoice) {
     const install = KiloDatabase.readInstall(data)
     const migration = install.kind === "found" ? install.record.migration : undefined
     if (migration?.state !== "failed" || !migration.error?.resumable)
@@ -161,10 +168,8 @@ export function make(ctx: Context) {
     if (!MigrationBind.owns(ctx.bound(), ctx.store))
       throw new MigrationFailure("not_resumable", `The move to Kilo v2 runs on ${ctx.bound().store}, not on ${ctx.store}.`)
     const during = migration.error.during
-    const backup = await chosen(migration, input.backup)
+    const backup = await chosen(migration, choice)
     await record((current) => ({ ...current, state: during, error: undefined, backup }))
-    void drive()
-    return ctx.status()
   }
 
   /**

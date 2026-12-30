@@ -11,11 +11,12 @@ export * as Migration from "./index"
 import { KiloMigration } from "@kilocode/kilo-plugin"
 import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { Flock } from "@opencode/util/flock"
 import { Global } from "@opencode/util/global"
 import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import { Effect, Layer, PubSub, Stream } from "effect"
 import { existsSync, statSync } from "node:fs"
-import { readFile, rm, writeFile } from "node:fs/promises"
+import { readFile, rename, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { KiloDatabase } from "../database"
@@ -317,21 +318,31 @@ const PROGRESS_INTERVAL = 1_000
  * Takes the machine-wide lock of the move: `migration.lock` in the shared data folder, so every server process on the
  * machine sees it (Kilo Desktop gives its server its own state folder). A lock whose process is gone is taken over.
  */
-async function lock(data: string) {
+export async function lock(data: string) {
   const file = path.join(data, "migration.lock")
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await writeFile(file, String(process.pid), { flag: "wx", mode: 0o600 })
-      return () => rm(file, { force: true })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+  // Serialize changes to the PID file, not the move. Sleep must never evict a live runner.
+  const change = (fn: () => Promise<void>) => Flock.withLock("migration-owner", fn, { dir: data })
+  const token = `${process.pid}:${crypto.randomUUID()}`
+  await change(async () => {
+    const current = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
+    if (current !== undefined) {
+      const pid = Number(current.split(":")[0])
+      if (!Number.isSafeInteger(pid) || pid <= 0 || alive(pid))
+        throw new MigrationFailure("busy", `Another Kilo process holds ${file}.`)
     }
-    const owner = Number(await readFile(file, "utf8").catch(() => ""))
-    if (Number.isInteger(owner) && owner > 0 && owner !== process.pid && alive(owner))
-      throw new MigrationFailure("busy", `Kilo process ${owner} is already running the move to Kilo v2.`)
-    await rm(file, { force: true })
-  }
-  throw new MigrationFailure("busy", `Could not take ${file}.`)
+    const temp = `${file}.${crypto.randomUUID()}.tmp`
+    try {
+      await writeFile(temp, token, { flag: "wx", mode: 0o600 })
+      await rename(temp, file)
+    } finally {
+      await rm(temp, { force: true })
+    }
+  })
+  return () => change(async () => {
+    if ((await readFile(file, "utf8")) === token) await rm(file)
+  })
 }
 
 function alive(pid: number) {
@@ -339,7 +350,7 @@ function alive(pid: number) {
     process.kill(pid, 0)
     return true
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM"
+    return (error as NodeJS.ErrnoException).code !== "ESRCH"
   }
 }
 
