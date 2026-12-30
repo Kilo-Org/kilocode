@@ -527,6 +527,8 @@ describe("Kilo config discovery", () => {
         ["global", "extra-jsonc", "extra-json"],
         ["global", "desktop"],
       ])
+      expect(yield* read({ global: false })).toEqual([["project"], []])
+      expect(yield* read({ global: false, project: false })).toEqual([[], []])
       // An unset variable or a directory that does not exist adds nothing.
       expect(
         yield* withEnv({ KILO_CONFIG_DIR: path.join(tmp.path, "missing") }, () =>

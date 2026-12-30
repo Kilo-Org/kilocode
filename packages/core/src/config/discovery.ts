@@ -178,7 +178,7 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
   )
   const visible = visibleEntries.map((entry) => entry.item)
 
-  const extra = yield* Effect.forEach(layout.extra?.(process.env) ?? [], (item) => fs.isDir(item).pipe(Effect.map((present) => ({ path: AbsolutePath.make(path.resolve(item)), present })))) // kilocode_change(config) seam - host extra directories
+  const extra = yield* Effect.forEach(globalEnabled ? layout.extra?.(process.env) ?? [] : [], (item) => fs.isDir(item).pipe(Effect.map((present) => ({ path: AbsolutePath.make(path.resolve(item)), present })))) // kilocode_change(config) seam - host extra directories require global discovery
   // A custom system directory replaces platform discovery, so it also skips host MDM preferences.
   const preferences =
     globalEnabled && (options?.system ?? true) === true && process.platform === "darwin"
