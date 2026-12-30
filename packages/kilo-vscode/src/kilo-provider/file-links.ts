@@ -21,10 +21,10 @@ function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>):
 }
 
 /**
- * Stat-check candidate paths and return which ones are actual files (not directories).
+ * Stat-check candidate paths and return which ones are actual files or directories.
  *
  * The webview marks every inline code span as a file-link candidate; this confirms
- * which of those candidates resolve to a real file so the webview can promote them
+ * which of those candidates resolve to a real file or directory so the webview can promote them
  * to clickable links and leave the rest as plain code.
  *
  * Containment is enforced twice so auto-validated model output can't probe host
@@ -43,7 +43,7 @@ export function validateFiles(root: string, paths: string[]): Promise<string[]> 
           (real) => {
             if (!contains(realRoot, real)) return null
             return Promise.resolve(vscode.workspace.fs.stat(vscode.Uri.file(real))).then(
-              (s) => (s.type & vscode.FileType.File ? p : null),
+              (s) => (s.type & (vscode.FileType.File | vscode.FileType.Directory) ? p : null),
               () => null,
             )
           },
