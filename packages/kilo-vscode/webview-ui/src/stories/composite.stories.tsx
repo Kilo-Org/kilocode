@@ -576,9 +576,19 @@ const connectedServer = {
   errorDetails: () => undefined,
   isConnected: () => true,
   profileData: () => null,
+  profileStatus: () => undefined,
+  profileLoading: () => false,
+  providerUsage: () => undefined,
+  providerUsageLoading: () => false,
+  providerUsageError: () => undefined,
+  requestProviderUsage: () => undefined,
+  refreshProviderUsage: () => undefined,
   deviceAuth: () => ({ status: "idle" as const }),
-  startLogin: () => {},
-  goToLogin: () => {},
+  reconnectConfirm: () => undefined,
+  startReconnect: () => undefined,
+  confirmReconnect: () => undefined,
+  startLogin: () => undefined,
+  goToLogin: () => undefined,
   vscodeLanguage: () => "en",
   languageOverride: () => undefined,
   workspaceDirectory: () => "/project",
@@ -594,7 +604,7 @@ function approval(req: PermissionRequest, height = 300, connected = false) {
   return (
     <StoryProviders permissions={perms} sessionID={SESSION_ID} status="busy" noPadding>
       {connected ? (
-        <ServerContext.Provider value={connectedServer as any}>
+        <ServerContext.Provider value={connectedServer}>
           <SessionContext.Provider value={session as any}>
             <div style={{ height: `${height}px`, display: "flex", "flex-direction": "column" }}>
               <ChatView />

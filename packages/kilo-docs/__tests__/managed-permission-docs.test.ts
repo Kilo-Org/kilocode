@@ -178,9 +178,10 @@ describe("managed permission documentation", () => {
     expect(authoringAlt).toContain("synthetic")
     expect(authoringAlt).toContain("Supported clients")
     expect(authoringAlt).toContain("Cloud Agents are not supported yet")
-    expect(diagnosticsAlt).toContain("synthetic")
+    expect(diagnosticsAlt).toContain("placeholder")
     expect(diagnosticsAlt).toContain("Supported clients")
-    expect(diagnosticsAlt).toContain("synthetic member")
+    expect(diagnosticsAlt).toContain("Example member")
+    expect(diagnosticsAlt).toContain("Example model")
 
     const editorImages = images(editor)
     expect(editorImages.map((image) => image.src)).toContain(
@@ -210,7 +211,9 @@ describe("managed permission documentation", () => {
       expect(image.alt).not.toMatch(/^(?:image|screenshot|ui)$/i)
     }
 
-    expect(enterprise).not.toMatch(/e2e-permission-policy|trial\.engineer@example\.com|trial\.admin@example\.com/i)
+    expect(enterprise).not.toMatch(
+      /e2e-permission-policy|trial\.engineer@example\.com|trial\.admin@example\.com|trial\/model|Trial model|Trial engineer/i,
+    )
     expect(enterprise).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)
     expect(enterprise).toContain("catalog.example.com")
   })
@@ -245,9 +248,11 @@ describe("managed permission documentation", () => {
     expect(editor).toContain("**Approval provenance**")
     expect(editor).toContain("No forced auto-approval")
     expect(editor).toContain("Run `/reload` from the prompt")
+    expect(editor).toContain("When the refreshed policy still allows or asks for the action")
     expect(editor).toContain(
       "Organization permission policy changed before execution. Retry the operation for a new authorization.",
     )
+    expect(editor).toContain("If the refreshed policy now denies the action or cannot be verified")
     expect(editor).toContain("Organization permission policy is unavailable.")
     expect(editor).toContain("Update Kilo to use this organization's permission policy.")
     expect(editor).toContain("Your organization does not allow unrestricted mode.")

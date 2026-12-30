@@ -212,7 +212,7 @@ The permission flags are independent. An enabled flag anywhere in the applicable
 
 Use **Inspect member policy** to select a direct member and execution OS and inspect the **Cloud-resolved input to Core**: the organization-default and group policy source names and kinds, the anonymous resolved permission layers, the effective Client Configuration flags, the policy revision, and model access decisions for the current catalog. It is explicitly not a final runtime command decision: local, MDM, sandbox, and hard-agent restrictions are not represented and can still ask or deny. The diagnostic is available read-only to Owners, Admins, and Billing managers.
 
-{% image src="/docs/img/enterprise/member-policy-diagnostics.webp" alt="Effective member policy drawer for synthetic example data showing the Supported clients notice, the selected synthetic member with Windows execution OS, model access, group policy sources, and agent permission layers with a revision." width="100%" caption="Inspect member policy shows the Cloud-resolved input to Core for a selected synthetic member and execution OS." /%}
+{% image src="/docs/img/enterprise/member-policy-diagnostics.webp" alt="Effective member policy drawer for synthetic example data showing the Supported clients notice, the selected Example member placeholder (member@example.com) with Windows execution OS, Example model access, group policy sources, and agent permission layers with a revision." width="100%" caption="Inspect member policy shows the Cloud-resolved input to Core for a selected placeholder synthetic member and execution OS." /%}
 
 ### Behavior matrix
 
