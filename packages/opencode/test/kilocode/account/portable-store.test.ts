@@ -73,6 +73,12 @@ test("account data directory follows each supported platform store", () => {
   )
   expect(normalize(accountLocation("win32", { XDG_DATA_HOME: "C:\\" }, "C:\\tests\\home").dir)).toBe("C:/kilo-uts")
   expect(normalize(accountLocation("win32", { XDG_DATA_HOME: "C:/" }, "C:\\tests\\home").dir)).toBe("C:/kilo-uts")
+  expect(normalize(accountLocation("win32", { XDG_DATA_HOME: "D:\\kilo-data\\" }, "C:\\tests\\home").dir)).toBe(
+    "D:/kilo-data/kilo-uts",
+  )
+  expect(normalize(accountLocation("win32", { XDG_DATA_HOME: "D:/kilo-data/" }, "C:\\tests\\home").dir)).toBe(
+    "D:/kilo-data/kilo-uts",
+  )
   expect(
     normalize(
       accountLocation(
