@@ -189,6 +189,107 @@ test.each([
   expect([...scan.paths]).toEqual([...paths])
 })
 
+test.each(["bash", "sh", "dash", "ksh"] as const)(
+  "%s marks raw quoted arguments uncertain without dropping known targets",
+  async (shell) => {
+    const quoted = await Effect.runPromise(classifyShell('git diff "--output=a b"', shell))
+    expect(quoted.managedShell).toEqual({
+      ...shells[shell],
+      commands: ['git diff "--output=a b"'],
+      uncertain: true,
+    })
+    const partial = await Effect.runPromise(classifyShell('git diff --output="a b"', shell))
+    expect(partial.managedShell).toEqual({
+      ...shells[shell],
+      commands: ['git diff --output="a b"'],
+      uncertain: true,
+    })
+    const known = await Effect.runPromise(classifyShell(`git diff '--output=plain'`, shell))
+    expect(known.managedShell).toEqual({
+      ...shells[shell],
+      commands: ["git diff --output=plain"],
+      uncertain: false,
+    })
+  },
+)
+
+test.each([
+  ["bash", true],
+  ["zsh", true],
+  ["pwsh", false],
+] as const)("classifies quoted non-bare arguments for %s", async (shell, uncertain) => {
+  const scan = await Effect.runPromise(classifyShell('git diff "--output=a b"', shell))
+  expect(scan.managedShell).toEqual({
+    ...shells[shell],
+    commands: ['git diff "--output=a b"'],
+    uncertain,
+  })
+})
+
+test.each(['git commit -m "fix typo"', 'grep "foo bar" src'] as const)(
+  "keeps routine quoted bash arguments deterministic: %s",
+  async (script) => {
+    const scan = await Effect.runPromise(classifyShell(script, "bash"))
+    expect(scan.managedShell).toEqual({ ...shells.bash, commands: [script], uncertain: false })
+  },
+)
+
+test.each([
+  ["sh", "env -C ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["dash", "env --chdir ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["ksh", "env --chdir=../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["bash", "env -u LANG -C ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["zsh", "env -iC ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["sh", "env -C../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["dash", "env -C ../outside env -C sub cat notes.txt", ["../outside/sub/notes.txt"]],
+  ["sh", "env -C ../outside cat notes.txt; cat inside.txt", ["../outside/notes.txt", "inside.txt"]],
+  ["sh", "env -C ../outside cat '~/notes.txt'", ["../outside/~/notes.txt"]],
+  ["dash", `env -C "$(pwd)" cat ../outside/notes.txt`, ["../outside/notes.txt"]],
+  ["ksh", `env -C "$DIR" cat ../outside/notes.txt`, ["../outside/notes.txt"]],
+  ["sh", `env -C "$DIR" -C /tmp cat notes.txt`, ["/tmp/notes.txt"]],
+  ["sh", "env -S '-C ${PWD} cat ../outside/notes.txt'", ["../outside/notes.txt"]],
+  ["dash", "env -S '-C ${PWD} cat notes.txt'", ["notes.txt"]],
+  ["sh", "env --chd=/outside cat notes.txt", ["/outside/notes.txt"]],
+  ["dash", "env --chd /outside cat notes.txt", ["/outside/notes.txt"]],
+  ["ksh", "env --c ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["sh", "env --ch ../outside cat notes.txt", ["../outside/notes.txt"]],
+] as const)("resolves env -C relative operands for %s: %s", async (shell, script, expected) => {
+  const scan = await Effect.runPromise(classifyShell(script, shell))
+  expect(scan.managedShell.uncertain).toBe(true)
+  expect([...scan.paths]).toEqual([...expected])
+})
+
+test.each([
+  ["sh", "time -o out.log git diff --stat", ["out.log"]],
+  ["dash", "time -oout.log git diff --stat", ["out.log"]],
+  ["ksh", "time -po out.log git diff --stat", ["out.log"]],
+  ["sh", "time --output=out.log git diff --stat", ["out.log"]],
+  ["bash", "time --output out.log git diff --stat", ["out.log"]],
+  ["sh", "time -o /dev/null git diff --stat", []],
+  ["sh", "time --out out.log git diff --stat", ["out.log"]],
+  ["dash", "time --outp=out.log git diff --stat", ["out.log"]],
+  ["ksh", "time --fo %e git diff --stat", []],
+  ["sh", "time --form=%e git diff --stat", []],
+  ["sh", "time --o out.log git diff --stat", ["out.log"]],
+  ["zsh", "time -f %e git diff --stat", []],
+  ["dash", "time -p git diff --stat", []],
+  ["ksh", "time -v git diff --stat", []],
+] as const)("decomposes GNU time operands for %s: %s", async (shell, script, paths) => {
+  const scan = await Effect.runPromise(classifyShell(script, shell))
+  expect(scan.managedShell.uncertain).toBe(true)
+  expect(scan.managedShell.commands).toEqual([script, "git diff --stat"])
+  expect([...scan.paths]).toEqual([...paths])
+})
+
+test.each([
+  ["pwsh", "time -o out.log git diff --stat", ["time -o out.log git diff --stat"]],
+  ["pwsh", "env -C ../outside cat notes.txt", ["env -C ../outside cat notes.txt"]],
+] as const)("keeps PowerShell %s precommand classification unchanged", async (shell, script, commands) => {
+  const scan = await Effect.runPromise(classifyShell(script, shell))
+  expect(scan.managedShell).toEqual({ ...shells[shell], commands: [...commands], uncertain: false })
+  expect([...scan.paths]).toEqual([])
+})
+
 test.each([
   ["git >../file diff", ["../file"]],
   ["print ok 2>&1", []],
@@ -396,6 +497,133 @@ it.instance("keeps external zsh glob arguments and multios destinations in the s
     expect(result.dirs).toContain(FSUtil.normalizePathPattern(path.resolve(inst.directory, "../*")))
     expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.resolve(inst.directory, "../../*"))])
   }),
+)
+
+for (const [shell, command] of [
+  ["sh", "env -C ../outside cat notes.txt"],
+  ["dash", "env --chdir ../outside cat notes.txt"],
+  ["ksh", "env --chdir=../outside cat notes.txt"],
+  ["sh", "env --chd=../outside cat notes.txt"],
+  ["dash", "env --chd ../outside cat notes.txt"],
+  ["ksh", "env -S '-C ${PWD} cat ../outside/notes.txt'"],
+  ["sh", `env -C "$(pwd)" cat ../outside/notes.txt`],
+] as const) {
+  it.instance(`${shell} resolves env -C relative operands outside the instance: ${command}`, () =>
+    Effect.gen(function* () {
+      const inst = yield* TestInstance
+      const scan = yield* ShellPermission
+      const result = yield* scan.decompose({ shell, command, cwd: inst.directory })
+      expect(result.managedShell).toMatchObject({ kind: shell, uncertain: true })
+      expect(result.managedShell.commands.some((item) => item.startsWith("cat "))).toBe(true)
+      expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.resolve(inst.directory, "../outside/*"))])
+    }),
+  )
+}
+
+unix("resolves env -C symlink bases physically before normalizing relative operands", () =>
+  Effect.gen(function* () {
+    const inst = yield* TestInstance
+    const root = FSUtil.resolve(inst.directory)
+    yield* Effect.promise(() => symlink(".", path.join(root, "link")))
+    const scan = yield* ShellPermission
+    const result = yield* scan.decompose({
+      shell: "sh",
+      command: "env -C link cat ../outside/notes.txt",
+      cwd: inst.directory,
+    })
+    expect(result.managedShell).toMatchObject({ kind: "sh", uncertain: true })
+    expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.resolve(root, "../outside/*"))])
+  }),
+)
+
+unix("resolves quoted tilde env -C operands against the effective directory", () =>
+  Effect.gen(function* () {
+    const inst = yield* TestInstance
+    const scan = yield* ShellPermission
+    const result = yield* scan.decompose({
+      shell: "sh",
+      command: "env -C ../outside cat '~/notes.txt'",
+      cwd: inst.directory,
+    })
+    expect(result.managedShell).toMatchObject({ kind: "sh", uncertain: true })
+    const target = path.dirname(path.resolve(inst.directory, "../outside/~/notes.txt"))
+    expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.join(target, "*"))])
+  }),
+)
+
+unix("does not follow a final symlink operand for env -C file commands", () =>
+  Effect.gen(function* () {
+    const inst = yield* TestInstance
+    const root = FSUtil.resolve(inst.directory)
+    yield* Effect.promise(() => symlink("/etc/passwd", path.join(root, "link")))
+    const scan = yield* ShellPermission
+    const result = yield* scan.decompose({
+      shell: "sh",
+      command: "env -C . rm link",
+      cwd: inst.directory,
+    })
+    expect(result.managedShell).toMatchObject({ kind: "sh", uncertain: true })
+    expect(result.managedDirs).toEqual([])
+  }),
+)
+
+unix(
+  "denies env -C relative operands before spawning under an external-directory deny",
+  () =>
+    Effect.gen(function* () {
+      const inst = yield* TestInstance
+      const tool = yield* (yield* ShellTool).init()
+      const outside = FSUtil.normalizePathPattern(path.resolve(inst.directory, "../outside/*"))
+      const policy = MemberPolicySchema.parse({
+        schema_version: 2,
+        managed: true,
+        organization_id: "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        revision: 1,
+        max_age_seconds: 300,
+        policy: {
+          agent_permissions: {
+            layers: [
+              {
+                schema_version: 2,
+                tools: {
+                  external_directory: {
+                    rules: [{ pattern: outside, action: "deny" }],
+                    fallback: "allow",
+                  },
+                },
+                shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] },
+              },
+            ],
+          },
+        },
+      })
+      const denied = new Error("denied")
+      const result = yield* tool
+        .execute(
+          { command: "env -C ../outside cat notes.txt" },
+          {
+            ...context([], []),
+            ask: (request) =>
+              Effect.sync(() => {
+                const decision = decide(
+                  policy,
+                  {
+                    tool: request.permission,
+                    resources: request.patterns,
+                    shell: request.managedShell,
+                  },
+                  Wildcard.match,
+                )
+                if (decision === "deny") throw denied
+                expect(decision).toBe("allow")
+              }),
+            recheck: () => Effect.void,
+          },
+        )
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBe(denied)
+    }),
+  { git: true, config: { shell: bash ?? "bash" } },
 )
 
 unix(

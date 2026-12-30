@@ -15,6 +15,7 @@ const OPERATORS = new Set([";", "\n", "&&", "||", "|"])
 const REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>", "<", "<>"])
 const BARE = /^[\w./:+%,=@-]+$/
 const NAME = /^[\w./:+\\-]+$/
+const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|[\\/])/
 const NONSPACE = /[^ \t\r\n]/
 const DISPATCH = new Set([
   ".",
@@ -48,7 +49,8 @@ const LOCATIONS = new Set([
   "pp",
 ])
 
-type Word = { text: string; value: string | undefined }
+type Word = { text: string; value: string | undefined; dynamic?: boolean }
+type Join = { dirs: string[]; file: string }
 
 // env -S joins quoted and unquoted fragments of one argument. Decode its escapes
 // without expanding environment variables or interpreting the input as a shell.
@@ -56,13 +58,19 @@ function split(input: string) {
   const words: Word[] = []
   let quote = ""
   let word: string | undefined
+  let dynamic = false
+  const push = () => {
+    if (word == null) return
+    words.push({ text: word, value: word, dynamic })
+    word = undefined
+    dynamic = false
+  }
   for (let i = 0; i < input.length; i++) {
     const ch = input.charAt(i)
     if (!quote && word == null && ch === "#") break
     // env -S treats \_ as a separator outside quotes and a space inside double quotes.
     if (!quote && (/\s/.test(ch) || input.startsWith("\\_", i))) {
-      if (word != null) words.push({ text: word, value: word })
-      word = undefined
+      push()
       if (ch === "\\") i++
       continue
     }
@@ -81,11 +89,20 @@ function split(input: string) {
       word ??= ""
       continue
     }
+    if (ch === "$" && quote !== "'") dynamic = true
     word = (word ?? "") + ch
   }
   if (quote) return undefined
-  if (word != null) words.push({ text: word, value: word })
+  push()
   return words
+}
+
+function long(flag: string, name: string) {
+  if (!flag.startsWith("--")) return undefined
+  const eq = flag.indexOf("=")
+  const key = eq < 0 ? flag.slice(2) : flag.slice(2, eq)
+  if (!key || !name.startsWith(key)) return undefined
+  return { attached: eq >= 0, value: eq >= 0 ? flag.slice(eq + 1) : undefined }
 }
 
 export function interpreter(shell: string) {
@@ -161,14 +178,17 @@ export function classify(
   input: string,
   files: ReadonlySet<string>,
   alias?: (node: Node, name: string, cmdlet: string) => void,
-): { managedShell: PolicyShell; paths: Set<string> } {
+): { managedShell: PolicyShell; paths: Set<string>; joins: Join[] } {
   const runtime = interpreter(shell)
   const commands = new Set<string>()
   const paths = new Set<string>()
-  if (runtime.kind === "unsupported") return { managedShell: { ...runtime, commands: [], uncertain: true }, paths }
+  const joins: Join[] = []
+  if (runtime.kind === "unsupported") return { managedShell: { ...runtime, commands: [], uncertain: true }, paths, joins }
 
   const ps = runtime.kind === "powershell"
   const zsh = runtime.kind === "zsh"
+  const bash = runtime.kind === "bash"
+  const strict = !ps && !bash
   const structural = ps ? PS : UNIX
   let uncertain = root.hasError || NONSPACE.test(input.slice(0, root.startIndex) + input.slice(root.endIndex))
   let location = false
@@ -190,8 +210,44 @@ export function classify(
   }
 
   function record(name: string, args: Word[]) {
+    let base: string | undefined
+    let dirs: string[] = []
+    let known = true
+    const add = (text: string | undefined) => {
+      if (!text) return
+      if (!known) {
+        paths.add(text)
+        return
+      }
+      if (base && !ABSOLUTE.test(text)) {
+        paths.add(posix.join(base, text))
+        joins.push({ dirs: [...dirs], file: text })
+        return
+      }
+      paths.add(text)
+    }
+    const output = (text: string | undefined) => {
+      if (text && text !== "/dev/null") add(text)
+    }
+    const change = (text: string | undefined, dynamic?: boolean) => {
+      if (dynamic || !text) {
+        known = false
+        base = undefined
+        dirs = []
+        return
+      }
+      if (ABSOLUTE.test(text)) {
+        known = true
+        base = text
+        dirs = [text]
+        return
+      }
+      if (!known) return
+      base = base ? posix.join(base, text) : text
+      dirs.push(text)
+    }
     commands.add([name, ...args.map((arg) => arg.text)].join(" "))
-    if ((zsh && name.includes("/")) || /^(?:[./]+[\\/]|[A-Za-z]:[\\/]|[\\/])/.test(name)) paths.add(name)
+    if ((zsh && name.includes("/")) || /^(?:[./]+[\\/]|[A-Za-z]:[\\/]|[\\/])/.test(name)) add(name)
     if (ps) return
     if (DYNAMIC.has(name) || INTERPRETER.test(name)) uncertain = true
 
@@ -207,11 +263,67 @@ export function classify(
         i++
         // A dynamic option can precede a known command, but its exact flags are unknown.
         const flag = arg.value
-        if (flag == null) continue
+        if (flag == null) {
+          if (target === "env") {
+            known = false
+            base = undefined
+            dirs = []
+          }
+          continue
+        }
         if (flag === "--") break
+        if (target === "time") {
+          const out = long(flag, "output")
+          const fmt = long(flag, "format")
+          const spec = out ?? fmt
+          if (spec) {
+            if (spec.attached) {
+              if (out) output(spec.value)
+            } else {
+              const operand = args.at(i)
+              i++
+              if (out) output(operand?.value)
+            }
+            continue
+          }
+          if (flag.startsWith("--")) continue
+          for (let j = 1; j < flag.length; j++) {
+            const ch = flag.charAt(j)
+            if (ch !== "o" && ch !== "f") continue
+            const rest = flag.slice(j + 1)
+            if (rest) {
+              if (ch === "o") output(rest)
+              break
+            }
+            const operand = args.at(i)
+            i++
+            if (ch === "o") output(operand?.value)
+            break
+          }
+          continue
+        }
         if (target === "command" && /^-p*[vV]/.test(flag)) return
         if (target === "exec" && /^-[cl]*a$/.test(flag)) i++
-        if (target === "env" && ENV_OPERAND.test(flag)) i++
+        if (target === "env") {
+          const dir = long(flag, "chdir")
+          if (dir) {
+            if (dir.attached) {
+              change(dir.value, arg.dynamic)
+            } else {
+              const operand = args.at(i)
+              i++
+              change(operand?.value, operand?.dynamic)
+            }
+            continue
+          }
+        }
+        if (target === "env" && ENV_OPERAND.test(flag)) {
+          const operand = args.at(i)
+          i++
+          if (/^-[i0v]*C$/.test(flag)) change(operand?.value, operand?.dynamic)
+        } else if (target === "env" && /^-[i0v]*C./s.test(flag)) {
+          change(flag.replace(/^-[i0v]*C/, ""), arg.dynamic)
+        }
         const match = target === "env" && ENV_SPLIT.exec(flag)
         if (match) {
           // env inserts the split words before the remaining argv and resumes option parsing.
@@ -233,7 +345,7 @@ export function classify(
       }
       const next = args.at(i)?.value
       if (!next || !NAME.test(next)) return
-      if (next.includes("/")) paths.add(next)
+      if (next.includes("/")) add(next)
       commands.add(
         args
           .slice(i)
@@ -248,7 +360,7 @@ export function classify(
     if (!files.has(target)) return
     for (const arg of args.slice(i)) {
       const file = arg.value
-      if (file && !file.startsWith("-") && !arg.text.startsWith("=")) paths.add(file)
+      if (file && !file.startsWith("-") && !arg.text.startsWith("=")) add(file)
     }
   }
 
@@ -294,8 +406,9 @@ export function classify(
       }
       const value = literal(arg, runtime.kind)
       const bare = value !== undefined && BARE.test(value)
-      // Raw quoting can hide an option from the matcher; zsh also expands =command to a path.
-      if (zsh && (!bare || arg.text.startsWith("="))) uncertain = true
+      const option = value !== undefined ? value.startsWith("-") : /^["']?-/.test(arg.text)
+      // Raw quoting can hide an option/target; zsh also expands =command to a path.
+      if ((strict && !bare) || (bash && !bare && option) || (zsh && arg.text.startsWith("="))) uncertain = true
       if (value === undefined) visit(arg)
       words.push({ text: bare ? value : arg.text, value })
     }
@@ -346,5 +459,6 @@ export function classify(
       uncertain: uncertain || !commands.size || (location && count > 1),
     },
     paths,
+    joins,
   }
 }
