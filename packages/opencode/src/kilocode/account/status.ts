@@ -205,8 +205,11 @@ export async function runAccountStatus(input: {
   }
   // The key is the credential in use, so it is reported first; the saved login is only a note after it.
   const using = formatKeyStatus(resolved)
-  // Never create an account store just to report that there is none.
-  if (input.readVersion() === null) {
+  // Never create an account store just to report that there is none. An unreadable store becomes the note below.
+  const empty = await Promise.resolve()
+    .then(() => input.readVersion() === null)
+    .catch(() => false)
+  if (empty) {
     console.log(using)
     return 0
   }

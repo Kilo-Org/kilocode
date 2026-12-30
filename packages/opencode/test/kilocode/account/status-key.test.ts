@@ -74,3 +74,18 @@ test("an active key is reported first even when the saved login is still signing
     "Saved login: Kilo sign-out is pending; run kilo account logout again",
   ])
 })
+
+test("an unreadable account store still reports the key first", async () => {
+  const account = await store()
+  process.env.KILO_API_KEY = PAT
+  // An unavailable store fails both the version probe and the locked read.
+  const broken = () => {
+    throw new Error("Kilo account storage is unavailable")
+  }
+  const result = await status({ ...account, version: broken, run: async () => broken() })
+  expect(result.code).toBe(0)
+  expect(result.text.split("\n")).toEqual([
+    "Using: Kilo API key from KILO_API_KEY (kilo_pat_…KW4w, personal access token)",
+    "Saved login: Kilo account storage is unavailable",
+  ])
+})
