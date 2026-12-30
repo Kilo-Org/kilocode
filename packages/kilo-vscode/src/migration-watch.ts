@@ -60,14 +60,21 @@ export function createMigrationWatch(input: {
   const moved = () => state.current.phase === "open"
 
   const loop = async () => {
+    let failures = 0
     while (!state.disposed && !moved()) {
       const result = await input.status().then(
         (value) => ({ value }),
         (error: unknown) => ({ error }),
       )
       if (state.disposed) return
-      if ("value" in result) set(snapshot(result.value))
-      if ("error" in result) report(describe(result.error))
+      if ("value" in result) {
+        failures = 0
+        set(snapshot(result.value))
+      }
+      if ("error" in result) {
+        report(describe(result.error))
+        if (++failures >= 3) set({ phase: "gated", unavailable: true })
+      }
       if (moved()) return
       await new Promise((resolve) => setTimeout(resolve, state.current.phase === "checking" ? first : interval))
     }
@@ -98,6 +105,7 @@ export function createMigrationWatch(input: {
     ready: () => opened.promise,
     /** The first answer: at once when there is one, else once the status is known. Starts following it. */
     settled(): Promise<MigrationSnapshot> {
+      if (state.disposed) return Promise.resolve({ phase: "gated", unavailable: true })
       if (state.current.phase !== "checking") return Promise.resolve(state.current)
       start()
       return new Promise((resolve) => {
@@ -110,6 +118,7 @@ export function createMigrationWatch(input: {
     snapshot: () => state.current,
     dispose() {
       state.disposed = true
+      if (state.current.phase === "checking") set({ phase: "gated", unavailable: true })
       listeners.clear()
     },
   }
@@ -119,7 +128,7 @@ export type MigrationWatch = ReturnType<typeof createMigrationWatch>
 
 function snapshot(value: KiloMigrationRpc.Status | "absent"): MigrationSnapshot {
   if (value === "absent") return { phase: "open" }
-  return { phase: OPEN.has(value.state) ? "open" : "gated", status: value }
+  return { phase: !value.elsewhere && OPEN.has(value.state) ? "open" : "gated", status: value }
 }
 
 function describe(error: unknown) {

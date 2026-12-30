@@ -33,13 +33,17 @@ export function holdRestoredPanel(panel: WebviewPanel, restore: () => unknown) {
   panel.webview.options = { enableScripts: true }
   panel.webview.html = placeholder()
   const message = panel.webview.onDidReceiveMessage(() => void commands.executeCommand(SIDEBAR))
-  const closed = { value: false }
-  const dispose = panel.onDidDispose(() => (closed.value = true))
-  void watch.ready().then(() => {
+  const stop = watch.onChange((next) => {
+    if (next.phase !== "open") return
+    cleanup()
+    restore()
+  })
+  const dispose = panel.onDidDispose(cleanup)
+  function cleanup() {
+    stop()
     message.dispose()
     dispose.dispose()
-    if (!closed.value) restore()
-  })
+  }
 }
 
 function placeholder() {

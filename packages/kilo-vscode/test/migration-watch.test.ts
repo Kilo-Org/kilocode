@@ -61,6 +61,17 @@ test("a machine without v1 data, or a server without the migration plugin, opens
   }
 })
 
+test("persistent failures settle commands but do not open the state hold", async () => {
+  const steps = script([new Error("offline"), new Error("offline"), new Error("offline"), { state: "done", elsewhere: { store: "other.db" } }, { state: "done" }])
+  const watch = createMigrationWatch({ status: steps.read, log: () => {}, interval: 1 })
+  const seen: MigrationSnapshot[] = []
+  watch.onChange((next) => seen.push(next))
+  expect(await watch.settled()).toEqual({ phase: "gated", unavailable: true })
+  await watch.ready()
+  expect(seen.map((item) => item.phase)).toEqual(["gated", "gated", "open"])
+  watch.dispose()
+})
+
 test("a failed move stays gated until it is resumed and done", async () => {
   const failed: Status = {
     state: "failed",

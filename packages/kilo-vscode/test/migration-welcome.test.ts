@@ -283,6 +283,33 @@ test("a move bound to another store shows the read-only card", async () => {
   expect(run.fake.state.inspects).toBe(0)
 })
 
+test("a finished move elsewhere stays read-only and takes no lease", async () => {
+  const run = welcome({ first: { state: "done", elsewhere: { store: "other.db" } } })
+  run.card.start()
+  await until(() => kind(run.card.view()) === "elsewhere", "read-only")
+  expect(run.leases.taken).toBe(0)
+})
+
+test("a failed lease is retried without a new status and errors clear on progress", async () => {
+  let attempts = 0
+  const run = welcome({ first: { state: "pending" }, lease: async () => {
+    if (++attempts === 1) throw new Error("lease unavailable")
+    return async () => {}
+  } })
+  run.card.start()
+  await until(() => kind(run.card.view()) === "ask", "retry")
+  expect(attempts).toBe(2)
+  run.fake.state.status = { state: "failed" }
+  await until(() => kind(run.card.view()) === "failed", "failure")
+  run.fake.refusals.resume = new Error("refused")
+  run.card.act({ kind: "resume" })
+  await until(() => run.views.some((view) => view.phase === "card" && !!view.error && view.card.kind === "failed"), "refusal")
+  run.fake.state.status = { state: "converting" }
+  await until(() => kind(run.card.view()) === "running", "progress")
+  const next = run.card.view()
+  expect(next.phase === "card" && next.error).toBeUndefined()
+})
+
 test("asks again when inspect fails while the server is away", async () => {
   const run = welcome({ first: { state: "pending" } })
   run.fake.refusals.inspect = new Error("socket closed")

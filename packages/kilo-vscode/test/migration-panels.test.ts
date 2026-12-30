@@ -41,6 +41,25 @@ test("a panel command focuses the sidebar while the move is pending, and runs on
   expect(runs).toEqual(["settings"])
 })
 
+test("closing a held panel detaches its listeners before the move ends", async () => {
+  const moving = watch(["pending", "done"])
+  await moving.settled()
+  let close = () => {}
+  const calls: string[] = []
+  const panel = {
+    webview: { onDidReceiveMessage: () => ({ dispose: () => calls.push("message") }) },
+    onDidDispose: (listener: () => void) => {
+      close = listener
+      return { dispose: () => calls.push("panel") }
+    },
+  }
+  holdRestoredPanel(panel as never, () => calls.push("restore"))
+  close()
+  expect(calls).toEqual(["message", "panel"])
+  await moving.ready()
+  expect(calls).toEqual(["message", "panel"])
+})
+
 test("a restored panel points to the sidebar until the move is done, then loads", async () => {
   const executed = focus()
   const moving = watch(["pending", "converting", "done"])

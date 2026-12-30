@@ -127,10 +127,20 @@ export function createMigrationWelcome(input: {
   const follow = (snapshot: MigrationSnapshot) => {
     if (state.disposed || snapshot.phase === "checking") return
     const status = snapshot.status
+    if (snapshot.unavailable) {
+      state.error = { kind: "lost" }
+      if (!state.card) setCard({ kind: "checking" })
+      else emit()
+      return
+    }
+    state.error = undefined
     if (state.busy && status?.state !== state.busy) state.busy = undefined
     if (snapshot.phase === "open" || !status) return opened(status)
     state.open = false
-    if (status.state === "pending") return pending()
+    if (status.state === "pending" && !status.elsewhere) {
+      pending()
+      return emit()
+    }
     releaseLease()
     if (status.elsewhere) return setCard({ kind: "elsewhere" })
     setCard({ kind: status.state === "failed" ? "failed" : "running", status })
@@ -163,7 +173,14 @@ export function createMigrationWelcome(input: {
         lease.release = release
         return ask()
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        if (abort.signal.aborted || state.disposed) return
+        input.log(`Migration welcome lease: ${describe(error)}`)
+        lease.abort = undefined
+        state.error = { kind: "failed", message: describe(error) }
+        emit()
+        setTimeout(() => follow(input.watch.snapshot()), retry)
+      })
   }
 
   const ask = async () => {
@@ -226,6 +243,7 @@ export function createMigrationWelcome(input: {
     state.error = undefined
     emit()
     void run().catch((cause: unknown) => {
+      if (state.disposed || state.busy !== from) return
       state.error = explain(cause)
       state.busy = undefined
       emit()

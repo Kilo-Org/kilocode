@@ -4,7 +4,7 @@ import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 
 /** `checking` until the first answer, `gated` while the server serves only the move, `open` once it serves all. */
 export type MigrationPhase = "checking" | "gated" | "open"
-export type MigrationSnapshot = { readonly phase: MigrationPhase; readonly status?: KiloMigrationRpc.Status }
+export type MigrationSnapshot = { readonly phase: MigrationPhase; readonly status?: KiloMigrationRpc.Status; readonly unavailable?: boolean }
 
 /** The welcome questions, in order. */
 export type MigrationStep = "sessions" | "backup" | "ready"
