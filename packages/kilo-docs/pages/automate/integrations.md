@@ -30,9 +30,12 @@ Kilo Integrations lets you connect GitHub, GitLab, and Bitbucket Cloud for repos
 
 Before connecting:
 
-- You must have a **GitHub** or **GitLab** account.
+- You need an account for each platform you want to connect: **GitHub**, **GitLab**, **Bitbucket Cloud**, **Slack**, **Linear**, or **DoltHub**.
 - For GitHub: You need permission to install GitHub Apps for the repositories you want Kilo to access.
 - For GitLab: You need **Maintainer** role (or higher) on the projects you want to connect.
+- For Bitbucket Cloud: You need a **Bitbucket Premium** workspace with permission to manage its integration. Bitbucket Cloud is available for Kilo organization accounts only. For Code Reviews, you need a **Workspace Access Token** with the required permissions; see the [Bitbucket Cloud Code Reviews setup guide](/docs/automate/code-reviews/bitbucket#prerequisites).
+- For Slack: You need a Slack workspace where you can install the Kilo app.
+- For Linear: You need a Linear workspace where you can install integrations.
 - For DoltHub: You need a DoltHub account to authorize the OAuth connection.
 - For a Kilo organization, adding a GitHub integration requires the **Owner** or **Admin** role, in addition to permission to install the app on GitHub.
 
