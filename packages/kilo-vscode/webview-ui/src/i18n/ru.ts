@@ -294,6 +294,7 @@ export const dict = {
   "provider.failure.unauthorized": "Учетные данные отклонены (HTTP {{status}}). Войдите снова.",
   "provider.failure.unauthorizedNoStatus": "Учетные данные отклонены. Войдите снова.",
   "provider.failure.unauthenticated": "Вход не выполнен.",
+  "provider.failure.key": "KILO_API_KEY не принят. Проверьте его или удалите.",
   "provider.failure.network": "Не удалось подключиться к провайдеру. Проверьте соединение.",
   "provider.failure.http": "Ошибка провайдера (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Ошибка провайдера.",

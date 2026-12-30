@@ -294,6 +294,7 @@ export const dict = {
   "provider.failure.unauthorized": "اعتبارنامه رد شد (HTTP {{status}}). دوباره وارد شوید.",
   "provider.failure.unauthorizedNoStatus": "اعتبارنامه رد شد. دوباره وارد شوید.",
   "provider.failure.unauthenticated": "وارد نشده‌اید.",
+  "provider.failure.key": "KILO_API_KEY پذیرفته نشد. آن را بررسی یا حذف کنید.",
   "provider.failure.network": "دسترسی به ارائه‌دهنده ممکن نشد. اتصال خود را بررسی کنید.",
   "provider.failure.http": "خطای ارائه‌دهنده (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "خطای ارائه‌دهنده.",

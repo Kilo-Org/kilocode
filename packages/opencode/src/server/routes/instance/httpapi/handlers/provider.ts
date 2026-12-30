@@ -117,6 +117,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
           providerID: id,
           kind: failure?.kind ?? "http",
           ...(failure?.status == null ? {} : { status: failure.status }),
+          ...(id === "kilo" && kilo?.credential ? { credential: kilo.credential } : {}), // kilocode_change
         })
       }
       const defaults = Provider.defaultModelIDs(pickBy(validProviders, (item) => Object.keys(item.models).length > 0))

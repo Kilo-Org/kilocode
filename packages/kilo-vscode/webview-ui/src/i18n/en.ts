@@ -290,6 +290,7 @@ export const dict = {
   "provider.failure.unauthorized": "Credentials rejected (HTTP {{status}}). Sign in again.",
   "provider.failure.unauthorizedNoStatus": "Credentials rejected. Sign in again.",
   "provider.failure.unauthenticated": "Not signed in.",
+  "provider.failure.key": "KILO_API_KEY was not accepted. Check it or unset it.",
   "provider.failure.network": "Couldn't reach the provider. Check your connection.",
   "provider.failure.http": "Provider error (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Provider error.",

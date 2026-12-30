@@ -2,6 +2,16 @@ import { describe, expect, it } from "bun:test"
 import { providerFailure, providerFailureMessageKey, providerFailureNeedsSignIn } from "../../src/shared/provider-model"
 
 describe("providerFailureMessageKey", () => {
+  it("points at KILO_API_KEY when the key caused the failure, with no sign-in action", () => {
+    for (const failure of [
+      { providerID: "kilo", kind: "unauthenticated" as const, credential: "key" as const },
+      { providerID: "kilo", kind: "unauthorized" as const, status: 401, credential: "key" as const },
+    ]) {
+      expect(providerFailureMessageKey(failure)).toEqual({ key: "provider.failure.key" })
+      expect(providerFailureNeedsSignIn(failure)).toBe(false)
+    }
+  })
+
   it("selects the status-bearing keys when a status is present", () => {
     expect(providerFailureMessageKey({ providerID: "kilo", kind: "unauthorized", status: 401 })).toEqual({
       key: "provider.failure.unauthorized",

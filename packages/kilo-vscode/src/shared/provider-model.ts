@@ -56,6 +56,8 @@ export function providerFailure(providerID: string, failures: ProviderFailure[])
 
 /** Localization key (and interpolation vars) for a provider failure reason. Mirrors the CLI/TUI copy. */
 export function providerFailureMessageKey(failure: ProviderFailure): { key: string; vars?: { status: number } } {
+  // Signing in cannot help while KILO_API_KEY takes precedence.
+  if (failure.credential === "key") return { key: "provider.failure.key" }
   switch (failure.kind) {
     case "unauthorized":
       return failure.status
@@ -76,5 +78,6 @@ export function providerFailureMessageKey(failure: ProviderFailure): { key: stri
 
 /** Whether a failure reason should offer a sign-in action, per the canonical copy table. */
 export function providerFailureNeedsSignIn(failure: ProviderFailure): boolean {
+  if (failure.credential === "key") return false
   return failure.kind === "unauthorized" || failure.kind === "unauthenticated"
 }

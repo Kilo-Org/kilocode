@@ -3361,6 +3361,7 @@ export type ProviderFailure = {
   providerID: string
   kind: "unauthorized" | "unauthenticated" | "network" | "schema" | "http"
   status?: number
+  credential?: "key"
 }
 
 export type ProviderAuthMethod = {

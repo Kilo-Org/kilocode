@@ -34,6 +34,16 @@ const ProviderPayload = z.object({
   all: z.array(z.object({ id: z.string(), models: z.record(z.string(), z.unknown()) })),
   connected: z.array(z.string()),
   failed: z.array(z.string()),
+  failures: z
+    .array(
+      z.object({
+        providerID: z.string(),
+        kind: z.string(),
+        status: z.number().optional(),
+        credential: z.string().optional(),
+      }),
+    )
+    .optional(),
 })
 const SessionPayload = z.object({ id: z.string() })
 
@@ -469,6 +479,53 @@ it.instance(
       )
       expect(err).toBeInstanceOf(Error)
       expect(Date.now() - started).toBeLessThan(5_000)
+    }),
+  cfg,
+)
+
+for (const [name, value, answer, expected] of [
+  [
+    "a refused key",
+    "sk-not-a-kilo-key-1234",
+    undefined,
+    { providerID: "kilo", kind: "unauthenticated", credential: "key" },
+  ],
+  [
+    "a rejected key",
+    PAT,
+    () => Response.json({ error: "invalid_token" }, { status: 401 }),
+    { providerID: "kilo", kind: "unauthorized", status: 401, credential: "key" },
+  ],
+] as const) {
+  it.instance(
+    `the provider list marks ${name} as a KILO_API_KEY failure`,
+    () =>
+      Effect.gen(function* () {
+        const dir = (yield* TestInstance).directory
+        const hits: Hit[] = []
+        const server = yield* gateway(hits, answer)
+        yield* official(server.url.href, value)
+        const payload = ProviderPayload.parse((yield* request("/provider", dir)).body)
+        expect(payload.failed).toContain("kilo")
+        expect(payload.failures).toContainEqual(expected)
+      }),
+    cfg,
+  )
+}
+
+it.instance(
+  "a signed-out failure without a key carries no credential marker",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const hits: Hit[] = []
+      const server = yield* gateway(hits, () => Response.json({ error: "invalid_token" }, { status: 401 }))
+      yield* env({
+        KILO_CLI_UTS_ENVIRONMENT: "development",
+        KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", server.url).href,
+      })
+      const payload = ProviderPayload.parse((yield* request("/provider", dir)).body)
+      for (const failure of payload.failures ?? []) expect(failure.credential).toBeUndefined()
     }),
   cfg,
 )

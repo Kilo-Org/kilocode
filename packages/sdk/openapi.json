@@ -43459,6 +43459,10 @@
           },
           "status": {
             "type": "integer"
+          },
+          "credential": {
+            "type": "string",
+            "enum": ["key"]
           }
         },
         "required": ["providerID", "kind"],

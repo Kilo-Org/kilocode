@@ -1473,6 +1473,7 @@ export const dict = {
   "provider.failure.unauthorized": "Credenziali rifiutate (HTTP {{status}}). Accedi di nuovo.",
   "provider.failure.unauthorizedNoStatus": "Credenziali rifiutate. Accedi di nuovo.",
   "provider.failure.unauthenticated": "Non hai effettuato l'accesso.",
+  "provider.failure.key": "KILO_API_KEY non è stata accettata. Controllala o rimuovila.",
   "provider.failure.network": "Impossibile raggiungere il provider. Controlla la connessione.",
   "provider.failure.http": "Errore del provider (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Errore del provider.",

@@ -60,6 +60,8 @@ export type AnonymousCatalog = { status: "anonymous"; models: Provider["models"]
 export type CatalogFailure = {
   kind: "unauthorized" | "unauthenticated" | "network" | "schema" | "http"
   status?: number
+  /** Set when KILO_API_KEY caused the failure: signing in cannot fix it while the key is set. */
+  credential?: "key"
 }
 
 type CatalogResult =
@@ -439,7 +441,10 @@ function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
           result.error.kind === "unauthorized"
             ? keyMessages.rejected(key.value, refused.reason)
             : "The Kilo model catalog is unavailable.",
-        failure: failure(result.error),
+        failure:
+          result.error.kind === "unauthorized"
+            ? { ...failure(result.error), credential: "key" }
+            : failure(result.error),
       }
     },
     (error: unknown): CatalogResult | undefined => {
@@ -459,7 +464,11 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
   const env = resolveKey()
   if (env.kind === "legacy" || env.kind === "invalid") {
     invalidateCatalog()
-    return { status: "unavailable", message: keyMessages[env.kind], failure: { kind: "unauthenticated" } }
+    return {
+      status: "unavailable",
+      message: keyMessages[env.kind],
+      failure: { kind: "unauthenticated", credential: "key" },
+    }
   }
   if (env.kind !== "none") return keyCatalog(env)
   const { state } = await serveAccount.read()
