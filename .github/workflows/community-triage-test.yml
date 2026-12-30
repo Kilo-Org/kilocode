@@ -8,7 +8,10 @@ on:
   pull_request:
     paths:
       - script/kilocode/community-triage*.ts
+      - script/kilocode/issue-guard*.ts
       - .github/workflows/community-*.yml
+      - .github/workflows/issue-guard.yml
+      - .github/ISSUE_TEMPLATE/*.yml
       - .github/community-maintainers.json
   workflow_dispatch:
 
@@ -35,4 +38,4 @@ jobs:
 
       - name: Test
         working-directory: script/kilocode
-        run: bun test community-triage.test.ts
+        run: bun test community-triage.test.ts issue-guard.test.ts workflow-policy.test.ts

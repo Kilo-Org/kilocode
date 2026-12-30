@@ -8,6 +8,7 @@
 // Flow and rules: docs/community-triage.md
 
 import { appendFileSync } from "node:fs"
+import { assess, guard } from "./issue-guard"
 
 export const DAY = 24 * 60 * 60 * 1000
 export const WAIT_DAYS = 14
@@ -274,20 +275,41 @@ export type Row = {
   quick?: Quick
 }
 
+export type Flagged = {
+  number: number
+  title: string
+  url: string
+  author: string
+  created: number
+  total: number
+}
+
 export type Digest = { title: string; counts: string; blocks: string[] }
 
 // Split into a title, a one-line count summary and one block per section, so
 // Slack can show the summary and put the lists in a thread.
-export function parts(rows: Row[], mode: "md" | "slack", repo: string, now: number, limit = LIMIT): Digest {
-  const link = (row: Row) => {
+export function parts(
+  rows: Row[],
+  mode: "md" | "slack",
+  repo: string,
+  now: number,
+  limit = LIMIT,
+  flagged: Flagged[] = [],
+): Digest {
+  const link = (row: Pick<Row, "number" | "title" | "url">) => {
     const text = `#${row.number} ${row.title.replace(/[<>|]/g, "")}`
     return mode === "md" ? `[${text}](${row.url})` : `<${row.url}|${text}>`
   }
-  const age = (row: Row) => Math.floor((now - row.created) / DAY)
+  const age = (row: Pick<Row, "created">) => Math.floor((now - row.created) / DAY)
   const bold = (text: string) => (mode === "md" ? `**${text}**` : `*${text}*`)
   const open = rows
   const found: { short: string; count: number; text: string }[] = []
-  const section = (name: string, short: string, list: Row[], note: (row: Row) => string) => {
+  const section = <T extends Pick<Row, "number" | "title" | "url" | "author">>(
+    name: string,
+    short: string,
+    list: T[],
+    note: (row: T) => string,
+  ) => {
     if (list.length === 0) return
     const shown = list.slice(0, limit).map((row) => `- ${link(row)} (@${row.author}, ${note(row)})`)
     const more = list.length > limit ? [`- ...and ${list.length - limit} more`] : []
@@ -325,6 +347,12 @@ export function parts(rows: Row[], mode: "md" | "slack", repo: string, now: numb
     state("awaiting").sort((a, b) => (awaiting(b)?.days ?? 0) - (awaiting(a)?.days ?? 0)),
     (row) => `${awaiting(row)?.days}d waiting${ci(row)}`,
   )
+  section(
+    "Flagged inappropriate (review / ban)",
+    "Inappropriate",
+    flagged,
+    (row) => `${row.total} total, ${age(row)}d ago`,
+  )
 
   const firsts = open.filter((row) => row.first).length
 
@@ -337,8 +365,15 @@ export function parts(rows: Row[], mode: "md" | "slack", repo: string, now: numb
   }
 }
 
-export function digest(rows: Row[], mode: "md" | "slack", repo: string, now: number, limit = LIMIT) {
-  const out = parts(rows, mode, repo, now, limit)
+export function digest(
+  rows: Row[],
+  mode: "md" | "slack",
+  repo: string,
+  now: number,
+  limit = LIMIT,
+  flagged: Flagged[] = [],
+) {
+  const out = parts(rows, mode, repo, now, limit, flagged)
   return [out.title, ...out.blocks.flatMap((block) => ["", block])].join("\n")
 }
 
@@ -523,6 +558,15 @@ export async function onevent() {
   // A reopened PR may already be triaged. The sweep decides its status.
   const fresh = event.action === "opened"
   const community = !known(login, item.author_association, await listed())
+  const have = new Set<string>(item.labels.map((l: { name: string }) => l.name))
+  if (!pr && community) {
+    if (
+      have.has(guard.inappropriate) ||
+      assess({ title: item.title, body: item.body ?? "", labels: [...have] }).kind !== "ok"
+    ) {
+      return console.log(`#${item.number} skip flagged community issue`)
+    }
+  }
   const tags = new Set<string>()
   if (community) tags.add(label.community)
   if (community && fresh) tags.add(label.triage)
@@ -533,7 +577,6 @@ export async function onevent() {
     const tag = component(item.body ?? "")
     for (const name of tag ? [tag] : mention(item.title)) tags.add(name)
   }
-  const have = new Set<string>(item.labels.map((l: { name: string }) => l.name))
   // Priority is set upfront on community PRs. An existing label is never changed.
   if (pr && community) {
     const auto = priority(pr.title, [...have, ...tags])
@@ -647,6 +690,52 @@ async function quick(pr: Pull, ready: boolean) {
   return detail.mergeable === true ? kind : undefined
 }
 
+type FlaggedIssue = {
+  number: number
+  title: string
+  html_url: string
+  created_at: string
+  user: { login: string; type: string } | null
+  pull_request?: unknown
+}
+
+const FLAGGED_PAGES = 3
+
+// Closed issues labeled `inappropriate` in the last `days` days, annotated with
+// each author's total count so repeat offenders stand out in the sweep digest.
+export async function recentFlagged(now: number, days = 7): Promise<Flagged[]> {
+  const cutoff = now - days * DAY
+  const items: FlaggedIssue[] = []
+  for (let page = 1; page <= FLAGGED_PAGES; page++) {
+    const list: FlaggedIssue[] = await (
+      await api(
+        `/repos/${repo}/issues?state=closed&labels=${encodeURIComponent(guard.inappropriate)}&sort=created&direction=desc&per_page=100&page=${page}`,
+      )
+    ).json()
+    items.push(...list)
+    if (list.length < 100) break
+  }
+  const totals = new Map<string, number>()
+  const valid = items.filter(
+    (item) => !item.pull_request && item.user && item.user.type !== "Bot" && !bots(item.user.login),
+  )
+  for (const item of valid) {
+    const login = item.user!.login
+    totals.set(login, (totals.get(login) ?? 0) + 1)
+  }
+  return valid
+    .map((item) => ({
+      number: item.number,
+      title: item.title,
+      url: item.html_url,
+      author: item.user!.login,
+      created: Date.parse(item.created_at),
+      total: totals.get(item.user!.login) ?? 1,
+    }))
+    .filter((item) => item.created >= cutoff)
+    .sort((a, b) => b.total - a.total || b.created - a.created)
+}
+
 async function sweep() {
   needMember(process.env.MEMBER_TOKEN)
   const now = Date.now()
@@ -747,10 +836,17 @@ async function sweep() {
     rows.push(row)
   }
 
+  let flagged: Flagged[] = []
+  try {
+    flagged = await recentFlagged(now)
+  } catch (err) {
+    warn("Flagged issues fetch failed", err)
+  }
+
   const out = process.env.GITHUB_STEP_SUMMARY
-  if (out) await Bun.write(out, digest(rows, "md", repo, now, Infinity) + "\n")
+  if (out) await Bun.write(out, digest(rows, "md", repo, now, Infinity, flagged) + "\n")
   const payload = process.env.SLACK_PAYLOAD
-  if (payload) await Bun.write(payload, JSON.stringify({ text: digest(rows, "slack", repo, now) }))
+  if (payload) await Bun.write(payload, JSON.stringify({ text: digest(rows, "slack", repo, now, LIMIT, flagged) }))
   // With a bot token and channel, post the summary and thread the lists.
   if (process.env.SLACK_TOKEN && process.env.SLACK_CHANNEL) {
     const run = process.env.GITHUB_RUN_ID
@@ -759,14 +855,14 @@ async function sweep() {
     // Slack must not fail a sweep whose labels are already done. If not even
     // the summary was posted, warn and tell the workflow to use the webhook.
     try {
-      await slack(parts(rows, "slack", repo, now), run)
+      await slack(parts(rows, "slack", repo, now, LIMIT, flagged), run)
     } catch (err) {
       warn("Slack post failed", err)
       const flag = process.env.GITHUB_OUTPUT
       if (flag) appendFileSync(flag, "slack_failed=true\n")
     }
   }
-  console.log(digest(rows, "md", repo, now, Infinity))
+  console.log(digest(rows, "md", repo, now, Infinity, flagged))
   // Last, so a failure here cannot cost the digest or the Slack post.
   try {
     await sweepIssues()

@@ -27,8 +27,9 @@ Two workflows do the work. Both use `script/kilocode/community-triage.ts`. A thi
 | Workflow | Runs | Does |
 |---|---|---|
 | `community-label.yml` | When a PR or issue opens or is edited | Adds `community`, `needs-triage` (new items only, not reopened ones), `first-time-contributor`, `area:*` and, for PRs, `priority:*` labels |
-| `community-sweep.yml` | Monday and Thursday, 17:00 UTC, or by hand | Syncs status labels, `first-time-contributor` and `quick-win`, adds a missing priority, posts the queue |
-| `community-triage-test.yml` | On PRs that change the script, its tests or the community workflows | Runs the unit tests |
+| `community-sweep.yml` | Monday and Thursday, 17:00 UTC, or by hand | Syncs status labels, `first-time-contributor` and `quick-win`, adds a missing priority, posts the queue (including recent `inappropriate` issues) |
+| `issue-guard.yml` | When an issue opens or is edited | Auto-closes empty, junk, or zero-detail community issues as `inappropriate` or `needs clarification` and strips triage labels |
+| `community-triage-test.yml` | On PRs that change the scripts, their tests, templates, or triage workflows | Runs the unit tests |
 
 The sweep runs the evening before each maintainer slot. Andrea starts Friday and Bruno starts Tuesday with a fresh queue.
 
@@ -257,6 +258,23 @@ The sweep can post the queue to Slack. Slack is optional.
 ## Issues
 
 New issues get the `community` label, `needs-triage`, `first-time-contributor` for new authors and an `area:*` label. The area comes from the required "Component" dropdown in the bug and feature templates. If there is no answer, for example "Other / not sure" or an issue that skips the form, a product name in the title is used instead. For issues, the sweep only removes the community labels when the author turns out to be a maintainer. Older issues get their labels when they are edited, and `needs-triage` on a community issue stays until you remove it by hand.
+
+### Automatic issue guard
+
+`issue-guard.yml` (`script/kilocode/issue-guard.ts`) checks community issues on `opened` and `edited` so empty, gibberish, or zero-detail reports never sit in `needs-triage`. Maintainers, bots, and issues labeled `keep-open` are skipped.
+
+| Label | Trigger | Behavior |
+|---|---|---|
+| `inappropriate` | Empty body, single-word/gibberish description, or dummy filler across required fields | Closed as `not_planned`, triage and template labels stripped, never auto-reopened on edit |
+| `needs clarification` | Real prose that still omits required template details (e.g. version, steps, OS) | Closed as `not_planned`, triage and template labels stripped, auto-reopened if the author edits in the missing details |
+
+Issues with screenshots, code blocks, trusted links, or a substantial standalone write-up pass even when optional template fields are left blank.
+
+To review or ban repeat offenders:
+
+- Filter on GitHub: `is:issue label:inappropriate` or `is:issue label:inappropriate author:<login>`
+- Check the **Flagged inappropriate (review / ban)** section in the Mon/Thu `community-sweep.yml` digest (shows each author's total `inappropriate` count)
+- Run locally: `GH_TOKEN=$(gh auth token) bun run script/kilocode/issue-guard.ts offenders`
 
 ## Setup
 

@@ -26,7 +26,9 @@ body:
     id: description
     attributes:
       label: Description
-      description: Describe the bug you encountered
+      # kilocode_change start
+      description: Describe what happened, what you expected, and any error message. Reports without details are closed automatically.
+      # kilocode_change end
       placeholder: What happened?
     validations:
       required: true
@@ -44,20 +46,27 @@ body:
     attributes:
       label: Kilo version
       description: What version of Kilo are you using?
+      # kilocode_change start
+      placeholder: e.g., 7.10.0, Desktop 1.0.3
     validations:
-      required: false
+      required: true
+      # kilocode_change end
 
   - type: textarea
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: How can we reproduce this issue?
+      # kilocode_change start
+      description: How can we reproduce this issue? Include exact steps, commands, or settings.
+      # kilocode_change end
       placeholder: |
         1.
         2.
         3.
     validations:
-      required: false
+      # kilocode_change start
+      required: true
+      # kilocode_change end
 
   - type: textarea
     id: screenshot-or-link
@@ -75,7 +84,9 @@ body:
       description: what OS are you using?
       placeholder: e.g., macOS 26.0.1, Ubuntu 22.04, Windows 11
     validations:
-      required: false
+      # kilocode_change start
+      required: true
+      # kilocode_change end
 
   - type: input
     id: terminal

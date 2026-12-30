@@ -25,10 +25,12 @@ import {
   digest,
   parts,
   onevent,
+  recentFlagged,
   sweepIssues,
   DAY,
   label,
   type Event,
+  type Flagged,
   type Row,
 } from "./community-triage"
 
@@ -559,12 +561,30 @@ async function event(data: unknown) {
   process.env.GITHUB_EVENT_PATH = file
 }
 
-const issue = (login: string, assoc: string) => ({
+const issue = (login: string, assoc: string, body?: string) => ({
   action: "opened",
   issue: {
     number: 5,
     title: "Crash on start",
-    body: "",
+    body:
+      body ??
+      [
+        "### Description",
+        "",
+        "Kilo crashes immediately on startup with exit code 1 when opening a workspace.",
+        "",
+        "### Kilo version",
+        "",
+        "7.10.0",
+        "",
+        "### Steps to reproduce",
+        "",
+        "1. Open workspace\n2. Launch Kilo",
+        "",
+        "### Operating System",
+        "",
+        "macOS 15",
+      ].join("\n"),
     author_association: assoc,
     labels: [],
     user: { login, type: "User" },
@@ -589,6 +609,79 @@ describe("onevent", () => {
     await onevent()
     expect(calls.some((call) => call.path.startsWith("/orgs/"))).toBe(false)
     expect(calls.some((call) => call.method === "POST" && call.path.endsWith("/issues/5/labels"))).toBe(false)
+  })
+
+  test("skips triage labels on a flagged low-effort community issue", async () => {
+    await event(issue("spammer", "NONE", ""))
+    const calls = github()
+    await onevent()
+    expect(calls.some((call) => call.method === "POST" && call.path.endsWith("/issues/5/labels"))).toBe(false)
+  })
+})
+
+describe("flagged inappropriate issues in digest", () => {
+  test("includes flagged inappropriate section with repeat counts", () => {
+    const flagged: Flagged[] = [
+      {
+        number: 17493,
+        title: "11223344",
+        url: "https://github.com/o/r/issues/17493",
+        author: "sigmaboy1-max",
+        created: ago(1),
+        total: 2,
+      },
+    ]
+    const out = parts([], "md", "o/r", now, 15, flagged)
+    expect(out.counts).toBe("Inappropriate: 1")
+    expect(out.blocks[0]).toContain("**Flagged inappropriate (review / ban) (1)**")
+    expect(out.blocks[0]).toContain("@sigmaboy1-max, 2 total, 1d ago")
+  })
+
+  test("recentFlagged counts total inappropriate issues per author and filters to recent window", async () => {
+    github({
+      issues: [
+        {
+          number: 10,
+          title: "qewe",
+          html_url: "https://github.com/o/r/issues/10",
+          created_at: new Date(ago(1)).toISOString(),
+          user: { login: "repeat-spammer", type: "User" },
+        },
+        {
+          number: 9,
+          title: "old spam",
+          html_url: "https://github.com/o/r/issues/9",
+          created_at: new Date(ago(20)).toISOString(),
+          user: { login: "repeat-spammer", type: "User" },
+        },
+        {
+          number: 8,
+          title: "listo",
+          html_url: "https://github.com/o/r/issues/8",
+          created_at: new Date(ago(2)).toISOString(),
+          user: { login: "one-off", type: "User" },
+        },
+      ],
+    })
+    const out = await recentFlagged(now, 7)
+    expect(out).toEqual([
+      {
+        number: 10,
+        title: "qewe",
+        url: "https://github.com/o/r/issues/10",
+        author: "repeat-spammer",
+        created: ago(1),
+        total: 2,
+      },
+      {
+        number: 8,
+        title: "listo",
+        url: "https://github.com/o/r/issues/8",
+        author: "one-off",
+        created: ago(2),
+        total: 1,
+      },
+    ])
   })
 })
 
