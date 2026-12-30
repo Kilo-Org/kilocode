@@ -440,7 +440,9 @@ it.instance(
           (cause: unknown) => cause,
         ),
       )
-      expect(err instanceof Error ? err.message : "").toContain("KILO_API_KEY or KILO_ORG_ID changed since this model was selected")
+      expect(err instanceof Error ? err.message : "").toContain(
+        "KILO_API_KEY or KILO_ORG_ID changed since this model was selected",
+      )
       expect(hits.filter((hit) => hit.path.endsWith("/chat/completions"))).toEqual([])
     }),
   cfg,
