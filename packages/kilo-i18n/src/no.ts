@@ -311,7 +311,7 @@ export const dict = {
   "migration.backup.choice.keep": "Behold den gamle sikkerhetskopien. Alle de nåværende samtalene dine flyttes fortsatt; bare en gjenoppretting ville hentet tilbake den eldre tilstanden.",
   "migration.report.backupDeclined": "Du valgte å fortsette uten sikkerhetskopi etter at den ble funnet skadet.",
   "migration.report.backupOutdated": "Du valgte å beholde en sikkerhetskopi laget før de siste endringene dine.",
-  "migration.report.backupAside": "Den skadede sikkerhetskopien ble lagt til side i {{path}}.",
+  "migration.report.backupAside": "Den forrige sikkerhetskopien ble lagt til side i {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

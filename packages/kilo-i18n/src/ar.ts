@@ -303,7 +303,7 @@ export const dict = {
   "migration.backup.choice.keep": "احتفظ بالنسخة الاحتياطية القديمة. تُنقل كل محادثاتك الحالية؛ والاستعادة وحدها تعيد الحالة الأقدم.",
   "migration.report.backupDeclined": "اخترت المتابعة دون نسخة احتياطية بعد أن تبيّن أنها تالفة.",
   "migration.report.backupOutdated": "اخترت الاحتفاظ بنسخة احتياطية أُنشئت قبل تغييراتك الأخيرة.",
-  "migration.report.backupAside": "نُقلت النسخة الاحتياطية التالفة جانبًا إلى {{path}}.",
+  "migration.report.backupAside": "نُقلت النسخة الاحتياطية السابقة جانبًا إلى {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

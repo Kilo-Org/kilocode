@@ -315,7 +315,7 @@ export const dict = {
   "migration.backup.choice.keep": "Manter o backup antigo. Todas as suas conversas atuais ainda são migradas; só uma restauração traria de volta o estado anterior.",
   "migration.report.backupDeclined": "Você escolheu continuar sem backup depois que ele foi encontrado danificado.",
   "migration.report.backupOutdated": "Você escolheu manter um backup feito antes das suas últimas alterações.",
-  "migration.report.backupAside": "O backup danificado foi deixado de lado em {{path}}.",
+  "migration.report.backupAside": "O backup anterior foi guardado em {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

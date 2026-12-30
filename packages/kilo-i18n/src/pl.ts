@@ -317,7 +317,7 @@ export const dict = {
   "migration.backup.choice.keep": "Zachowaj starą kopię zapasową. Wszystkie bieżące rozmowy nadal zostaną przeniesione; tylko przywrócenie przywróciłoby starszy stan.",
   "migration.report.backupDeclined": "Wybrano kontynuowanie bez kopii zapasowej po wykryciu jej uszkodzenia.",
   "migration.report.backupOutdated": "Wybrano zachowanie kopii zapasowej utworzonej przed ostatnimi zmianami.",
-  "migration.report.backupAside": "Uszkodzona kopia zapasowa została odłożona do {{path}}.",
+  "migration.report.backupAside": "Poprzednią kopię zapasową przeniesiono do {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

@@ -291,7 +291,7 @@ export const dict = {
   "migration.backup.choice.keep": "保留舊備份。你目前的所有對話仍會遷移；只有復原才會回到較早的狀態。",
   "migration.report.backupDeclined": "你在發現備份損毀後選擇了不備份繼續。",
   "migration.report.backupOutdated": "你選擇保留在最近一次變更之前建立的備份。",
-  "migration.report.backupAside": "損毀的備份已移到 {{path}}。",
+  "migration.report.backupAside": "先前的備份已移到 {{path}}。",
 
   // `kilo migrate`
   "cli.migrate.description": "透過 Kilo 伺服器將這台電腦上的 Kilo v1 資料遷移到 Kilo v2，選項與歡迎畫面相同",

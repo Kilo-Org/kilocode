@@ -320,7 +320,7 @@ export const dict = {
   "migration.backup.choice.keep": "Alte Sicherung behalten. Alle Ihre aktuellen Unterhaltungen werden trotzdem übernommen; nur eine Wiederherstellung würde den älteren Stand zurückbringen.",
   "migration.report.backupDeclined": "Sie haben sich entschieden, ohne Sicherung fortzufahren, nachdem sie als beschädigt erkannt wurde.",
   "migration.report.backupOutdated": "Sie haben sich entschieden, eine Sicherung von vor Ihren letzten Änderungen zu behalten.",
-  "migration.report.backupAside": "Die beschädigte Sicherung wurde nach {{path}} beiseitegelegt.",
+  "migration.report.backupAside": "Die vorherige Sicherung wurde nach {{path}} verschoben.",
 
   // `kilo migrate`
   "cli.migrate.description":

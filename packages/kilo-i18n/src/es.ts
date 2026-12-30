@@ -316,7 +316,7 @@ export const dict = {
   "migration.backup.choice.keep": "Conservar la copia de seguridad antigua. Todas tus conversaciones actuales se migran igualmente; solo una restauración devolvería el estado anterior.",
   "migration.report.backupDeclined": "Elegiste continuar sin copia de seguridad después de que se encontrara dañada.",
   "migration.report.backupOutdated": "Elegiste conservar una copia de seguridad hecha antes de tus últimos cambios.",
-  "migration.report.backupAside": "La copia de seguridad dañada se apartó en {{path}}.",
+  "migration.report.backupAside": "La copia de seguridad anterior se guardó por separado en {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

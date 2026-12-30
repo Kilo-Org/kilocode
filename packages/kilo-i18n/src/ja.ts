@@ -308,7 +308,7 @@ export const dict = {
   "migration.backup.choice.keep": "古いバックアップを使う。現在の会話はすべて移行されます。古い状態に戻るのは復元したときだけです。",
   "migration.report.backupDeclined": "バックアップが破損していることがわかった後、バックアップなしで続行することを選びました。",
   "migration.report.backupOutdated": "最後の変更より前に作成されたバックアップを使うことを選びました。",
-  "migration.report.backupAside": "破損したバックアップは {{path}} に移されました。",
+  "migration.report.backupAside": "以前のバックアップは {{path}} に移されました。",
 
   // `kilo migrate`
   "cli.migrate.description":

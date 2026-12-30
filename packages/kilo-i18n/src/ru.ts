@@ -317,7 +317,7 @@ export const dict = {
   "migration.backup.choice.keep": "Оставить старую резервную копию. Все текущие разговоры всё равно будут перенесены; прежнее состояние вернёт только восстановление.",
   "migration.report.backupDeclined": "Вы решили продолжить без резервной копии после того, как она оказалась повреждена.",
   "migration.report.backupOutdated": "Вы решили оставить резервную копию, сделанную до ваших последних изменений.",
-  "migration.report.backupAside": "Повреждённая резервная копия отложена в {{path}}.",
+  "migration.report.backupAside": "Предыдущая резервная копия перемещена в {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

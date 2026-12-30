@@ -317,7 +317,7 @@ export const dict = {
   "migration.backup.choice.keep": "Zadrži staru sigurnosnu kopiju. Svi vaši trenutni razgovori se i dalje prenose; samo bi vraćanje donijelo starije stanje.",
   "migration.report.backupDeclined": "Odabrali ste da nastavite bez sigurnosne kopije nakon što je pronađena oštećena.",
   "migration.report.backupOutdated": "Odabrali ste da zadržite sigurnosnu kopiju napravljenu prije vaših posljednjih promjena.",
-  "migration.report.backupAside": "Oštećena sigurnosna kopija je sklonjena u {{path}}.",
+  "migration.report.backupAside": "Prethodna sigurnosna kopija je sklonjena u {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

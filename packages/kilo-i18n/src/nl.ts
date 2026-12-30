@@ -318,7 +318,7 @@ export const dict = {
   "migration.backup.choice.keep": "De oude back-up houden. Al je huidige gesprekken worden nog steeds verhuisd; alleen een herstel brengt de oudere toestand terug.",
   "migration.report.backupDeclined": "Je hebt gekozen om zonder back-up door te gaan nadat deze beschadigd bleek.",
   "migration.report.backupOutdated": "Je hebt gekozen om een back-up te houden die vóór je laatste wijzigingen is gemaakt.",
-  "migration.report.backupAside": "De beschadigde back-up is opzijgezet in {{path}}.",
+  "migration.report.backupAside": "De vorige back-up is apart opgeslagen in {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

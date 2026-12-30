@@ -313,7 +313,7 @@ export const dict = {
   "migration.backup.choice.keep": "Eski yedeği tut. Mevcut tüm konuşmalarınız yine taşınır; eski durumu yalnızca geri yükleme getirir.",
   "migration.report.backupDeclined": "Yedeğin bozuk olduğu anlaşıldıktan sonra yedeksiz devam etmeyi seçtiniz.",
   "migration.report.backupOutdated": "Son değişikliklerinizden önce alınmış bir yedeği tutmayı seçtiniz.",
-  "migration.report.backupAside": "Bozuk yedek {{path}} konumuna kenara alındı.",
+  "migration.report.backupAside": "Önceki yedek {{path}} konumuna taşındı.",
 
   // `kilo migrate`
   "cli.migrate.description":

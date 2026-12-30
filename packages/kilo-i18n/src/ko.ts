@@ -303,7 +303,7 @@ export const dict = {
   "migration.backup.choice.keep": "이전 백업 유지. 현재 대화는 모두 그대로 옮겨지며, 복원할 때만 이전 상태로 돌아갑니다.",
   "migration.report.backupDeclined": "백업이 손상된 것으로 확인된 뒤 백업 없이 계속하기로 선택했습니다.",
   "migration.report.backupOutdated": "마지막 변경 전에 만든 백업을 유지하기로 선택했습니다.",
-  "migration.report.backupAside": "손상된 백업을 {{path}}(으)로 옮겨 두었습니다.",
+  "migration.report.backupAside": "이전 백업을 {{path}}(으)로 옮겨 두었습니다.",
 
   // `kilo migrate`
   "cli.migrate.description":

@@ -320,7 +320,7 @@ export const dict = {
   "migration.backup.choice.keep": "Garder l'ancienne sauvegarde. Toutes vos conversations actuelles sont quand même migrées ; seule une restauration ramènerait l'état plus ancien.",
   "migration.report.backupDeclined": "Vous avez choisi de continuer sans sauvegarde après qu'elle a été trouvée endommagée.",
   "migration.report.backupOutdated": "Vous avez choisi de garder une sauvegarde faite avant vos dernières modifications.",
-  "migration.report.backupAside": "La sauvegarde endommagée a été mise de côté dans {{path}}.",
+  "migration.report.backupAside": "La sauvegarde précédente a été mise de côté dans {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":

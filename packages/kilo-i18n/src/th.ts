@@ -306,7 +306,7 @@ export const dict = {
   "migration.backup.choice.keep": "เก็บข้อมูลสำรองเดิมไว้ บทสนทนาปัจจุบันทั้งหมดยังคงถูกย้าย มีเพียงการกู้คืนเท่านั้นที่จะนำสถานะเดิมกลับมา",
   "migration.report.backupDeclined": "คุณเลือกดำเนินการต่อโดยไม่มีข้อมูลสำรองหลังจากพบว่าข้อมูลสำรองเสียหาย",
   "migration.report.backupOutdated": "คุณเลือกเก็บข้อมูลสำรองที่สร้างก่อนการเปลี่ยนแปลงล่าสุดของคุณ",
-  "migration.report.backupAside": "ข้อมูลสำรองที่เสียหายถูกแยกไว้ที่ {{path}}",
+  "migration.report.backupAside": "ข้อมูลสำรองก่อนหน้าถูกแยกไว้ที่ {{path}}",
 
   // `kilo migrate`
   "cli.migrate.description":

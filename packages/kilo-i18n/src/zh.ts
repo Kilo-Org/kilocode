@@ -292,7 +292,7 @@ export const dict = {
   "migration.backup.choice.keep": "保留旧备份。你当前的所有对话仍会迁移；只有恢复才会回到较早的状态。",
   "migration.report.backupDeclined": "你在发现备份损坏后选择了不备份继续。",
   "migration.report.backupOutdated": "你选择保留在最近一次更改之前创建的备份。",
-  "migration.report.backupAside": "损坏的备份已移到 {{path}}。",
+  "migration.report.backupAside": "之前的备份已移到 {{path}}。",
 
   // `kilo migrate`
   "cli.migrate.description": "通过 Kilo 服务器将此计算机上的 Kilo v1 数据迁移到 Kilo v2，选项与欢迎页面相同",
