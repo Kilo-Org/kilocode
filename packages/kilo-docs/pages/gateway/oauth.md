@@ -103,6 +103,10 @@ The `kilo-gateway:inference` scope covers these endpoints:
 | `/api/v1/models/{model}:streamGenerateContent` | Gemini-compatible streamed content generation |
 | `/api/v1beta/models/{model}:generateContent` | Gemini-compatible content generation (`v1beta` compatibility base URL) |
 | `/api/v1beta/models/{model}:streamGenerateContent` | Gemini-compatible streamed content generation (`v1beta` compatibility base URL) |
+| `/api/v1/{model}:generateContent` | Gemini-compatible content generation (no `models/` prefix) |
+| `/api/v1/{model}:streamGenerateContent` | Gemini-compatible streamed content generation (no `models/` prefix) |
+| `/api/v1beta/{model}:generateContent` | Gemini-compatible content generation (`v1beta` compatibility base URL, no `models/` prefix) |
+| `/api/v1beta/{model}:streamGenerateContent` | Gemini-compatible streamed content generation (`v1beta` compatibility base URL, no `models/` prefix) |
 | `GET /api/v1/models` | List models available to the consented account or organization |
 
 Send one of these resource indicators as the `resource` parameter:
@@ -111,7 +115,7 @@ Send one of these resource indicators as the `resource` parameter:
 - An exact endpoint URL, such as `https://ai-gateway.kilo.ai/api/v1/chat/completions` for `kilo-gateway:inference`, or `https://ai-gateway.kilo.ai/api/v1/profile` for `kilo-gateway:profile.read`
 - The service URN: `urn:kilo:service:kilo-gateway`
 
-Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/models/{model}:streamGenerateContent`, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. `GET /api/v1/models` also has no endpoint-specific metadata document; use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for it, and do the same for those Gemini-style routes.
+Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/{model}:generateContent`, their `streamGenerateContent` equivalents, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. `GET /api/v1/models` also has no endpoint-specific metadata document; use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for it, and do the same for those Gemini-style routes.
 
 UTS checks scope validity first: an unknown, malformed, or disallowed scope is refused with `invalid_scope`. UTS checks `resource` next: an unknown resource, or a resource that does not admit a requested scope, such as `/api/v1/profile` with `kilo-gateway:inference`, is refused with `invalid_target`.
 
