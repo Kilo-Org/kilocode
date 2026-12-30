@@ -469,7 +469,7 @@ export const ShellPermission = Effect.gen(function* () {
     shell: string,
   ) {
     let base = yield* fs.resolve(cwd)
-    for (const step of [...entry.dirs, entry.file]) {
+    for (const step of entry.dirs) {
       if (process.platform === "win32") {
         base = yield* fs.resolve(yield* resolve(step, base, shell))
         continue
@@ -483,6 +483,26 @@ export const ShellPermission = Effect.gen(function* () {
         }
         base = yield* fs.resolve(path.join(base, part))
       }
+    }
+    if (process.platform === "win32") return yield* resolve(entry.file, base, shell)
+    if (entry.file.startsWith("/")) base = "/"
+    const parts = entry.file.split("/")
+    let last = -1
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const part = parts[i]
+      if (part && part !== ".") {
+        last = i
+        break
+      }
+    }
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]
+      if (!part || part === ".") continue
+      if (part === "..") {
+        base = path.dirname(base)
+        continue
+      }
+      base = i === last ? path.join(base, part) : yield* fs.resolve(path.join(base, part))
     }
     return base
   })

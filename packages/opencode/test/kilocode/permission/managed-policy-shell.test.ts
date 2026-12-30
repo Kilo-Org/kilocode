@@ -481,6 +481,24 @@ describe("managed shell policy authorization", () => {
     ).toMatchObject({ ask: false, enforced: true })
   })
 
+  test("preserves deterministic bash allows for routine quoted arguments", async () => {
+    const layer = allow(
+      [
+        { pattern: "git commit *", action: "allow" },
+        { pattern: "grep *", action: "allow" },
+      ],
+      "deny",
+      ["bash"],
+    )
+    for (const command of ['git commit -m "fix typo"', 'grep "foo bar" src']) {
+      const { managedShell } = await scan(command, "bash")
+      expect(managedShell).toMatchObject({ kind: "bash", commands: [command], uncertain: false })
+      expect(
+        await authorize({ permission: "bash", patterns: [command], managedShell }, [layer]),
+      ).toMatchObject({ ask: false, enforced: true })
+    }
+  })
+
   test.each([
     ["sh", "((echo nested))"],
     ["sh", "cat <(echo nested)"],

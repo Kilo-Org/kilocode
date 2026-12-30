@@ -187,7 +187,8 @@ export function classify(
 
   const ps = runtime.kind === "powershell"
   const zsh = runtime.kind === "zsh"
-  const strict = !ps
+  const bash = runtime.kind === "bash"
+  const strict = !ps && !bash
   const structural = ps ? PS : UNIX
   let uncertain = root.hasError || NONSPACE.test(input.slice(0, root.startIndex) + input.slice(root.endIndex))
   let location = false
@@ -405,8 +406,9 @@ export function classify(
       }
       const value = literal(arg, runtime.kind)
       const bare = value !== undefined && BARE.test(value)
-      // Raw quoting can hide an option from the matcher; zsh also expands =command to a path.
-      if ((strict && !bare) || (zsh && arg.text.startsWith("="))) uncertain = true
+      const option = value !== undefined ? value.startsWith("-") : /^["']?-/.test(arg.text)
+      // Raw quoting can hide an option/target; zsh also expands =command to a path.
+      if ((strict && !bare) || (bash && !bare && option) || (zsh && arg.text.startsWith("="))) uncertain = true
       if (value === undefined) visit(arg)
       words.push({ text: bare ? value : arg.text, value })
     }

@@ -226,6 +226,14 @@ test.each([
   })
 })
 
+test.each(['git commit -m "fix typo"', 'grep "foo bar" src'] as const)(
+  "keeps routine quoted bash arguments deterministic: %s",
+  async (script) => {
+    const scan = await Effect.runPromise(classifyShell(script, "bash"))
+    expect(scan.managedShell).toEqual({ ...shells.bash, commands: [script], uncertain: false })
+  },
+)
+
 test.each([
   ["sh", "env -C ../outside cat notes.txt", ["../outside/notes.txt"]],
   ["dash", "env --chdir ../outside cat notes.txt", ["../outside/notes.txt"]],
@@ -540,6 +548,22 @@ unix("resolves quoted tilde env -C operands against the effective directory", ()
     expect(result.managedShell).toMatchObject({ kind: "sh", uncertain: true })
     const target = path.dirname(path.resolve(inst.directory, "../outside/~/notes.txt"))
     expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.join(target, "*"))])
+  }),
+)
+
+unix("does not follow a final symlink operand for env -C file commands", () =>
+  Effect.gen(function* () {
+    const inst = yield* TestInstance
+    const root = FSUtil.resolve(inst.directory)
+    yield* Effect.promise(() => symlink("/etc/passwd", path.join(root, "link")))
+    const scan = yield* ShellPermission
+    const result = yield* scan.decompose({
+      shell: "sh",
+      command: "env -C . rm link",
+      cwd: inst.directory,
+    })
+    expect(result.managedShell).toMatchObject({ kind: "sh", uncertain: true })
+    expect(result.managedDirs).toEqual([])
   }),
 )
 
