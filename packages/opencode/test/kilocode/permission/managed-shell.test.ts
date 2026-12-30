@@ -189,6 +189,83 @@ test.each([
   expect([...scan.paths]).toEqual([...paths])
 })
 
+test.each(["sh", "dash", "ksh"] as const)(
+  "%s marks raw quoted arguments uncertain without dropping known targets",
+  async (shell) => {
+    const quoted = await Effect.runPromise(classifyShell('git diff "--output=a b"', shell))
+    expect(quoted.managedShell).toEqual({
+      ...shells[shell],
+      commands: ['git diff "--output=a b"'],
+      uncertain: true,
+    })
+    const partial = await Effect.runPromise(classifyShell('git diff --output="a b"', shell))
+    expect(partial.managedShell).toEqual({
+      ...shells[shell],
+      commands: ['git diff --output="a b"'],
+      uncertain: true,
+    })
+    const known = await Effect.runPromise(classifyShell(`git diff '--output=plain'`, shell))
+    expect(known.managedShell).toEqual({
+      ...shells[shell],
+      commands: ["git diff --output=plain"],
+      uncertain: false,
+    })
+  },
+)
+
+test.each([
+  ["bash", false],
+  ["zsh", true],
+  ["pwsh", false],
+] as const)("keeps %s quoted argument classification unchanged", async (shell, uncertain) => {
+  const scan = await Effect.runPromise(classifyShell('git diff "--output=a b"', shell))
+  expect(scan.managedShell).toEqual({
+    ...shells[shell],
+    commands: ['git diff "--output=a b"'],
+    uncertain,
+  })
+})
+
+test.each([
+  ["sh", "env -C ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["dash", "env --chdir ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["ksh", "env --chdir=../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["bash", "env -u LANG -C ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["zsh", "env -iC ../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["sh", "env -C../outside cat notes.txt", ["../outside/notes.txt"]],
+  ["dash", "env -C ../outside env -C sub cat notes.txt", ["../outside/sub/notes.txt"]],
+  ["sh", "env -C ../outside cat notes.txt; cat inside.txt", ["../outside/notes.txt", "inside.txt"]],
+] as const)("resolves env -C relative operands for %s: %s", async (shell, script, expected) => {
+  const scan = await Effect.runPromise(classifyShell(script, shell))
+  expect(scan.managedShell.uncertain).toBe(true)
+  expect([...scan.paths]).toEqual([...expected])
+})
+
+test.each([
+  ["sh", "time -o out.log git diff --stat", ["out.log"]],
+  ["dash", "time -oout.log git diff --stat", ["out.log"]],
+  ["ksh", "time -po out.log git diff --stat", ["out.log"]],
+  ["sh", "time --output=out.log git diff --stat", ["out.log"]],
+  ["bash", "time --output out.log git diff --stat", ["out.log"]],
+  ["zsh", "time -f %e git diff --stat", []],
+  ["dash", "time -p git diff --stat", []],
+  ["ksh", "time -v git diff --stat", []],
+] as const)("decomposes GNU time operands for %s: %s", async (shell, script, paths) => {
+  const scan = await Effect.runPromise(classifyShell(script, shell))
+  expect(scan.managedShell.uncertain).toBe(true)
+  expect(scan.managedShell.commands).toEqual([script, "git diff --stat"])
+  expect([...scan.paths]).toEqual([...paths])
+})
+
+test.each([
+  ["pwsh", "time -o out.log git diff --stat", ["time -o out.log git diff --stat"]],
+  ["pwsh", "env -C ../outside cat notes.txt", ["env -C ../outside cat notes.txt"]],
+] as const)("keeps PowerShell %s precommand classification unchanged", async (shell, script, commands) => {
+  const scan = await Effect.runPromise(classifyShell(script, shell))
+  expect(scan.managedShell).toEqual({ ...shells[shell], commands: [...commands], uncertain: false })
+  expect([...scan.paths]).toEqual([])
+})
+
 test.each([
   ["git >../file diff", ["../file"]],
   ["print ok 2>&1", []],
@@ -396,6 +473,82 @@ it.instance("keeps external zsh glob arguments and multios destinations in the s
     expect(result.dirs).toContain(FSUtil.normalizePathPattern(path.resolve(inst.directory, "../*")))
     expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.resolve(inst.directory, "../../*"))])
   }),
+)
+
+for (const [shell, command] of [
+  ["sh", "env -C ../outside cat notes.txt"],
+  ["dash", "env --chdir ../outside cat notes.txt"],
+  ["ksh", "env --chdir=../outside cat notes.txt"],
+] as const) {
+  it.instance(`${shell} resolves env -C relative operands outside the instance`, () =>
+    Effect.gen(function* () {
+      const inst = yield* TestInstance
+      const scan = yield* ShellPermission
+      const result = yield* scan.decompose({ shell, command, cwd: inst.directory })
+      expect(result.managedShell).toMatchObject({ kind: shell, uncertain: true })
+      expect(result.managedShell.commands).toContain("cat notes.txt")
+      expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.resolve(inst.directory, "../outside/*"))])
+    }),
+  )
+}
+
+unix(
+  "denies env -C relative operands before spawning under an external-directory deny",
+  () =>
+    Effect.gen(function* () {
+      const inst = yield* TestInstance
+      const tool = yield* (yield* ShellTool).init()
+      const outside = FSUtil.normalizePathPattern(path.resolve(inst.directory, "../outside/*"))
+      const policy = MemberPolicySchema.parse({
+        schema_version: 2,
+        managed: true,
+        organization_id: "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        revision: 1,
+        max_age_seconds: 300,
+        policy: {
+          agent_permissions: {
+            layers: [
+              {
+                schema_version: 2,
+                tools: {
+                  external_directory: {
+                    rules: [{ pattern: outside, action: "deny" }],
+                    fallback: "allow",
+                  },
+                },
+                shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] },
+              },
+            ],
+          },
+        },
+      })
+      const denied = new Error("denied")
+      const result = yield* tool
+        .execute(
+          { command: "env -C ../outside cat notes.txt" },
+          {
+            ...context([], []),
+            ask: (request) =>
+              Effect.sync(() => {
+                const decision = decide(
+                  policy,
+                  {
+                    tool: request.permission,
+                    resources: request.patterns,
+                    shell: request.managedShell,
+                  },
+                  Wildcard.match,
+                )
+                if (decision === "deny") throw denied
+                expect(decision).toBe("allow")
+              }),
+            recheck: () => Effect.void,
+          },
+        )
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBe(denied)
+    }),
+  { git: true, config: { shell: bash ?? "bash" } },
 )
 
 unix(
