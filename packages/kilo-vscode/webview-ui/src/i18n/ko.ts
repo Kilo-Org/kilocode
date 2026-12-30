@@ -296,6 +296,7 @@ export const dict = {
   "provider.failure.unauthorized": "자격 증명이 거부되었습니다 (HTTP {{status}}). 다시 로그인하세요.",
   "provider.failure.unauthorizedNoStatus": "자격 증명이 거부되었습니다. 다시 로그인하세요.",
   "provider.failure.unauthenticated": "로그인되어 있지 않습니다.",
+  "provider.failure.key": "KILO_API_KEY가 승인되지 않았습니다. 확인하거나 설정을 해제하세요.",
   "provider.failure.network": "공급자에 연결할 수 없습니다. 연결 상태를 확인하세요.",
   "provider.failure.http": "공급자 오류 (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "공급자 오류.",

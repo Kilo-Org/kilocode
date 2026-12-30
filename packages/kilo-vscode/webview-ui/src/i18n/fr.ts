@@ -299,6 +299,7 @@ export const dict = {
   "provider.failure.unauthorized": "Identifiants refusés (HTTP {{status}}). Reconnectez-vous.",
   "provider.failure.unauthorizedNoStatus": "Identifiants refusés. Reconnectez-vous.",
   "provider.failure.unauthenticated": "Non connecté.",
+  "provider.failure.key": "KILO_API_KEY n'a pas été acceptée. Vérifiez-la ou supprimez-la.",
   "provider.failure.network": "Impossible de joindre le fournisseur. Vérifiez votre connexion.",
   "provider.failure.http": "Erreur du fournisseur (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Erreur du fournisseur.",

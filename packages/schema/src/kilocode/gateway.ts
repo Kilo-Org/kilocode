@@ -347,11 +347,14 @@ export const CatalogFailure = Schema.Struct({
     "personal_unavailable",
   ]),
   status: optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(100), Schema.isLessThanOrEqualTo(599))),
+  // Set when KILO_API_KEY caused the failure, so clients point at the key instead of offering sign-in.
+  credential: optional(Schema.Literal("key")),
 }).annotate({ identifier: "KiloGateway.CatalogFailure" })
 
 export interface CatalogFailure extends Schema.Schema.Type<typeof CatalogFailure> {}
 
 export function catalogFailureMessage(failure: CatalogFailure) {
+  if (failure.credential === "key") return "KILO_API_KEY not accepted — check it"
   const status = failure.status ? ` (HTTP ${failure.status})` : ""
   switch (failure.kind) {
     case "unauthorized":

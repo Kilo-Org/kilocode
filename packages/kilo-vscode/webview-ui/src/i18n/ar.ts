@@ -288,6 +288,7 @@ export const dict = {
   "provider.failure.unauthorized": "تم رفض بيانات الاعتماد (HTTP {{status}}). سجل الدخول مرة أخرى.",
   "provider.failure.unauthorizedNoStatus": "تم رفض بيانات الاعتماد. سجل الدخول مرة أخرى.",
   "provider.failure.unauthenticated": "لم يتم تسجيل الدخول.",
+  "provider.failure.key": "لم يتم قبول KILO_API_KEY. تحقق منه أو أزل تعيينه.",
   "provider.failure.network": "تعذر الوصول إلى الموفر. تحقق من اتصالك.",
   "provider.failure.http": "خطأ في الموفر (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "خطأ في الموفر.",

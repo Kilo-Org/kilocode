@@ -298,6 +298,7 @@ export const dict = {
   "provider.failure.unauthorized": "Inloggegevens geweigerd (HTTP {{status}}). Meld je opnieuw aan.",
   "provider.failure.unauthorizedNoStatus": "Inloggegevens geweigerd. Meld je opnieuw aan.",
   "provider.failure.unauthenticated": "Niet aangemeld.",
+  "provider.failure.key": "KILO_API_KEY is niet geaccepteerd. Controleer of verwijder deze.",
   "provider.failure.network": "Kan de provider niet bereiken. Controleer je verbinding.",
   "provider.failure.http": "Providerfout (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Providerfout.",

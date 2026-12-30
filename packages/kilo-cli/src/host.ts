@@ -104,6 +104,7 @@ type HostServices =
 const pluginLayer = Layer.unwrap(
   Effect.gen(function* () {
     const { createManagedAccount } = yield* Effect.promise(() => import("./account/managed"))
+    const { withStaticKey } = yield* Effect.promise(() => import("./account/static-key"))
     return Layer.effectDiscard(
       Effect.gen(function* () {
         const sdk = yield* SdkPlugins.Service
@@ -156,12 +157,9 @@ const pluginLayer = Layer.unwrap(
             .pipe(Effect.map((rows) => rows.map((row) => row.id)))),
           remove: (ids: readonly string[]) => Effect.runPromise(credentials.removeIntegration(integration, ids)),
         } : undefined
+        // KILO_API_KEY, when set, replaces the managed login for the whole process (see account/static-key.ts).
         const account = {
-          ...createManagedAccount(
-            undefined,
-            () => Effect.runPromise(legacyAccountPresent),
-            legacy,
-          ),
+          ...withStaticKey(createManagedAccount(undefined, () => Effect.runPromise(legacyAccountPresent), legacy)),
           legacyAccountPresent,
         }
         yield* Effect.forEach(KiloPlugins, (plugin) => registerManaged(plugin, account))

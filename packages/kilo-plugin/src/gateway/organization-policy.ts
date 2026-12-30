@@ -426,6 +426,9 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // organization is selected and that organization's policy verifies.
     const verifyPersonal = (gen: number, accountVersion: string) =>
       Effect.gen(function* () {
+        // A KILO_API_KEY run is personal: no managed login or organization policy applies to it (policy for org keys
+        // is later work and will follow the key, not a saved login).
+        if (account.staticKey) return yield* publish({ state: "personal" })
         if (!account.organizations) return yield* deny("verify_personal", "organizations_unavailable", null, accountVersion)
         const found = yield* attempt((signal) => account.organizations!(false, signal))
         if (gen !== generation) return

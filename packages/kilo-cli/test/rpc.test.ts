@@ -27,6 +27,7 @@ const boot =
       activate: (directory: string) => Promise<void>,
     ) => Promise<void>,
     retention?: KiloRetentionRpc.Status["policy"],
+    env: Record<string, string | undefined> = {},
   ) =>
   async () => {
     using backend = fixture()
@@ -37,12 +38,14 @@ const boot =
       USERPROFILE: directory,
       XDG_DATA_HOME: directory,
       KILO_API_URL: backend.url,
-      KILO_API_KEY: "legacy-fixture-token",
-      KILOCODE_TOKEN: undefined,
+      // The old extension token and auth content never authenticate the managed Gateway.
+      KILO_API_KEY: undefined,
+      KILOCODE_TOKEN: "legacy-fixture-token",
       KILO_AUTH_CONTENT: undefined,
       KILO_ORG_ID: "legacy-fixture-org",
       KILO_AI_GATEWAY_URL: `${backend.url}/legacy`,
       KILO_CLI_UTS_ENVIRONMENT: "development",
+      ...env,
     }
     const previous = Object.fromEntries(Object.keys(variables).map((key) => [key, process.env[key]]))
     apply(variables)
@@ -257,7 +260,28 @@ test(
 )
 
 test(
-  "a legacy environment token does not authenticate or populate the managed Gateway",
+  "a KILO_API_KEY that is not a Kilo key is refused locally, naming the key, with no request",
+  boot(
+    async (gateway, backend) => {
+      const error = await gateway.rpc.models({}, gateway.options).then(
+        () => undefined,
+        (cause: { type?: string; message?: string; data?: unknown }) => cause,
+      )
+      expect(error).toMatchObject({ type: "failed", data: { kind: "unauthenticated", credential: "key" } })
+      expect(error?.message).toStartWith("KILO_API_KEY is not a Kilo personal access token")
+      await expect(gateway.rpc.profile({}, gateway.options)).rejects.toMatchObject({
+        type: "not_available_in_this_mode",
+      })
+      expect(backend.requests).toEqual([])
+    },
+    undefined,
+    { KILO_API_KEY: "legacy-fixture-token" },
+  ),
+  30_000,
+)
+
+test(
+  "the old extension token does not authenticate or populate the managed Gateway",
   boot(async (gateway, backend) => {
     expect(await gateway.rpc.authStatus({}, gateway.options)).toEqual({
       authenticated: false,

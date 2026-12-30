@@ -293,6 +293,7 @@ export const dict = {
   "provider.failure.unauthorized": "ข้อมูลรับรองถูกปฏิเสธ (HTTP {{status}}) โปรดเข้าสู่ระบบอีกครั้ง",
   "provider.failure.unauthorizedNoStatus": "ข้อมูลรับรองถูกปฏิเสธ โปรดเข้าสู่ระบบอีกครั้ง",
   "provider.failure.unauthenticated": "ยังไม่ได้เข้าสู่ระบบ",
+  "provider.failure.key": "ไม่ยอมรับ KILO_API_KEY ตรวจสอบหรือยกเลิกการตั้งค่า",
   "provider.failure.network": "ไม่สามารถเชื่อมต่อผู้ให้บริการได้ โปรดตรวจสอบการเชื่อมต่อของคุณ",
   "provider.failure.http": "เกิดข้อผิดพลาดของผู้ให้บริการ (HTTP {{status}})",
   "provider.failure.httpNoStatus": "เกิดข้อผิดพลาดของผู้ให้บริการ",

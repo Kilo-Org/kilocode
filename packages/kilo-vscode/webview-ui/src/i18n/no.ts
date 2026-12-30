@@ -302,6 +302,7 @@ export const dict = {
   "provider.failure.unauthorized": "Påloggingsinformasjon ble avvist (HTTP {{status}}). Logg på igjen.",
   "provider.failure.unauthorizedNoStatus": "Påloggingsinformasjon ble avvist. Logg på igjen.",
   "provider.failure.unauthenticated": "Ikke pålogget.",
+  "provider.failure.key": "KILO_API_KEY ble ikke godtatt. Kontroller den eller fjern den.",
   "provider.failure.network": "Fikk ikke kontakt med leverandøren. Sjekk tilkoblingen din.",
   "provider.failure.http": "Leverandørfeil (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Leverandørfeil.",

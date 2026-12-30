@@ -297,6 +297,7 @@ export const dict = {
   "provider.failure.unauthorized": "Облікові дані відхилено (HTTP {{status}}). Увійдіть знову.",
   "provider.failure.unauthorizedNoStatus": "Облікові дані відхилено. Увійдіть знову.",
   "provider.failure.unauthenticated": "Вхід не виконано.",
+  "provider.failure.key": "KILO_API_KEY не прийнято. Перевірте його або видаліть.",
   "provider.failure.network": "Не вдалося з’єднатися з провайдером. Перевірте з’єднання.",
   "provider.failure.http": "Помилка провайдера (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Помилка провайдера.",

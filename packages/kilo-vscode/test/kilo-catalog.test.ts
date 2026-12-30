@@ -60,6 +60,25 @@ describe("failureMessage", () => {
   })
 })
 
+describe("a failure caused by KILO_API_KEY", () => {
+  const refused = { kind: "unauthenticated", credential: "key" } as const
+  const rejected = { kind: "unauthorized", status: 401, credential: "key" } as const
+
+  test("names the key, refused locally or rejected by the Gateway", () => {
+    expect(failureMessage(t, refused)).toBe("provider.failure.key")
+    expect(failureMessage(t, rejected)).toBe("provider.failure.key")
+    expect(dict["provider.failure.key"]).toBe("KILO_API_KEY was not accepted. Check it or unset it.")
+  })
+
+  test("offers no sign-in: signing in cannot help while the key is set", () => {
+    for (const failure of [refused, rejected]) {
+      expect(failureNeedsSignIn(failure)).toBe(false)
+      expect(signInAction(failure, () => {})).toBeUndefined()
+      expect(catalogAuthFailure(failure)).toBeUndefined()
+    }
+  })
+})
+
 describe("failureNeedsSignIn", () => {
   test("offers sign-in only for missing or rejected credentials", () => {
     expect(failureNeedsSignIn({ kind: "unauthorized" })).toBe(true)

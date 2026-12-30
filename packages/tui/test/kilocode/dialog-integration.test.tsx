@@ -656,6 +656,11 @@ test("maps each Kilo catalog failure to the v1 message", () => {
   expect(failedDescription({ kind: "unauthorized" })).toBe("(Credentials rejected - sign in again)")
   expect(failedDescription({ kind: "network" })).toBe("(Couldn't reach the provider - check your connection)")
   expect(failedDescription({ kind: "http", status: 503 })).toBe("(Provider error (HTTP 503))")
+  // KILO_API_KEY refused locally or rejected by the Gateway: the reason names the key, short enough not to truncate.
+  expect(failedDescription({ kind: "unauthenticated", credential: "key" })).toBe("(KILO_API_KEY not accepted — check it)")
+  expect(failedDescription({ kind: "unauthorized", status: 401, credential: "key" })).toBe(
+    "(KILO_API_KEY not accepted — check it)",
+  )
   expect(failedDescription({ kind: "schema" })).toBe("(Unexpected response from the provider)")
   expect(failedDescription({ kind: "organization_missing" })).toBe(
     "(Selected team is no longer available - use /teams)",

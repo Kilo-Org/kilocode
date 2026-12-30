@@ -424,8 +424,9 @@ async function isolated(url: string, body: (directory: string) => Promise<void>)
     USERPROFILE: directory,
     XDG_DATA_HOME: path.join(directory, "data"),
     KILO_API_URL: url,
-    KILO_API_KEY: "legacy-fixture-token",
-    KILOCODE_TOKEN: undefined,
+    KILO_API_KEY: undefined,
+    // The old extension token never authenticates the managed Gateway.
+    KILOCODE_TOKEN: "legacy-fixture-token",
     KILO_AUTH_CONTENT: undefined,
     KILO_ORG_ID: undefined,
     KILO_AI_GATEWAY_URL: `${url}/legacy`,

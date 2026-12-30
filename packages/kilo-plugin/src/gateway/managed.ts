@@ -10,7 +10,7 @@ import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
 import * as GatewayPrivacy from "./privacy"
-import { KiloCustomRouter, KiloErrors, KiloHeaders, KiloModels, KiloStream } from "@kilocode/gateway-core"
+import { KiloCustomRouter, KiloErrors, KiloHeaders, KiloModels, KiloStaticKey, KiloStream } from "@kilocode/gateway-core"
 import { Provider } from "@opencode/schema/provider"
 import { Global } from "@opencode/util/global"
 import { KiloGatewayAccounts } from "./accounts"
@@ -38,6 +38,7 @@ import {
   type ManagedAccountController,
   type ManagedCatalogLoad,
   type PersonalBlock,
+  type StaticKeyInfo,
 } from "./managed-helpers"
 
 import { liveAccount } from "./managed-live"
@@ -45,6 +46,37 @@ import { sessionScope } from "./session-scope"
 import { commitOrganization } from "./managed-organization-rpc"
 
 const MANAGED_ONLY = "Not available in the managed account mode"
+
+/**
+ * Gateway failures on a KILO_API_KEY run: a refused key gets one message naming the key and the Gateway's reason;
+ * any other Gateway action says to check the key, since signing in cannot help while it is set.
+ */
+function keyError(key: StaticKeyInfo) {
+  return async (response: Response): Promise<Response> => {
+    if (response.status !== 401 && response.status !== 403) {
+      const rewritten = await KiloErrors.rewriteHttpResponse(response)
+      const text = await rewritten.clone().text().catch(() => "")
+      const code = KiloErrors.actionCode(text, response.status)
+      if (!code) return rewritten
+      return keyResponse(rewritten, KiloStaticKey.messages.hint(KiloErrors.actionTitle(code)))
+    }
+    const body = await response.text().catch(() => "")
+    return keyResponse(response, key.rejected(KiloStaticKey.refusal(body)))
+  }
+}
+
+function keyResponse(response: Response, message: string) {
+  const headers = new Headers(response.headers)
+  headers.set("content-type", "application/json")
+  headers.set("x-should-retry", "false")
+  headers.delete("content-length")
+  headers.delete("content-encoding")
+  return new Response(JSON.stringify({ error: { code: "kilo_api_key", type: "kilo_api_key", message, retryable: false } }), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
 export { managedCatalogSnapshot } from "./managed-helpers"
 export type {
   GatewayRefusal,
@@ -59,6 +91,7 @@ export type {
   ManagedProfile,
   ManagedSetOrganizationResult,
   ManagedStatusSnapshot,
+  StaticKeyInfo,
 } from "./managed-helpers"
 
 const id = IntegrationID.make("kilo")
@@ -108,7 +141,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     const personalEligible = (version: string) =>
       Effect.gen(function* () {
         const list = account.organizations
-        if (!list) return true
+        // A KILO_API_KEY run has no managed organization context: it is personal by definition.
+        if (!list || account.staticKey) return true
         if (eligibility?.version === version && Date.now() - eligibility.checkedAt < 30_000)
           return eligibility.block === null
         const found = yield* Effect.tryPromise({
@@ -279,6 +313,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     })
 
     const refreshCatalog = Effect.fnUntraced(function* () {
+      // A legacy or invalid KILO_API_KEY is refused locally: no request, and the failure names the key.
+      const refused = account.staticKey?.refused
+      if (refused) return yield* blockCatalog({ failure: { kind: "unauthenticated", credential: "key" }, remedy: refused })
       const live = yield* readStatusWithOrg
       const active = activeScope(live)
       if (!active) return yield* live.signedOut ? blockCatalog(ORGANIZATION_SIGN_IN) : dropCatalog
@@ -462,7 +499,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
               }),
             ),
             normalizeStream: KiloStream.transformResponse,
-            normalizeError: KiloErrors.rewriteHttpResponse,
+            normalizeError: account.staticKey ? keyError(account.staticKey) : KiloErrors.rewriteHttpResponse,
             // A Gateway refusal invalidates the exact minted bearer for the next request; the refused request is
             // never replayed and no fallback credential is used.
             refused: (status: number) =>
