@@ -85,9 +85,11 @@ test("the Kilo channel names the file: release channels share kilo.db, others ge
 
 test("KILO_DB and the store of a parent process win, and the choice reaches OPENCODE_DB", async () => {
   const dir = await data()
-  const env: Record<string, string | undefined> = { KILO_DB: "/custom/sessions.db" }
+  const custom = path.join(dir, "sessions.db")
+  const env: Record<string, string | undefined> = { KILO_DB: custom }
   translate(env)
-  expect(await KiloDatabase.select(env, { data: dir, channel: "v2" })).toBe("/custom/sessions.db")
+  expect(await KiloDatabase.select(env, { data: dir, channel: "v2" })).toBe(custom)
+  expect(env.OPENCODE_DB).toBe(custom)
 
   const parent: Record<string, string | undefined> = {}
   await KiloDatabase.select(parent, { data: dir, channel: "v2" })
@@ -362,8 +364,9 @@ test("the database of an earlier kilo2 or upstream build is not adopted", async 
   expect(await Bun.file(path.join(dir, "kilo-v2.db")).exists()).toBe(false)
 })
 
-test("the v1 store is kilo.db in the data directory", () => {
-  expect(KiloDatabase.v1Store("/home/user/.local/share/kilo")).toBe("/home/user/.local/share/kilo/kilo.db")
+test("the v1 store is kilo.db in the data directory", async () => {
+  const dir = await data()
+  expect(KiloDatabase.v1Store(dir)).toBe(path.join(dir, "kilo.db"))
 })
 
 // A service the CLI starts inherits the store the CLI selected. The default store goes through the gate again, so a

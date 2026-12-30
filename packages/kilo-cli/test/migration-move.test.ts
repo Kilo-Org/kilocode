@@ -17,6 +17,8 @@ import {
   day,
   machine,
   now,
+  occupiedBackup,
+  unpackStore,
   sandboxPolicy,
   sha256,
   v1Conversations,
@@ -178,8 +180,7 @@ test("with a backup, the backup passes before the store is opened, then the move
   // The archive holds the store as it was before the move.
   const out = path.join(box.root, "unpacked")
   await mkdir(out)
-  const tar = Bun.spawnSync(["tar", "-xzf", "kilo.db.tar.gz", "-C", out], { cwd: path.join(report.backup!.path, "data") })
-  expect(tar.exitCode).toBe(0)
+  await unpackStore(report.backup!.path, out)
   expect(await sha(path.join(out, "kilo.db"))).toBe(before)
 }, 60_000)
 
@@ -262,22 +263,7 @@ test("a move stopped halfway resumes in the next server without converting a ses
 test("a failed move stays failed until resume, which carries on from where it stopped", async () => {
   const box = await v1Machine()
   const folder = path.join(box.root, "in-the-way")
-  await mkdir(folder)
-  await writeFile(path.join(folder, "mine.txt"), "mine")
-  await MigrationRecord.write(box.paths.data, {
-    format: 1,
-    installedAt: "2026-12-13T10:00:00.000Z",
-    updatedAt: "2026-12-13T10:00:00.000Z",
-    installedBy: { version: "local", channel: "local" },
-    updatedBy: { version: "local", channel: "local" },
-    platform: { os: process.platform, arch: process.arch },
-    migration: {
-      state: "backing_up",
-      confirmedAt: "2026-12-13T10:00:00.000Z",
-      choices: { ...all, backup: true },
-      backup: { path: folder, state: "pending" },
-    },
-  })
+  await occupiedBackup(box.paths.data, folder)
   const { migration } = service(box, { free: async () => Number.MAX_SAFE_INTEGER })
   await migration.drive()
   const failed = await migration.status()

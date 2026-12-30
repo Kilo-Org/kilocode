@@ -12,7 +12,7 @@ import { MigrationHolders } from "../src/migration/holders"
 import { MigrationBind } from "../src/migration/bind"
 import { MigrationFailure } from "../src/migration/failure"
 import { MigrationTar } from "../src/migration/tar"
-import { cleanup, closeAll, closeWithWal, machine, v1Store } from "./lib/v1-machine"
+import { cleanup, closeAll, closeWithWal, machine, unpackStore, v1Store } from "./lib/v1-machine"
 
 afterEach(cleanup)
 
@@ -181,8 +181,7 @@ test("the system tar unpacks the store archive, so a restore needs no Kilo app",
   await confirmed(box.paths.data)
   const backup = await Migration.make({ ...box.paths, home: box.home }, shared).backup()
   const out = await mkdtemp(path.join(box.root, "restore-"))
-  const tar = Bun.spawnSync(["tar", "-xzf", "kilo.db.tar.gz", "-C", out], { cwd: path.join(backup.path, "data") })
-  expect(tar.exitCode).toBe(0)
+  await unpackStore(backup.path, out)
   expect(await sha(path.join(out, "kilo.db"))).toBe(await sha(box.store))
   expect(await sha(path.join(out, "kilo.db-wal"))).toBe(await sha(`${box.store}-wal`))
 }, 60_000)

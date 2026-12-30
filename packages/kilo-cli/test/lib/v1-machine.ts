@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import os from "node:os"
 import path from "node:path"
 import { MigrationItems } from "../../src/migration/items"
+import { MigrationRecord } from "../../src/migration/record"
 
 const dirs: string[] = []
 const open: SQLite[] = []
@@ -36,6 +37,33 @@ export async function closeWithWal(store: string) {
 
 export const day = 86_400_000
 export const now = Date.UTC(2026, 11, 12)
+
+/** Simulate a collision after confirmation but before the runner publishes its backup. */
+export async function occupiedBackup(data: string, folder: string) {
+  await mkdir(folder)
+  await writeFile(path.join(folder, "mine.txt"), "mine")
+  await MigrationRecord.write(data, {
+    format: 1,
+    installedAt: "2026-12-13T10:00:00.000Z",
+    updatedAt: "2026-12-13T10:00:00.000Z",
+    installedBy: { version: "local", channel: "local" },
+    updatedBy: { version: "local", channel: "local" },
+    platform: { os: process.platform, arch: process.arch },
+    migration: {
+      state: "backing_up",
+      confirmedAt: "2026-12-13T10:00:00.000Z",
+      choices: { sessions: { kind: "all" }, backup: true },
+      backup: { path: folder, state: "pending" },
+    },
+  })
+}
+
+/** Keep drive letters out of tar arguments: some Windows runners use GNU tar's remote archive syntax. */
+export async function unpackStore(backup: string, cwd: string) {
+  const stdin = await readFile(path.join(backup, "data", "kilo.db.tar.gz"))
+  const tar = Bun.spawnSync(["tar", "-xzf", "-"], { cwd, stdin })
+  if (tar.exitCode !== 0) throw new Error(`tar exited ${tar.exitCode}: ${tar.stderr.toString()}`)
+}
 
 /** A machine's Kilo folders in a temporary directory: `<root>/data/kilo`, `<root>/config/kilo`, `<root>/state/kilo`. */
 export async function machine() {

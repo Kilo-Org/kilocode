@@ -3,14 +3,13 @@
 import { Database as SQLite } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { execFileSync } from "node:child_process"
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { MigrateCopy } from "@kilocode/kilo-i18n/migration"
 import { MigrationBackup } from "../src/migration/backup"
 import { machineEnv } from "./lib/serve"
-import { cleanup, closeAll, conversationIDs, machine, v1Conversations } from "./lib/v1-machine"
+import { cleanup, closeAll, conversationIDs, machine, occupiedBackup, v1Conversations } from "./lib/v1-machine"
 
 afterEach(cleanup)
 
@@ -97,17 +96,9 @@ test("without a terminal or --yes it asks for --yes, and the v1 files stay byte 
 
 test("a failed backup stops the move with the restore steps; kilo migrate --yes resumes it to the end", async () => {
   const box = await v1Machine()
-  // A data home Kilo can't write fails the backup in the background, after the move was confirmed: the backup folder
-  // goes beside the Kilo data folder.
   const folder = MigrationBackup.target(box.paths.data)
-  const home = path.dirname(box.paths.data)
-  // Windows chmod does not control directory creation. Deny only adding subdirectories to this fixture parent.
-  if (process.platform === "win32") execFileSync("icacls.exe", [home, "/deny", "*S-1-1-0:(AD)"])
-  else await chmod(home, 0o555)
-  const failed = await migrate(box, "--sessions", "all", "--backup", "--yes").finally(async () => {
-    if (process.platform === "win32") execFileSync("icacls.exe", [home, "/remove:d", "*S-1-1-0"])
-    else await chmod(home, 0o755)
-  })
+  await occupiedBackup(box.paths.data, folder)
+  const failed = await migrate(box)
   expect(failed.code).toBe(1)
   expect(failed.stderr).toContain(
     MigrateCopy.text("migration.failed", { step: MigrateCopy.text("migration.step.backing_up"), message: "" }).split(
@@ -116,6 +107,8 @@ test("a failed backup stops the move with the restore steps; kilo migrate --yes 
   )
   expect(failed.stdout).toContain(MigrateCopy.text("migration.restore.web", { url: MigrateCopy.restoreUrl }))
   expect(state(box.paths.data)).toBe("failed")
+  expect(await readFile(path.join(folder, "mine.txt"), "utf8")).toBe("mine")
+  await rm(folder, { recursive: true })
 
   const resumed = await migrate(box, "--yes")
   expect(resumed.code).toBe(0)
