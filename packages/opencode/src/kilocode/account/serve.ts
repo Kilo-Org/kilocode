@@ -34,6 +34,7 @@ import {
 } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
+import { resolveKey } from "../provider/static-key"
 
 export interface HostedAccount {
   userID: string
@@ -1213,6 +1214,8 @@ export function managedAccount(
   }
 
   function captureSessionIngestOwner() {
+    // A KILO_API_KEY run is not the saved login's: its sessions never sync into that account's history (D15).
+    if (resolveKey().kind !== "none") return
     const snapshot = ingestAccountSnapshot()
     if (!snapshot) return
     return async () => {

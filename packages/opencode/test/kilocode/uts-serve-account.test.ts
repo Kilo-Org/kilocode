@@ -378,6 +378,22 @@ test("profile cache expiry does not retire an unchanged upload lease", async () 
   expect(lease?.isCurrent()).toBe(false)
 })
 
+test("a KILO_API_KEY run captures no session history owner from the saved login", async () => {
+  const { account, storeState } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  const prior = process.env.KILO_API_KEY
+  process.env.KILO_API_KEY = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+  try {
+    expect(account.captureSessionIngestOwner()).toBeUndefined()
+  } finally {
+    if (prior === undefined) delete process.env.KILO_API_KEY
+    else process.env.KILO_API_KEY = prior
+  }
+  expect(await account.captureSessionIngestOwner()?.()).toBeDefined()
+})
+
 test("owner capture survives an issuer outage without skipping online validation at mint", async () => {
   const { account, issuer, storeState, counts } = fixture()
   storeState.record = { phase: "active", grant }
