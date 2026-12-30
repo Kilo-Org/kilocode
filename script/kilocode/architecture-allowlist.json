@@ -28,6 +28,11 @@
           "owner": "kilo-cli",
           "reason": "Standalone account login runs before Database.Service starts. It snapshots legacy Kilo credential IDs with a read-only open and deletes only confirmed IDs from the originating profile with a separate write open. Neither operation reads credential values or creates or migrates a database."
         },
+        "packages/kilo-cli/src/migration/history.ts": {
+          "count": 1,
+          "owner": "kilo-cli",
+          "reason": "Only the confirmed pre-upgrade move may open an existing session store here to preserve unique session_message rows in kilo_v1_session_message. Database.Service drops the source table on startup. A read-only open cannot save those rows. Never create a store or run schema upgrades here."
+        },
         "packages/kilo-cli/src/sqlite-readonly.ts": {
           "count": 2,
           "owner": "kilo-cli",

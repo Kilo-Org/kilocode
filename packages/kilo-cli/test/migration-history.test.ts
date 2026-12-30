@@ -4,6 +4,7 @@ import { existsSync } from "node:fs"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
+import { MigrationHistory } from "../src/migration/history"
 import { MigrationRecord } from "../src/migration/record"
 import { cleanup, closeAll, day, now, v1Profile } from "./lib/v1-machine"
 
@@ -12,6 +13,13 @@ import { cleanup, closeAll, day, now, v1Profile } from "./lib/v1-machine"
 // "5 moved, 0 skipped", and the cleanup after the move removes no v1 original while one is reported.
 
 afterEach(cleanup)
+
+test("history preservation never creates a missing store", async () => {
+  const profile = await v1Profile()
+  const file = path.join(profile.paths.data, "missing.db")
+  expect(MigrationHistory.keep(file)).toBe(0)
+  expect(existsSync(file)).toBe(false)
+})
 
 const shared = { KILO_DISABLE_CHANNEL_DB: "1" }
 const since = new Date(now - 15 * day).toISOString()

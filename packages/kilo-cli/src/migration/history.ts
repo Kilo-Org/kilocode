@@ -21,7 +21,7 @@ export const table = "kilo_v1_session_message"
  */
 export function keep(store: string) {
   if (!existsSync(store)) return 0
-  const db = new Database(store)
+  const db = new Database(store, { readwrite: true, create: false })
   try {
     db.run("PRAGMA busy_timeout = 5000")
     if (!v1Shape(db)) return 0
