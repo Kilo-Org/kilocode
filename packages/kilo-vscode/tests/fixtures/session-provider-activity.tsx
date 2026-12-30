@@ -1196,6 +1196,45 @@ try {
   await catalog("org-a", [recommended.modelID], recommended.modelID, true, ["low", "high"], { status: "active" })
   assert.equal(policyNotices().length, 0)
 
+  await seed("provider loading trigger probe", "trigger-loading")
+  value.setSessionModel("trigger-loading", external.providerID, external.modelID)
+  await emit({ type: "providersLoading" })
+  const triggerCount = requests().length
+  const triggerNotices = value.transientErrors("trigger-loading")
+  await emit({ type: "triggerTask", text: "Trigger while providers load" })
+  assert.equal(requests().length, triggerCount)
+  assert.deepEqual(value.transientErrors("trigger-loading"), triggerNotices)
+
+  await seed("external provider ready probe", "external-ready")
+  value.setSessionModel("external-ready", external.providerID, external.modelID)
+  await catalog(null, [auto.modelID], undefined, false)
+  const externalSend = host.querySelector<HTMLButtonElement>('[aria-label="prompt.action.send"]')
+  assert(externalSend)
+  assert.equal(
+    externalSend.disabled,
+    false,
+    "external provider sends remain available when Kilo auth context is unavailable",
+  )
+  const externalCount = requests().length
+  submit(true)
+  await settle()
+  assert.equal(requests().length, externalCount + 1)
+  const externalRequest = requests().at(-1)
+  assert(externalRequest?.type === "sendMessage")
+  assert.equal(externalRequest.providerID, external.providerID)
+  assert.equal(externalRequest.modelID, external.modelID)
+
+  await seed("external trigger probe", "external-trigger")
+  value.setSessionModel("external-trigger", external.providerID, external.modelID)
+  const externalTriggerCount = requests().length
+  await emit({ type: "triggerTask", text: "Trigger with external provider" })
+  assert.equal(requests().length, externalTriggerCount + 1)
+  const externalTrigger = requests().at(-1)
+  assert(externalTrigger?.type === "sendMessage")
+  assert.equal(externalTrigger.text, "Trigger with external provider")
+  assert.equal(externalTrigger.providerID, external.providerID)
+  assert.equal(externalTrigger.modelID, external.modelID)
+
   await seed("/unavailable-test preserve command")
   const rejected = requests().length
   submit(false)

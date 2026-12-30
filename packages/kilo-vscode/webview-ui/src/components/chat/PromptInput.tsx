@@ -860,7 +860,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const hasStructuredInput = (data: unknown, browser: unknown) =>
     data != null || browser != null || contexts().length > 0
   const sendReady = () =>
-    provider.ready() && !isDisabled() && goalReady() && !terminal.pending() && !git.pending() && !props.blocked?.()
+    !provider.loading() && !isDisabled() && goalReady() && !terminal.pending() && !git.pending() && !props.blocked?.()
   const canContinue = () => !goal.active() && speech.state() === "idle" && !hasInput() && session.canResume()
   const goalReady = () => !goal.pending() && (!goal.active() || (!enhancing() && !imageAttach.pending()))
   const canSend = () =>
@@ -1280,7 +1280,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (message.type === "appendReviewComments") appendReviews(message)
 
     if (message.type === "triggerTask") {
-      if (isDisabled()) return
+      if (isDisabled() || provider.loading()) return
       const sel = session.selected(sid())
       session.sendMessage(
         message.text,
