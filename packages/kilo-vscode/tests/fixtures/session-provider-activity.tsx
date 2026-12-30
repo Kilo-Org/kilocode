@@ -443,11 +443,13 @@ try {
     model?: string,
     ready = true,
     variants = ["low", "high"],
+    policy?: { status: "active" } | { status: "unavailable"; reason: "update-required" },
   ) => {
     await emit({
       type: "providersLoaded",
       organizationId,
       ready,
+      ...(policy ? { policy } : {}),
       providers: {
         kilo: {
           id: "kilo",
@@ -1143,9 +1145,14 @@ try {
       if (empty) await catalog("org-a", [])
       if (!empty) await emit({ type: "providersLoading" })
       const count = requests().length
+      const notices = value.transientErrors("composer")
+      const send = host.querySelector<HTMLButtonElement>('[aria-label="prompt.action.send"]')
+      assert(send)
+      assert.equal(send.disabled, !empty, "provider reload must block send before the catalog is ready")
       submit(empty)
       await settle()
       retained(text, count)
+      if (!empty) assert.deepEqual(value.transientErrors("composer"), notices)
     }
     await catalog("org-a", [recommended.modelID], recommended.modelID)
     const count = requests().length
@@ -1160,6 +1167,35 @@ try {
     assert.equal(imageDrafts.has(key), false)
     assert.equal(host.querySelector('img[src="data:image/png;base64,cGl4ZWw="]'), null)
   }
+  await catalog("org-a", [recommended.modelID], recommended.modelID)
+  await seed("policy refusal probe", "policy-session")
+  const policyStart = requests().length
+  submit(false)
+  await settle()
+  assert.equal(requests().length, policyStart + 1)
+  const policyRequest = requests().at(-1)
+  assert(policyRequest?.type === "sendMessage")
+  const updateMessage = "Update Kilo to use this organization's permission policy."
+  const policyNotices = () => value.transientErrors("policy-session").filter((notice) => notice.kind === "policy")
+  assert.equal(policyNotices().length, 0)
+  await emit({
+    type: "sendMessageFailed",
+    sessionID: "policy-session",
+    messageID: policyRequest.messageID,
+    error: updateMessage,
+    reason: "policy_update_required",
+  })
+  assert.equal(policyNotices().length, 1)
+  assert.equal(policyNotices()[0]?.reason, "policy_update_required")
+  assert.equal(policyNotices()[0]?.message, updateMessage)
+  await catalog("org-a", [recommended.modelID], recommended.modelID, true, ["low", "high"], {
+    status: "unavailable",
+    reason: "update-required",
+  })
+  assert.equal(policyNotices().length, 1)
+  await catalog("org-a", [recommended.modelID], recommended.modelID, true, ["low", "high"], { status: "active" })
+  assert.equal(policyNotices().length, 0)
+
   await seed("/unavailable-test preserve command")
   const rejected = requests().length
   submit(false)
