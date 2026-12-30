@@ -1,7 +1,7 @@
-// The copy of `kilo migrate`, from the Kilo dictionary (`@kilocode/kilo-i18n`), and the formats it prints numbers in.
-export * as MigrateCopy from "./copy"
+export * as MigrationCopy from "./migration"
+export * as MigrateCopy from "./migration"
 
-import { dict } from "@kilocode/kilo-i18n/en"
+import { dict } from "./en"
 
 export type Key = keyof typeof dict
 
@@ -29,4 +29,13 @@ export function size(bytes: number) {
 /** The calendar day of an ISO time. */
 export function day(time: string) {
   return time.slice(0, 10)
+}
+
+export function groups(items: readonly { result: string; id: string; detail?: string }[]) {
+  const results = ["converted", "carried", "dropped", "excluded", "failed"] as const
+  return results.flatMap((result) => {
+    const ids = items.filter((item) => item.result === result)
+      .map((item) => (result === "failed" && item.detail ? `${item.id} (${item.detail})` : item.id))
+    return ids.length ? [{ key: `migration.items.${result}` as const, items: ids.join(", ") }] : []
+  })
 }

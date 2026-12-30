@@ -6,7 +6,7 @@ export * as MigrationFlow from "./flow"
 import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { batch, createSignal, onCleanup } from "solid-js"
 import { MigrationApi } from "./api"
-import { MigrationCopy } from "./copy"
+import { MigrationCopy } from "@kilocode/kilo-i18n/migration"
 
 type Status = KiloMigrationRpc.Status
 

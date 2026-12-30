@@ -3,7 +3,8 @@
 import { expect, test } from "bun:test"
 import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { MigrateChoice } from "../src/migrate/choice"
-import { MigrateCopy } from "../src/migrate/copy"
+import { MigrateCopy } from "@kilocode/kilo-i18n/migration"
+import path from "node:path"
 import { MigrateFlow } from "../src/migrate/flow"
 
 type Status = KiloMigrationRpc.Status
@@ -220,7 +221,7 @@ test("with flags and --yes it starts the move, waits through the restart, prints
   )
   expect(printed).toContain(
     MigrateCopy.text("migration.restore.backup", {
-      readme: "/m/data/kilo-legacy-v1/README.txt",
+      readme: path.join("/m/data/kilo-legacy-v1", "README.txt"),
       url: MigrateCopy.restoreUrl,
     }),
   )

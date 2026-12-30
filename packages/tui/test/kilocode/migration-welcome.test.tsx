@@ -15,7 +15,7 @@ import { ExitProvider } from "../../src/context/exit"
 import { Keymap } from "../../src/context/keymap"
 import { ThemeProvider } from "../../src/context/theme"
 import { MigrationApi } from "../../src/kilocode/migration/api"
-import { MigrationCopy } from "../../src/kilocode/migration/copy"
+import { MigrationCopy } from "@kilocode/kilo-i18n/migration"
 import { MigrationFlow } from "../../src/kilocode/migration/flow"
 import {
   KiloMigrationWelcome,
@@ -334,7 +334,7 @@ test("the warnings, progress and report read as on every welcome screen", () => 
   )
   expect(lines.at(-1)).toBe(
     MigrationCopy.text("migration.restore.backup", {
-      readme: "/m/data/kilo-legacy-v1/README.txt",
+      readme: path.join("/m/data/kilo-legacy-v1", "README.txt"),
       url: MigrationCopy.restoreUrl,
     }),
   )

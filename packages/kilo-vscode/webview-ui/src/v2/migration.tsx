@@ -3,6 +3,7 @@
 // user moved on. Until then the sidebar shows the welcome card the host runs (src/migration-welcome.ts): the
 // questions, the progress, the report, and a failure with resume and the restore steps. The webview only shows the
 // card and posts the user's answers; the host makes the calls.
+import { MigrationCopy } from "@kilocode/kilo-i18n/migration"
 import { Button } from "@kilocode/kilo-ui/button"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch, type ParentComponent } from "solid-js"
@@ -398,19 +399,7 @@ function progressLine(language: Language, status: KiloMigrationRpc.Status) {
 /** The report, line by line: sessions, items by result, the Agent Manager worktrees, the backup and the restore steps. */
 function reportLines(language: Language, report: KiloMigrationRpc.Report) {
   const line = (text: string, indent?: boolean) => ({ text, indent })
-  const results = [
-    ["converted", "migration.items.converted"],
-    ["carried", "migration.items.carried"],
-    ["dropped", "migration.items.dropped"],
-    ["excluded", "migration.items.excluded"],
-    ["failed", "migration.items.failed"],
-  ] as const
-  const items = results.flatMap(([result, key]) => {
-    const ids = report.items
-      .filter((item) => item.result === result)
-      .map((item) => (result === "failed" && item.detail ? `${item.id} (${item.detail})` : item.id))
-    return ids.length > 0 ? [line(language.t(key, { items: ids.join(", ") }))] : []
-  })
+  const items = MigrationCopy.groups(report.items).map((group) => line(language.t(group.key, { items: group.items })))
   const worktrees = report.worktrees ?? []
   const backup = report.backup
   return [

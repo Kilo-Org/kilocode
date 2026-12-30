@@ -8,7 +8,7 @@ import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import path from "node:path"
 import { KiloBinary } from "../binary"
 import { MigrateChoice } from "./choice"
-import { MigrateCopy } from "./copy"
+import { MigrateCopy } from "@kilocode/kilo-i18n/migration"
 
 type Status = KiloMigrationRpc.Status
 
@@ -436,19 +436,7 @@ export function printReport(report: KiloMigrationRpc.Report, io: Io) {
     io.out(
       `  ${MigrateCopy.text("migration.report.skipped", { session: skipped.title ?? skipped.sessionID, reason: skipped.reason })}`,
     )
-  const results = [
-    ["converted", "migration.items.converted"],
-    ["carried", "migration.items.carried"],
-    ["dropped", "migration.items.dropped"],
-    ["excluded", "migration.items.excluded"],
-    ["failed", "migration.items.failed"],
-  ] as const
-  for (const [result, key] of results) {
-    const items = report.items
-      .filter((item) => item.result === result)
-      .map((item) => (result === "failed" && item.detail ? `${item.id} (${item.detail})` : item.id))
-    if (items.length > 0) io.out(MigrateCopy.text(key, { items: items.join(", ") }))
-  }
+  for (const group of MigrateCopy.groups(report.items)) io.out(MigrateCopy.text(group.key, { items: group.items }))
   if (report.worktrees?.length) io.out(MigrateCopy.text("migration.report.worktrees"))
   for (const worktree of report.worktrees ?? [])
     io.out(

@@ -1,7 +1,7 @@
 import { Server, Standalone } from "@opencode/cli/commands/commands"
 import { Spec } from "@opencode/cli/framework/spec"
 import { Flag } from "effect/cli"
-import { MigrateCopy } from "./copy"
+import { MigrateCopy } from "@kilocode/kilo-i18n/migration"
 
 export const MigrateCommand = Spec.make("migrate", {
   description: MigrateCopy.text("cli.migrate.description"),

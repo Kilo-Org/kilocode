@@ -50,7 +50,7 @@ describe("resolveKiloProfile", () => {
       await mkdir(path.join(base, "ext", "bin"), { recursive: true })
       await writeFile(path.join(base, "ext", "bin", process.platform === "win32" ? "kilo.exe" : "kilo"), "")
       const context = { extensionPath: path.join(base, "ext"), globalStorageUri: { fsPath: "/storage" } }
-      expect(resolveKiloProfile(context, { KILO_V2_PROFILE: "/prof" }, "linux")).toBe("")
+      expect(resolveKiloProfile(context, { KILO_V2_PROFILE: "/prof" })).toBe("")
     } finally {
       await rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }

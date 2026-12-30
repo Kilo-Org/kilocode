@@ -24,7 +24,7 @@ import { Keymap } from "../../context/keymap"
 import { useTuiPaths } from "../../context/runtime"
 import { ThemeProvider, useTheme } from "../../context/theme"
 import { MigrationApi } from "./api"
-import { MigrationCopy } from "./copy"
+import { MigrationCopy } from "@kilocode/kilo-i18n/migration"
 import { MigrationFlow } from "./flow"
 
 type Theme = Omit<ComponentProps<typeof ThemeProvider>, "children">
@@ -451,19 +451,7 @@ export function progressLine(status: KiloMigrationRpc.Status) {
 /** The report, line by line: sessions, items by result, the backup and the restore steps. */
 export function reportLines(report: KiloMigrationRpc.Report) {
   const sessions = report.sessions
-  const results = [
-    ["converted", "migration.items.converted"],
-    ["carried", "migration.items.carried"],
-    ["dropped", "migration.items.dropped"],
-    ["excluded", "migration.items.excluded"],
-    ["failed", "migration.items.failed"],
-  ] as const
-  const items = results.flatMap(([result, key]) => {
-    const ids = report.items
-      .filter((item) => item.result === result)
-      .map((item) => (result === "failed" && item.detail ? `${item.id} (${item.detail})` : item.id))
-    return ids.length > 0 ? [MigrationCopy.text(key, { items: ids.join(", ") })] : []
-  })
+  const items = MigrationCopy.groups(report.items).map((group) => MigrationCopy.text(group.key, { items: group.items }))
   const backup = report.backup
   return [
     MigrationCopy.text("migration.report.sessions", {
