@@ -25,7 +25,7 @@ sidebar_label: APIKO
 {% tabs %}
 {% tab label="VSCode" %}
 
-Open **Settings** (gear icon) and go to the **Providers** tab to add APIKO and enter your API key.
+Open **Settings** (gear icon) and go to the **Providers** tab. Click **Show more providers**, then search for and select **APIKO** and enter your API key.
 
 The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
