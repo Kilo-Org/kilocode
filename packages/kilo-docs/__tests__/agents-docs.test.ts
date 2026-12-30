@@ -16,6 +16,15 @@ describe("agent documentation", () => {
     expect(usingAgents).not.toContain("plan files in `.kilo/plans/` only")
   })
 
+  it("lists only read, glob, and grep for the ask agent in both tabs", () => {
+    const usingAgents = read("using-agents.md")
+    const askToolAccess =
+      "Read-only tools (`read`, `glob`, `grep`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked."
+
+    expect(usingAgents.split(askToolAccess).length - 1).toBe(2)
+    expect(usingAgents).not.toContain("`read`, `glob`, `grep`, `list`")
+  })
+
   it("documents the model loading priority that matches runtime resolution", () => {
     const customModels = read("custom-models.md")
     const priority = customModels.slice(customModels.indexOf("## Model Loading Priority"))

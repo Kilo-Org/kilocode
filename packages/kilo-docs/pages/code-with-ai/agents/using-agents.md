@@ -57,7 +57,7 @@ There are several ways to switch agents:
 | Aspect | Details |
 |---|---|
 | **Description** | A knowledgeable technical assistant focused on answering questions without changing your codebase |
-| **Tool Access** | Read-only tools (`read`, `glob`, `grep`, `list`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked. |
+| **Tool Access** | Read-only tools (`read`, `glob`, `grep`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked. |
 | **Ideal For** | Code explanation, concept exploration, technical learning, and project investigation |
 | **Special Features** | Can run read-only commands and inspect your project without modifying it. MCP tools require approval for each call. |
 
@@ -113,7 +113,7 @@ The VSCode extension and CLI do not include a built-in Review agent. Both provid
 | Aspect | Details |
 |---|---|
 | **Description** | A knowledgeable technical assistant focused on answering questions without changing your codebase |
-| **Tool Access** | Read-only tools (`read`, `glob`, `grep`, `list`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked. |
+| **Tool Access** | Read-only tools (`read`, `glob`, `grep`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked. |
 | **Ideal For** | Code explanation, concept exploration, technical learning, and project investigation |
 | **Special Features** | Can run read-only commands and inspect your project without modifying it. MCP tools require approval for each call. |
 
