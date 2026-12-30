@@ -127,6 +127,25 @@ test("a resumed backup whose archive is gone stops the move before the store ope
   expect(existsSync(`${archive(target)}.aside`)).toBe(true)
 }, 60_000)
 
+test("missing and corrupt manifests keep the recovery choices across retries", async () => {
+  const profile = await v1Profile()
+  closeAll()
+  const target = await published(profile)
+  const file = path.join(target, "backup.json")
+  await rename(file, `${file}.saved`)
+  const first = await serverStart(profile)
+  expect(migration(profile).error?.code).toBe("backup_damaged")
+  await writeFile(file, "{")
+  await first.resume()
+  const second = await serverStart(profile)
+  expect(migration(profile).error).toMatchObject({ code: "backup_damaged", backup: { case: "damaged", files: ["backup.json"] } })
+  expect(opened(profile)).toBe(false)
+  await second.resume({ backup: "new" })
+  await serverStart(profile)
+  expect(migration(profile).state).toBe("done")
+  expect(await readFile(path.join(migration(profile).backup!.aside![0]!, "backup.json"), "utf8")).toBe("{")
+}, 60_000)
+
 test("a damaged backup: retry after a fix, make a new one with the old set aside, or continue without one", async () => {
   const profile = await v1Profile()
   closeAll()

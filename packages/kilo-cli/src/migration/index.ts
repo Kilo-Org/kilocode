@@ -236,13 +236,16 @@ export function make(
     const { MigrationBackup } = await import("./backup")
     const folder = install.record.migration.backup?.path ?? MigrationBackup.target(paths.data)
     running.backup = true
-    const writes = { chain: Promise.resolve(), last: 0 }
+    const writes = { chain: Promise.resolve(), last: 0, failure: undefined as unknown }
     // Record writes run one after another, in the order they were asked for.
     const record = (change: Parameters<typeof MigrationRecord.update>[1]) => {
-      writes.chain = writes.chain
+      const write = writes.chain
         .then(() => MigrationRecord.update(paths.data, change))
         .then(async () => publish(await status()))
-      return writes.chain
+      writes.chain = write.catch((error) => {
+        writes.failure ??= error
+      })
+      return write
     }
     // Folders the user set aside stay named in the record.
     const aside = install.record.migration.backup?.aside
@@ -262,6 +265,8 @@ export function make(
           void record((migration) => ({ ...migration, progress: { unit: "bytes", done, total } }))
         },
       })
+      await writes.chain
+      if (writes.failure) throw writes.failure
       const passed: KiloMigrationRpc.Backup = {
         ...kept,
         path: result.path,

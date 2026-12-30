@@ -106,6 +106,19 @@ const record = (data: string) => {
   return install.record
 }
 
+test("a rejected progress publication does not poison failure recording", async () => {
+  const box = await filled()
+  await confirmed(box.paths.data)
+  const service = Migration.make(box.paths, shared, (status) => {
+    if (status.progress?.unit === "bytes") throw new Error("progress unavailable")
+  })
+  await expect(service.backup()).rejects.toThrow("progress unavailable")
+  expect(record(box.paths.data).migration).toMatchObject({
+    state: "failed",
+    error: { during: "backing_up", message: "progress unavailable", resumable: true },
+  })
+})
+
 test("the backup holds the store as one gzip tar and plain copies, and leaves the originals byte for byte", async () => {
   const box = await filled()
   await confirmed(box.paths.data)

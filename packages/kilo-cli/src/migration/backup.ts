@@ -415,10 +415,7 @@ export function manifest(folder: string): Manifest | undefined {
   })()
   if (text === undefined) return undefined
   const decoded = decodeManifest(text)
-  if (decoded._tag === "None") return undefined
-  const found = decoded.value
-  if (found.store.archive !== path.join("data", `${path.basename(found.store.path)}.tar.gz`)) return undefined
-  return found
+  return decoded._tag === "Some" ? decoded.value : undefined
 }
 
 function summary(folder: string, manifest: Manifest): Result {
@@ -431,6 +428,7 @@ function summary(folder: string, manifest: Manifest): Result {
 
 function archiveSize(folder: string, manifest: Manifest) {
   try {
+    if (manifest.store.archive !== path.join("data", `${path.basename(manifest.store.path)}.tar.gz`)) return 0
     if (!lstatSync(path.join(folder, "data")).isDirectory()) return 0
     return lstatSync(path.join(folder, manifest.store.archive)).size
   } catch {
@@ -499,6 +497,7 @@ async function inspect(input: { readonly target: string; readonly store: string;
 
 /** The archive, when it is missing or doesn't unpack to the store files `backup.json` lists. */
 async function archiveDamage(target: string, found: Manifest) {
+  if (found.store.archive !== path.join("data", `${path.basename(found.store.path)}.tar.gz`)) return [found.store.archive]
   const unpacked = await copyPath(target, found.store.archive).then((file) => MigrationTar.read(file)).catch(
     (error: NodeJS.ErrnoException) => {
       if (transient.has(error.code ?? "")) throw error

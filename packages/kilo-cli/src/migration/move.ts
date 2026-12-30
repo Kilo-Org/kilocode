@@ -12,7 +12,7 @@
 export * as MigrationMove from "./move"
 
 import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
-import { statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import os from "node:os"
 import { KiloApp } from "../app"
 import { KiloDatabase } from "../database"
@@ -250,10 +250,9 @@ export function make(ctx: Context) {
     const backup = migration.backup
     // A backup this pass makes is checked as it is made. One made before (the record says it passed, or a run stopped
     // after the folder got its name and before it recorded that) is checked again, before anything opens the store.
-    const earlier =
-      backup !== undefined && !backup.declined && (backup.state === "passed" || MigrationBackup.complete(backup.path) !== undefined)
+    if (backup && !backup.declined && (backup.state === "passed" || existsSync(backup.path)))
+      await checkBackup(backup.path, backup.outdated === true)
     if (backup !== undefined && !backup.declined && backup.state !== "passed") await ctx.backup()
-    if (earlier) await checkBackup(backup.path, backup.outdated === true)
     // The restart opens `kilo.db`: a Kilo v1 app that started during the backup must quit first.
     await MigrationBackup.refuseHolders(ctx.store)
     await keepHistory()
