@@ -119,7 +119,7 @@ export function run(options: Options): Effect.Effect<Result, never, Services> {
       const global = yield* Global.Service
       if (!(yield* hasLegacySessions(db))) return { selected: 0, left: 0, skipped: [], incomplete: {} }
       const sessions = yield* db.all<MigrationInventory.Session & { parent_id: string | null }>(
-        sql`SELECT id, parent_id, time_created AS created, time_updated AS updated FROM session`,
+        sql`SELECT id, parent_id, time_created AS created, time_updated AS updated FROM session ORDER BY id DESC`,
       )
       const selected = choose(sessions, options.sessions)
       const result = (kilo: Kilo) => ({
@@ -136,7 +136,7 @@ export function run(options: Options): Effect.Effect<Result, never, Services> {
           VALUES (${Project.ID.global}, ${path.parse(global.data).root}, ${now}, ${now}, ${now}, '[]')
         `)
       if (state === undefined) yield* clearJournal(db, options)
-      yield* convertAll(db, global, selected, options)
+      yield* convertAll(db, global, sessions.filter((row) => selected.has(row.id)), options)
       yield* writeState(db, { phase: "completed" })
       return result(yield* readKilo(db))
     }).pipe(Effect.orDie),
@@ -202,7 +202,7 @@ function clearJournal(db: Db, options: Options) {
 }
 
 /** Walks the sessions from upstream's cursor, newest id first, and converts the chosen ones. */
-function convertAll(db: Db, global: Global.Interface, selected: ReadonlySet<string>, options: Options) {
+function convertAll(db: Db, global: Global.Interface, selected: readonly { id: string }[], options: Options) {
   return Effect.gen(function* () {
     const state = yield* readState(db)
     const start = state?.phase === "sessions" ? state.cursor : undefined
@@ -214,8 +214,7 @@ function convertAll(db: Db, global: Global.Interface, selected: ReadonlySet<stri
     )
     const lookup = { directories: new Map<string, Owner | undefined>(), timedOut: false }
     const progress = {
-      cursor: start,
-      done: start === undefined ? 0 : [...selected].filter((id) => id >= start).length,
+      done: start === undefined ? 0 : selected.filter((row) => row.id >= start).length,
       skipped: (yield* readKilo(db)).skipped.length,
       batch: [] as string[],
       flushed: Date.now(),
@@ -224,13 +223,11 @@ function convertAll(db: Db, global: Global.Interface, selected: ReadonlySet<stri
       const sessionIDs = progress.batch.splice(0)
       progress.flushed = Date.now()
       if (!options.onProgress) return Effect.void
-      return options.onProgress({ phase: "sessions", done: progress.done, total: selected.size, skipped: progress.skipped, sessionIDs })
+      return options.onProgress({ phase: "sessions", done: progress.done, total: selected.length, skipped: progress.skipped, sessionIDs })
     })
-    while (true) {
-      const row = yield* next(db, progress.cursor)
-      if (!row) break
-      progress.cursor = row.id
-      if (!selected.has(row.id)) continue
+    for (const { id } of selected.slice(progress.done)) {
+      const row = yield* next(db, id)
+      if (!row) return yield* Effect.die(new Error(`Missing selected session ${id}`))
       const placement = yield* place(row, projects, global, lookup)
       const failure = yield* attempt(convertOne(db, row, placement, projects), options)
       if (failure) {
@@ -249,13 +246,11 @@ function convertAll(db: Db, global: Global.Interface, selected: ReadonlySet<stri
   })
 }
 
-function next(db: Db, cursor: string | undefined) {
+function next(db: Db, id: string) {
   return db.get<Row>(sql`
     SELECT id, project_id, directory, path, title, time_updated,
       EXISTS (SELECT 1 FROM session_v2 WHERE session_v2.id = session.id) AS imported
-    FROM session
-    ${cursor === undefined ? sql`` : sql`WHERE id < ${cursor}`}
-    ORDER BY id DESC LIMIT 1
+    FROM session WHERE id = ${id}
   `)
 }
 

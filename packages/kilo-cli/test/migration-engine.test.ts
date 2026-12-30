@@ -117,6 +117,32 @@ test("a window converts each recent session with its whole tree; none converts n
   read(none.store, (db) => expect(db.query("SELECT count(*) AS n FROM event").get()).toEqual({ n: 0 }))
 })
 
+test("a large excluded tail needs no conversion batches and sparse selections stay responsive", async () => {
+  for (const sessions of [{ kind: "none" }, { kind: "since", since: new Date(now - 7 * day).toISOString() }] as const) {
+    const box = await confirmed({ state: "converting" })
+    read(box.store, (db) => db.run(`
+      INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated)
+      WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i < 4096)
+      SELECT 'ses_old_' || i, 'prj', 'old', '/', '', 'old', '7.0.0', 1, 1 FROM ids`))
+    const batches: string[][] = []
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 0)
+    try {
+      const result = await MigrationConvert.run({ data: box.paths.data, store: box.store, sessions, batch: 1,
+        onProgress: async (progress) => {
+          if (progress.phase === "sessions") batches.push([...progress.sessionIDs])
+        },
+      })
+      expect(result.selected).toBe(sessions.kind === "none" ? 0 : 5)
+      expect(result.left).toBe(4102 - result.selected)
+      expect(batches.flat()).toHaveLength(result.selected)
+      expect(ticks).toBeGreaterThan(0)
+    } finally {
+      clearInterval(timer)
+    }
+  }
+}, 60_000)
+
 test("a session that keeps failing is retried, then skipped with its reason, and the others still move", async () => {
   const box = await confirmed({ state: "converting" })
   // The last write of a session's transaction fails for one session, every time.
