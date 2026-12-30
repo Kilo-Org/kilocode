@@ -1,13 +1,24 @@
-import { Component, Show, onMount } from "solid-js"
+import { Component, Show, createMemo, onMount } from "solid-js"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
-import { useTranscriptSearch } from "../../context/transcript-search"
+import { searchEmptyState, useTranscriptSearch } from "../../context/transcript-search"
 import { useLanguage } from "../../context/language"
 
 export const TranscriptSearch: Component = () => {
   const search = useTranscriptSearch()
   const language = useLanguage()
   let inputRef: HTMLInputElement | undefined
+
+  const emptyState = createMemo(() =>
+    searchEmptyState({
+      invalid: search.invalid(),
+      searching: search.searchingHistory(),
+      contentLimited: search.contentLimited(),
+      historyLimited: search.historyLimited(),
+      query: search.query(),
+      count: search.count(),
+    }),
+  )
 
   const next = () => {
     const c = search.count()
@@ -29,6 +40,14 @@ export const TranscriptSearch: Component = () => {
     search.setCount(0)
     search.setIndex(0)
   }
+
+  const counterTitle = () =>
+    [
+      search.historyLimited() ? language.t("chat.search.moreHistory") : undefined,
+      search.contentLimited() ? language.t("chat.search.contentLimited") : undefined,
+    ]
+      .filter(Boolean)
+      .join(" · ") || undefined
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Enter") {
@@ -116,17 +135,43 @@ export const TranscriptSearch: Component = () => {
         <Show when={search.invalid()}>
           <span data-slot="transcript-search-error">{language.t("chat.search.invalidRegex")}</span>
         </Show>
-        <Show when={!search.invalid() && search.searchingHistory() && search.count() === 0}>
+        <Show when={emptyState() === "searching"}>
           <span data-slot="transcript-search-empty">{language.t("chat.search.searchingHistory")}</span>
         </Show>
-        <Show
-          when={!search.invalid() && !search.searchingHistory() && search.query().length > 0 && search.count() === 0}
-        >
+        <Show when={emptyState() === "content-limited"}>
+          <span data-slot="transcript-search-empty">
+            {language.t("chat.search.contentLimited")}
+            {search.historyLimited() ? ` · ${language.t("chat.search.moreHistory")}` : ""}
+          </span>
+        </Show>
+        <Show when={emptyState() === "history-limited"}>
+          <span data-slot="transcript-search-empty" title={language.t("chat.search.noResultsLoaded")}>
+            {language.t("chat.search.noResultsLoaded")}
+          </span>
+        </Show>
+        <Show when={emptyState() === "no-results"}>
           <span data-slot="transcript-search-empty">{language.t("chat.search.noResults")}</span>
         </Show>
+        <Show when={!search.invalid() && search.historyLimited()}>
+          <Tooltip value={language.t("chat.search.moreHistory")} placement="bottom">
+            <IconButton
+              icon="history"
+              size="small"
+              variant="ghost"
+              onClick={search.searchEarlierHistory}
+              aria-label={language.t("session.messages.loadEarlier")}
+            />
+          </Tooltip>
+        </Show>
         <Show when={!search.invalid() && search.count() > 0}>
-          <span data-slot="transcript-search-counter">
+          <span
+            data-slot="transcript-search-counter"
+            data-partial={search.historyLimited() || search.contentLimited() ? "" : undefined}
+            title={counterTitle()}
+          >
             {search.index() + 1} / {search.count()}
+            {search.historyLimited() ? "+" : ""}
+            {search.contentLimited() ? "~" : ""}
           </span>
         </Show>
         <div data-slot="transcript-search-nav">

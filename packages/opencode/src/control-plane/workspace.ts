@@ -23,6 +23,7 @@ import { type Target, type WorkspaceInfo, WorkspaceInfo as WorkspaceInfoSchema }
 import { WorkspaceV2 } from "@opencode-ai/core/workspace"
 import { Session } from "@/session/session"
 import { SessionPrompt } from "@/session/prompt"
+import { KiloControlPlaneWorkspace } from "@/kilocode/control-plane/workspace" // kilocode_change
 import { SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionID } from "@/session/schema"
 import { NotFoundError } from "@/storage/storage"
@@ -556,7 +557,8 @@ const layer = Layer.effect(
       return info
     })
 
-    const sessionWarp = Effect.fn("Workspace.sessionWarp")(function* (input: SessionWarpInput) {
+    // kilocode_change
+    const warp = Effect.fn("Workspace.sessionWarp")(function* (input: SessionWarpInput) {
       return yield* Effect.gen(function* () {
         const current = yield* db
           .select({ workspaceID: SessionTable.workspace_id })
@@ -564,6 +566,35 @@ const layer = Layer.effect(
           .where(eq(SessionTable.id, input.sessionID))
           .get()
           .pipe(Effect.orDie)
+
+        // kilocode_change start - validate a remote destination before source
+        // sync/cancel/claim side effects; the outer lock covers the whole warp.
+        const targetID = input.workspaceID
+        const destination =
+          targetID === null
+            ? undefined
+            : yield* Effect.gen(function* () {
+                const space = yield* get(targetID)
+                if (!space)
+                  return yield* new WorkspaceNotFoundError({
+                    message: `Workspace not found: ${targetID}`,
+                    workspaceID: targetID,
+                  })
+                const target = yield* WorkspaceAdapterRuntime.target(space)
+                if (target.type === "remote") {
+                  const gap = yield* KiloControlPlaneWorkspace.findDatabaseSequenceGap(db, input.sessionID)
+                  if (gap !== undefined)
+                    return yield* new SessionWarpHttpError({
+                      message: `Session ${input.sessionID} has compacted event history and cannot be warped to a remote workspace yet`,
+                      workspaceID: targetID,
+                      sessionID: input.sessionID,
+                      status: 409,
+                      body: "non-contiguous event sequence",
+                    })
+                }
+                return { space, target }
+              })
+        // kilocode_change end
 
         if (current?.workspaceID) {
           const previous = yield* get(current.workspaceID)
@@ -627,14 +658,14 @@ const layer = Layer.effect(
         }
 
         const workspaceID = input.workspaceID
-        const space = yield* get(workspaceID)
-        if (!space)
+        // kilocode_change start - reuse the destination validated before source cleanup.
+        if (!destination)
           return yield* new WorkspaceNotFoundError({
             message: `Workspace not found: ${workspaceID}`,
             workspaceID,
           })
-
-        const target = yield* WorkspaceAdapterRuntime.target(space)
+        const { space, target } = destination
+        // kilocode_change end
 
         if (target.type === "local") {
           yield* session.setWorkspace({ sessionID: input.sessionID, workspaceID: input.workspaceID })
@@ -712,6 +743,13 @@ const layer = Layer.effect(
         yield* session.setWorkspace({ sessionID: input.sessionID, workspaceID: input.workspaceID })
       })
     })
+
+    // kilocode_change start - hold one per-session permit across destination
+    // validation, source cleanup, replay, steal, and the workspace link.
+    const sessionWarp = Effect.fn("Workspace.sessionWarpLocked")(function* (input: SessionWarpInput) {
+      return yield* KiloControlPlaneWorkspace.withWarpLock(input.sessionID, warp(input))
+    })
+    // kilocode_change end
 
     const list = Effect.fn("Workspace.list")(function* (project: Project.Info) {
       if (!flags.experimentalWorkspaces) return []

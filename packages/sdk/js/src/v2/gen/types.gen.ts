@@ -4148,6 +4148,13 @@ export type WorkspaceWarpError = {
   }
 }
 
+export type WorkspaceWarpConflictError = {
+  name: "WorkspaceWarpConflictError"
+  data: {
+    message: string
+  }
+}
+
 export type BackgroundProcessLogs = {
   id: string
   sessionID: string
@@ -16558,6 +16565,10 @@ export type ExperimentalWorkspaceWarpErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * WorkspaceWarpConflictError
+   */
+  409: WorkspaceWarpConflictError
 }
 
 export type ExperimentalWorkspaceWarpError = ExperimentalWorkspaceWarpErrors[keyof ExperimentalWorkspaceWarpErrors]

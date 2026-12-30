@@ -9,6 +9,9 @@ import { registerAdapter } from "../../src/control-plane/adapters"
 import { WorkspaceV2 } from "@opencode-ai/core/workspace"
 import type { WorkspaceAdapter } from "../../src/control-plane/types"
 import { Workspace } from "../../src/control-plane/workspace"
+import { WorkspaceTable } from "@opencode-ai/core/control-plane/workspace.sql" // kilocode_change
+import { EventV2 } from "@opencode-ai/core/event" // kilocode_change
+import { EventTable } from "@opencode-ai/core/event/sql" // kilocode_change
 import { WorkspacePaths } from "../../src/server/routes/instance/httpapi/groups/workspace"
 import { EventPaths } from "../../src/server/routes/instance/httpapi/groups/event"
 import { Session } from "@/session/session"
@@ -277,6 +280,60 @@ describe("workspace HttpApi", () => {
       })
     }),
   )
+
+  // kilocode_change start
+  it.live("returns a declared conflict error before side effects when warping a gapped log", () =>
+    Effect.gen(function* () {
+      Flag.KILO_EXPERIMENTAL_WORKSPACES = true
+      const dir = yield* tmpdirScoped({ git: true })
+      const project = yield* Project.use.fromDirectory(dir)
+      const type = `warp-gap-${crypto.randomUUID()}`
+      const workspaceID = WorkspaceV2.ID.make(`wrk_warp_gap_${crypto.randomUUID()}`)
+      registerAdapter(project.project.id, type, remoteAdapter(dir, "http://127.0.0.1:9"))
+      const { db } = yield* Database.Service
+      yield* db
+        .insert(WorkspaceTable)
+        .values({
+          id: workspaceID,
+          type,
+          branch: null,
+          name: "gapped target",
+          directory: null,
+          extra: null,
+          project_id: project.project.id,
+          time_used: Date.now(),
+        })
+        .run()
+        .pipe(Effect.orDie)
+      const session = yield* Session.use.create({}).pipe(provideInstance(dir))
+      yield* db
+        .insert(EventTable)
+        .values({
+          id: EventV2.ID.make(`evt_warp_gap_${crypto.randomUUID()}`),
+          aggregate_id: session.id,
+          seq: 10_000,
+          type: "session.updated.1",
+          data: { sessionID: session.id, info: session },
+        })
+        .run()
+        .pipe(Effect.orDie)
+
+      const response = yield* request(WorkspacePaths.warp, dir, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: workspaceID, sessionID: session.id }),
+      })
+
+      expect(response.status).toBe(409)
+      expect(yield* response.json).toEqual({
+        name: "WorkspaceWarpConflictError",
+        data: {
+          message: `Session ${session.id} has compacted event history and cannot be warped to a remote workspace yet`,
+        },
+      })
+    }),
+  )
+  // kilocode_change end
 
   it.live("creates workspace with the TUI payload shape", () =>
     Effect.gen(function* () {

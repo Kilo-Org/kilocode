@@ -307,7 +307,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  flex: 1;
+  flex: 1 1 120px;
   min-width: 0;
 }
 
@@ -382,10 +382,17 @@
 }
 
 [data-slot="transcript-search-empty"] {
+  display: -webkit-box;
+  overflow: hidden;
+  flex: 0 1 220px;
+  min-width: 0;
   font-size: var(--kilo-font-size-11);
+  line-height: 1.3;
   color: var(--vscode-descriptionForeground);
-  white-space: nowrap;
-  flex-shrink: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 [data-slot="transcript-search-nav"] {

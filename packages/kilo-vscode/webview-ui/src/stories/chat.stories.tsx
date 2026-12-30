@@ -27,6 +27,7 @@ import { PromptRail } from "../components/chat/PromptRail"
 import { promptItems, railEntries } from "../components/chat/prompt-rail"
 import { messageTurns } from "../context/session-queue"
 import { transcriptRows } from "../context/transcript-rows"
+import { HISTORY_SEARCH_PAGE_BATCH, useTranscriptSearch } from "../context/transcript-search"
 import { VscodeUserMessage } from "../components/chat/VscodeUserMessage"
 import { SidebarTopBar } from "../components/chat/SidebarTopBar"
 import { TurnOutcome } from "../components/shared/TurnOutcome"
@@ -1147,6 +1148,37 @@ export const MessageListLayoutCorrection: Story = {
   },
 }
 
+const truncatedTurn = railTurn(500, "Summarize the oversized message", "The newest parts remain available.")
+truncatedTurn.messages[0].partsTruncated = 32
+truncatedTurn.messages[1].partsTruncated = 128
+const truncatedData = {
+  ...defaultMockData,
+  message: { [SESSION_ID]: truncatedTurn.messages },
+  part: truncatedTurn.parts,
+}
+
+export const MessageListTruncatedParts: Story = {
+  name: "MessageList — omitted large message parts",
+  render: () => {
+    const session = {
+      ...mockSessionValue({ id: SESSION_ID, status: "idle" }),
+      messages: () => truncatedTurn.messages,
+      visibleMessages: () => truncatedTurn.messages,
+      userMessages: () => truncatedTurn.messages.filter((message) => message.role === "user"),
+      getParts: (id: string) => truncatedTurn.parts[id] ?? [],
+    }
+    return (
+      <StoryProviders data={truncatedData} sessionID={SESSION_ID} status="idle" noPadding>
+        <SessionContext.Provider value={session as any}>
+          <div style={{ width: "420px", height: "360px", display: "flex", "flex-direction": "column" }}>
+            <MessageList />
+          </div>
+        </SessionContext.Provider>
+      </StoryProviders>
+    )
+  },
+}
+
 export const MessageListToolToQueuedUserSpacing: Story = {
   name: "MessageList — queued users stay at bottom",
   render: () => {
@@ -1508,6 +1540,56 @@ export const TaskHeaderSkeleton: Story = {
           </div>
         </SessionContext.Provider>
       </StoryProviders>
+    )
+  },
+}
+
+const SearchLimitState = (props: { content: boolean }) => {
+  const search = useTranscriptSearch()
+  onMount(() => {
+    search.setActive(true)
+    search.setQuery("no matching transcript text")
+    for (let page = 0; page < HISTORY_SEARCH_PAGE_BATCH; page++) search.requestHistoryPage()
+    search.setHistoryLimited(true)
+    search.setContentLimited(props.content)
+    search.setSearchingHistory(false)
+    search.setCount(0)
+  })
+  return null
+}
+
+export const TaskHeaderSearchLimited: Story = {
+  name: "TaskHeader — limited search at narrow widths",
+  render: () => {
+    const session = {
+      ...mockSessionValue({ id: SESSION_ID, status: "idle" }),
+      messages: () => headerMessages,
+      visibleMessages: () => headerMessages,
+      currentSession: () => ({
+        id: SESSION_ID,
+        title: "Limited search",
+        createdAt: new Date(headerNow - 12000).toISOString(),
+        updatedAt: new Date(headerNow).toISOString(),
+      }),
+      getParts: (id: string) => headerParts[id] ?? [],
+      hasOlderMessages: () => true,
+      loadingOlderMessages: () => false,
+    }
+    const header = (content: boolean) => (
+      <StoryProviders sessionID={SESSION_ID} status="idle" noPadding>
+        <SessionContext.Provider value={session as any}>
+          <div style={{ width: "300px" }}>
+            <TaskHeader />
+            <SearchLimitState content={content} />
+          </div>
+        </SessionContext.Provider>
+      </StoryProviders>
+    )
+    return (
+      <div style={{ display: "flex", gap: "16px", padding: "16px" }}>
+        {header(true)}
+        {header(false)}
+      </div>
     )
   },
 }

@@ -15,6 +15,7 @@ export interface TranscriptUserRow extends TranscriptMeta {
   parts: Part[]
   interrupted: boolean
   answered: boolean
+  omittedParts?: number
 }
 
 /**
@@ -33,6 +34,7 @@ export interface TranscriptAssistantRow extends TranscriptMeta {
   parts: Part[]
   copy?: string
   timing?: TurnTiming
+  omittedParts?: number
 }
 
 export interface TranscriptDiffRow extends TranscriptMeta {
@@ -98,11 +100,18 @@ function sameTiming(a?: TurnTiming, b?: TurnTiming) {
   return a?.completedAt === b?.completedAt && a?.durationMs === b?.durationMs
 }
 
+function omitted(row: TranscriptRow) {
+  return "omittedParts" in row ? row.omittedParts : undefined
+}
+
 function equal(a: TranscriptRow, b: TranscriptRow) {
-  if (a.type !== b.type || !meta(a, b)) return false
+  if (a.type !== b.type || !meta(a, b) || omitted(a) !== omitted(b)) return false
   if (a.type === "user" && b.type === "user") {
     return (
-      a.message === b.message && same(a.parts, b.parts) && a.interrupted === b.interrupted && a.answered === b.answered
+      a.message === b.message &&
+      same(a.parts, b.parts) &&
+      a.interrupted === b.interrupted &&
+      a.answered === b.answered
     )
   }
   if (a.type === "assistant" && b.type === "assistant") {
@@ -209,6 +218,7 @@ export function transcriptRows(
         parts: user,
         interrupted: turn.assistant.some((msg) => terminal(msg) && msg.error?.name === "MessageAbortedError"),
         answered: turn.assistant.length > 0,
+        omittedParts: turn.user.partsTruncated,
       })
     }
 
@@ -223,6 +233,7 @@ export function transcriptRows(
           message: msg,
           parts: visible,
           copy: copied,
+          omittedParts: msg.partsTruncated,
         })
         continue
       }
@@ -235,6 +246,7 @@ export function transcriptRows(
           message: msg,
           parts: chunk,
           copy: copied,
+          omittedParts: start === 0 ? msg.partsTruncated : undefined,
         }
         assistant.push(row)
         rows.push(row)

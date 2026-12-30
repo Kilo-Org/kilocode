@@ -1565,6 +1565,11 @@ export const dict = {
     "Wählen Sie, wo Weblinks aus Kilo-Chats geöffnet werden. Erfordert den integrierten Browser.",
   "settings.experimental.browserLinks.external": "Systembrowser",
   "settings.experimental.browserLinks.integrated": "Integrierter Browser",
+  "chat.message.large": "Große Nachricht: {{count}} Teile im Chat ausgeblendet.",
+  "chat.message.openFull": "Vollständige Nachricht öffnen",
+  "chat.search.contentLimited": "Ergebnisse enthalten nicht die ausgeblendeten Inhalte großer Nachrichten",
+  "chat.search.moreHistory": "Weitere frühere Nachrichten verfügbar",
+  "chat.search.noResultsLoaded": "Keine Ergebnisse in geladenen Nachrichten",
   "chat.search.searchingHistory": "Frühere Nachrichten werden durchsucht…",
   "browserTab.noSession":
     "Öffne den Browser aus einer Sitzung, um eine lokale Anwendung oder eine öffentliche HTTPS-Seite anzuzeigen.",

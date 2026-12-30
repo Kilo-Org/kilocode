@@ -19,9 +19,9 @@ describe("task tool index identity", () => {
           globalThis.Node = window.Node
 
           const { Index, createComponent, createRenderEffect } = await import("solid-js")
-          const { createStore } = await import("solid-js/store")
+          const { createStore, produce } = await import("solid-js/store")
           const { render } = await import("solid-js/web")
-          const { reconcileSessionToolParts, upsertSessionToolPart } = await import(
+          const { upsertSessionToolPart, upsertSessionToolPartInPlace } = await import(
             "./webview-ui/src/context/session-utils.ts"
           )
 
@@ -29,6 +29,7 @@ describe("task tool index identity", () => {
             id: "tool-1",
             type: "tool",
             tool: "read",
+            staleField: true,
             state: { status: "running", input: { filePath: "src/app.ts" }, title: "Reading" },
           }
           const completed = {
@@ -57,9 +58,10 @@ describe("task tool index identity", () => {
           )
           const row = root.firstElementChild
           const tools = upsertSessionToolPart(store.tools, completed, { id: "message-1", sessionID: "child-1" })
-          setStore("tools", reconcileSessionToolParts(tools))
+          setStore("tools", produce((current) => upsertSessionToolPartInPlace(current, tools[0])))
           if (root.firstElementChild !== row) throw new Error("rendered tool row was replaced")
           if (row?.textContent !== "completed") throw new Error("rendered tool row was not updated")
+          if ("staleField" in store.tools[0]) throw new Error("obsolete tool fields were retained")
           dispose()
         `,
       ],

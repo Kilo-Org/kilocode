@@ -1545,6 +1545,11 @@ export const dict = {
     "Виберіть, де відкривати веб-посилання з чатів Kilo. Потрібен вбудований браузер.",
   "settings.experimental.browserLinks.external": "Системний браузер",
   "settings.experimental.browserLinks.integrated": "Вбудований браузер",
+  "chat.message.large": "Велике повідомлення: {{count}} частин пропущено в чаті.",
+  "chat.message.openFull": "Відкрити повне повідомлення",
+  "chat.search.contentLimited": "Результати не включають пропущений вміст великих повідомлень",
+  "chat.search.moreHistory": "Доступні ранні повідомлення",
+  "chat.search.noResultsLoaded": "Немає результатів у завантажених повідомленнях",
   "chat.search.searchingHistory": "Пошук у попередніх повідомленнях…",
   "browserTab.noSession":
     "Відкрийте браузер із сеансу, щоб переглянути локальний застосунок або загальнодоступну HTTPS-сторінку.",

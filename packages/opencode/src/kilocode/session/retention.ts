@@ -8,6 +8,7 @@ import { Config } from "@/config/config"
 import { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { SessionStatus } from "@/session/status"
+import { KiloEventCompaction } from "./event-compaction"
 import path from "path"
 
 /**
@@ -341,8 +342,9 @@ export namespace KiloSessionRetention {
   })
 
   export const run = Effect.fn("KiloSessionRetention.run")(
-    function* (input: { force?: boolean } = {}) {
+    function* (input: { force?: boolean; reclaim?: typeof reclaim } = {}) {
       const started = Date.now()
+      const reclaimWith = () => input.reclaim?.() ?? reclaim()
       halting = false
       sealed = false
       const progress = (current = {
@@ -356,8 +358,37 @@ export namespace KiloSessionRetention {
       const active = policy(yield* config.get())
       const now = Date.now()
       const previous = yield* readState()
+      // kilocode_change start - event-log snapshot compaction is state-preserving
+      // storage upkeep and runs even when whole-session retention is disabled, so
+      // the append-only event log cannot grow without bound on long-lived machines.
+      const compaction = yield* KiloEventCompaction.run({ force: input.force, now, shouldStop: () => halting }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.sync(() => {
+                log.error("event compaction pass failed", { cause })
+                return { ran: false as const, reason: "failed" as const }
+              }),
+        ),
+      )
+      // kilocode_change end
       const gate = shouldRun(active, input, previous, now)
-      if (!gate.ok) return { ran: false as const, reason: gate.reason }
+      if (!gate.ok) {
+        // kilocode_change start - return snapshot-pruned pages to the OS on every
+        // gate exit (disabled policy or spacing window), not only when retention
+        // itself is disabled. Interrupts must still propagate out of the reclaim.
+        if (!halting && compaction.ran && compaction.result.prunedEvents > 0) {
+          yield* reclaimWith().pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterrupts(cause)
+                ? Effect.interrupt
+                : Effect.sync(() => log.error("post-compaction reclaim failed", { cause })),
+            ),
+          )
+        }
+        // kilocode_change end
+        return { ran: false as const, reason: gate.reason }
+      }
 
       const { db } = yield* Database.Service
       const rows = yield* db
@@ -446,7 +477,7 @@ export namespace KiloSessionRetention {
       const cancelled = halting
       const back = yield* cancelled
         ? Effect.succeed({ vacuumed: false as const, reclaimedBytes: 0 })
-        : reclaim().pipe(
+        : reclaimWith().pipe(
             Effect.catchCause((cause) =>
               Cause.hasInterrupts(cause)
                 ? Effect.interrupt
@@ -472,7 +503,7 @@ export namespace KiloSessionRetention {
       log.info(cancelled ? "retention pass cancelled" : "retention pass complete", { ...result })
       return { ran: true as const, result }
     },
-    (effect, _input: { force?: boolean } = {}) =>
+    (effect, _input: { force?: boolean; reclaim?: typeof reclaim } = {}) =>
       lock.withPermit(
         effect.pipe(
           Effect.ensuring(

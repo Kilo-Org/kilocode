@@ -11213,6 +11213,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "WorkspaceWarpConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceWarpConflictError"
+                }
+              }
+            }
           }
         },
         "description": "Move a session's sync history into the target workspace, or detach it to the local project.",
@@ -45851,6 +45861,27 @@
           "name": {
             "type": "string",
             "enum": ["WorkspaceWarpError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "WorkspaceWarpConflictError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["WorkspaceWarpConflictError"]
           },
           "data": {
             "type": "object",

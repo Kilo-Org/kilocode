@@ -1525,6 +1525,11 @@ export const dict = {
     "Vælg, hvor web-links åbnes fra Kilo-chats. Kræver den integrerede browser.",
   "settings.experimental.browserLinks.external": "Systembrowser",
   "settings.experimental.browserLinks.integrated": "Integreret browser",
+  "chat.message.large": "Stor besked: {{count}} dele er udeladt i chatten.",
+  "chat.message.openFull": "Åbn fuld besked",
+  "chat.search.contentLimited": "Resultater udelader skjult indhold fra store beskeder",
+  "chat.search.moreHistory": "Flere tidligere beskeder er tilgængelige",
+  "chat.search.noResultsLoaded": "Ingen resultater i indlæste beskeder",
   "chat.search.searchingHistory": "Søger i tidligere beskeder…",
   "browserTab.noSession":
     "Åbn browseren fra en session for at forhåndsvise en lokal applikation eller en offentlig HTTPS-side.",
