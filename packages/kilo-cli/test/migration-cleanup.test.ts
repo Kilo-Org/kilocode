@@ -260,6 +260,21 @@ test("while another program has the store open nothing is removed, and a later s
   for (const file of removable(profile)) expect(existsSync(file)).toBe(false)
 }, 60_000)
 
+test("only the bound store can finish a waiting cleanup", async () => {
+  const profile = await v1Profile()
+  closeAll()
+  await waited(profile)
+  const before = migration(profile)
+  for (const env of [{}, { KILO_DISABLE_CHANNEL_DB: "1", OPENCODE_DB: "./other.db" }]) {
+    const other = Migration.make(profile.paths, env)
+    expect(other.store).not.toBe(profile.store)
+    await other.retry()
+    expect(migration(profile)).toEqual(before)
+  }
+  await serverStart(profile)
+  expect(migration(profile).report?.removed).toEqual(removable(profile))
+}, 60_000)
+
 test("a move that isn't verified, failed or not confirmed removes nothing", async () => {
   if (process.platform === "win32") return
   const profile = await v1Profile()

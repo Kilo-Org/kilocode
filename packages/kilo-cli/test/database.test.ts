@@ -100,6 +100,24 @@ test("KILO_DB and the store of a parent process win, and the choice reaches OPEN
   expect((await select(dir, { OPENCODE_DB: ":memory:" })).store).toBe(":memory:")
 })
 
+test("relative database overrides guard the file under data for both environment names", async () => {
+  const dir = await data()
+  v1(path.join(dir, "custom.db"))
+  v1(path.join(dir, "kilo-local.db"))
+  for (const key of ["KILO_DB", "OPENCODE_DB"]) {
+    const env: Record<string, string> = { [key]: "./custom.db" }
+    translate(env)
+    await expect(select(dir, env, "local")).rejects.toThrow("Kilo v1 session store")
+    env[key] = "./kilo-local.db"
+    translate(env)
+    expect((await select(dir, env, "local")).store).toBe(":memory:")
+    const fresh = { [key]: "./new.db" }
+    translate(fresh)
+    expect((await select(dir, fresh)).store).toBe(path.join(dir, "new.db"))
+    expect(fresh.OPENCODE_DB).toBe(path.join(dir, "new.db"))
+  }
+})
+
 test("a Kilo v1 kilo.db gets an in-memory store, and the store and its directory stay byte for byte", async () => {
   const dir = await data()
   v1(path.join(dir, "kilo.db"))

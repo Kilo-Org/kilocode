@@ -24,7 +24,6 @@ import type { MigrationOrganizations } from "./organizations"
 import { MigrationFailure } from "./failure"
 import { MigrationBind } from "./bind"
 import { MigrationRecord } from "./record"
-import { MigrationRestart } from "./restart"
 
 type Migration = KiloMigrationRpc.InstallRecord["migration"]
 
@@ -361,7 +360,8 @@ export function make(ctx: Context) {
     const waiting = (install: ReturnType<typeof KiloDatabase.readInstall>) =>
       install.kind === "found" &&
       install.record.migration.state === "done" &&
-      install.record.migration.cleanup?.state === "waiting"
+      install.record.migration.cleanup?.state === "waiting" &&
+      MigrationBind.owns(install.record.migration.bound ?? ctx.bound(), ctx.store)
     if (ctx.held() || !waiting(KiloDatabase.readInstall(data))) return
     const release = await ctx.lock().catch(() => undefined)
     if (!release) return
@@ -538,9 +538,6 @@ export function make(ctx: Context) {
       const install = KiloDatabase.readInstall(data)
       if (install.kind === "found" && active.has(install.record.migration.state)) await drive()
     }
-    // A server on the in-memory store serves none of the moved sessions: until it has started again on `kilo.db`, its
-    // clients see the move as restarting, even once another process finished it.
-    MigrationRestart.behind(ctx.held())
     const loop = (async () => {
       await mark().catch(() => {})
       await tick().catch(() => {})
@@ -551,11 +548,10 @@ export function make(ctx: Context) {
     return () => {
       clearInterval(timer)
       abort.abort()
-      MigrationRestart.behind(false)
     }
   }
 
-  return { start, resume, report, drive, watch }
+  return { start, resume, report, drive, watch, retry }
 }
 
 function invalid(message: string) {

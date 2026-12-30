@@ -45,6 +45,7 @@ export type Machine = {
   readonly data: string
   /** The session store this build opens. */
   readonly store: string
+  readonly held?: boolean
 }
 
 /**
@@ -55,8 +56,8 @@ export type Machine = {
 export function state(machine: Machine): KiloMigrationRpc.State | "unreadable" {
   const install = KiloDatabase.readInstall(machine.data)
   if (install.kind === "unreadable") return "unreadable"
-  if (install.kind === "found") return MigrationRestart.seen(install.record.migration.state)
-  return storeState(machine.store)
+  const current = install.kind === "found" ? install.record.migration.state : storeState(machine.store)
+  return MigrationRestart.seen(current, machine.held ?? false)
 }
 
 /**
@@ -99,7 +100,7 @@ export function transform(
   password: string,
   env: Record<string, string | undefined> = process.env,
 ): ServerProcess.Transform {
-  const machine = { data, store: KiloDatabase.storeFile(env, { data, channel: KiloDatabase.channel }) }
+  const machine = { data, store: KiloDatabase.storeFile(env, { data, channel: KiloDatabase.channel }), held: KiloDatabase.held(env) }
   const auth = ServerAuth.Config.of({ password: Option.some(password), username: "opencode" })
   return (app) =>
     Effect.gen(function* () {

@@ -56,6 +56,7 @@ export function make(
   options: Options = {},
 ) {
   const store = KiloDatabase.storeFile(env, { data: own.data, channel: KiloDatabase.channel })
+  const held = options.held ?? (() => KiloDatabase.held(env))
   const home = own.home ?? os.homedir()
 
   /**
@@ -111,15 +112,16 @@ export function make(
 
   async function status(): Promise<KiloMigrationRpc.Status> {
     const current = await machine()
-    if (!("record" in current)) return { state: current.state }
+    const state = MigrationRestart.seen(current.state, held())
+    if (!("record" in current)) return { state }
     const migration = current.record.migration
-    const bound = folders().bound
+    const owner = migration.bound?.store ?? KiloDatabase.v1Store(own.data)
     return {
-      state: MigrationRestart.seen(migration.state),
+      state,
       // A move bound to another store, unfinished or done: this server only shows it, and never presents its own store
       // as moved.
-      ...(migration.state !== "no_v1_data" && !MigrationBind.owns(bound, store)
-        ? { elsewhere: { store: bound.store } }
+      ...((migration.state !== "no_v1_data" || state === "restarting") && path.resolve(owner) !== path.resolve(store)
+        ? { elsewhere: { store: owner } }
         : {}),
       progress: migration.progress,
       skipped: migration.report?.sessions.skipped.length,
@@ -299,7 +301,7 @@ export function make(
     sessions: options.sessions ?? (() => {}),
     backup: backupLocked,
     lock: () => lock(own.data),
-    held: options.held ?? (() => KiloDatabase.held(env)),
+    held,
     restart: options.restart ?? MigrationRestart.request,
     engine: options.engine,
     free: options.free,

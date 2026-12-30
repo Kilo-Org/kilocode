@@ -6,6 +6,8 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { createHash } from "node:crypto"
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { KiloDatabase } from "../src/database"
+import { Migration } from "../src/migration"
 import { MigrationGate } from "../src/migration/gate"
 import { MigrationRecord } from "../src/migration/record"
 import { cleanup, closeAll, machine, v1Store } from "./lib/v1-machine"
@@ -22,11 +24,12 @@ async function send(
   method: string,
   pathname: string,
   headers: Record<string, string> = { authorization },
+  env: Record<string, string> = { KILO_DISABLE_CHANNEL_DB: "1" },
 ) {
   const request = HttpServerRequest.fromWeb(new Request(new URL(pathname, "http://localhost"), { method, headers }))
   const app = Effect.succeed(HttpServerResponse.text("served"))
   const response = await Effect.runPromise(
-    MigrationGate.transform(machine.data, password, { KILO_DISABLE_CHANNEL_DB: "1" })(app).pipe(
+    MigrationGate.transform(machine.data, password, env)(app).pipe(
       Effect.provideService(HttpServerRequest.HttpServerRequest, request),
       Effect.scoped,
     ),
@@ -105,6 +108,20 @@ test("keeps the gate closed while the record of the move can't be read", async (
   const response = await send({ data: box.paths.data, store: box.store }, "GET", "/api/session")
   expect(response.status).toBe(503)
   expect(JSON.parse(response.text)).toMatchObject({ _tag: "KiloMigrationRequired", state: "unreadable" })
+})
+
+test("held channel stays gated before watcher startup despite a no_v1_data record", async () => {
+  const box = await machine()
+  const data = box.paths.data
+  const env = { OPENCODE_DB: "./kilo-local.db" }
+  const store = path.join(data, "kilo-local.db")
+  await v1Store(store)
+  closeAll()
+  await record(data, "no_v1_data")
+  expect(await KiloDatabase.select(env, { data, channel: "local" })).toBe(":memory:")
+  expect(await Migration.make(box.paths, env).status()).toMatchObject({ state: "restarting", elsewhere: { store: box.store } })
+  expect((await send({ data, store }, "GET", "/api/session", { authorization }, env)).status).toBe(503)
+  expect(await KiloDatabase.opens(data, store)).toBe(false)
 })
 
 test("a machine without v1 data starts and serves normally", async () => {

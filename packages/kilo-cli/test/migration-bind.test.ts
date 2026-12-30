@@ -147,7 +147,7 @@ test("a server on another channel's store only shows the move: no step, no clean
   own.close()
   const restarts = { count: 0 }
   const kept = service(profile, { env: {}, held: true, restart: () => restarts.count++ })
-  expect(await kept.status()).toMatchObject({ state: "done", elsewhere: { store: profile.store } })
+  expect(await kept.status()).toMatchObject({ state: "restarting", elsewhere: { store: profile.store } })
   const watching = kept.watch()
   await Bun.sleep(2_500)
   watching()

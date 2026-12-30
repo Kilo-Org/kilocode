@@ -37,13 +37,15 @@ export async function select(
   input = { data: Global.Path.data, channel },
 ): Promise<string> {
   if (env.OPENCODE_DB === memory && env[HELD] !== "1") return memory
-  const file = storeFile(env, input)
+  const file = channelFile(env, input)
+  const selected = storeFile(env, input)
   // A store named by `KILO_DB` is refused when it is a Kilo v1 store: the server would migrate it in place, and only
   // the move to v2 converts the v1 store. The default store, which a child inherits from the process that selected it
   // (a service started by the CLI), goes through the store gate again instead: the move may have opened it since.
-  if (env.OPENCODE_DB && env.OPENCODE_DB !== memory && path.resolve(env.OPENCODE_DB) !== path.resolve(file)) {
-    await refuseV1Store(env.OPENCODE_DB)
-    return env.OPENCODE_DB
+  if (selected !== file) {
+    await refuseV1Store(selected)
+    env.OPENCODE_DB = selected
+    return selected
   }
   const held = await hold(file, input.data)
   if (held) console.error(`kilo: ${held} This run keeps its sessions in memory, so they are gone when it stops.`)
@@ -73,11 +75,17 @@ export async function opens(data: string, file: string) {
   return install.kind !== "missing" && (await hold(file, data)) === undefined
 }
 
+/** Match databasePath in the server, retaining the intended channel store during a hold. */
+export function storeFile(env: Record<string, string | undefined>, input = { data: Global.Path.data, channel }) {
+  if (!env.OPENCODE_DB || held(env)) return channelFile(env, input)
+  return env.OPENCODE_DB === memory ? memory : path.resolve(input.data, env.OPENCODE_DB)
+}
+
 /**
  * The session store file of this build when `KILO_DB` names none: `kilo.db` for the release channels and with
  * `KILO_DISABLE_CHANNEL_DB`, `kilo-<channel>.db` otherwise. The move to v2 converts this file.
  */
-export function storeFile(env: Record<string, string | undefined>, input = { data: Global.Path.data, channel }) {
+function channelFile(env: Record<string, string | undefined>, input: { data: string; channel: string }) {
   const shared = env.KILO_DISABLE_CHANNEL_DB === "1" || env.KILO_DISABLE_CHANNEL_DB === "true"
   // kilo_port(unattributed:core/database:a155cf41e765)
   return shared || release.includes(input.channel)
