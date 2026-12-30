@@ -31,6 +31,7 @@ import { VenicePlugin } from "./provider/venice"
 import { XAIPlugin } from "./provider/xai"
 import { ZenmuxPlugin } from "./provider/zenmux"
 import { TinkerPlugin } from "../kilocode/tinker/plugin" // kilocode_change
+import { FluencePlugin } from "../kilocode/fluence/plugin" // kilocode_change
 import type { PluginInternal } from "./internal"
 import type { Scope } from "effect"
 
@@ -69,5 +70,6 @@ export const ProviderPlugins: PluginInternal.Plugin<PluginInternal.Requirements 
   XAIPlugin,
   ZenmuxPlugin,
   TinkerPlugin, // kilocode_change
+  FluencePlugin, // kilocode_change
   DynamicProviderPlugin,
 ]

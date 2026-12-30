@@ -57,6 +57,7 @@ exclude = [
   '^https?://vercel\.link/',
   # API base URL, returns 404 when fetched directly
   '^https?://api\.apertis\.ai/v1/?$',
+  '^https?://api\.fluence\.cloud/v1/?$',
   '^https?://cloud-agent-next\.kilosessions\.ai/?$',
   # Managed auto-routing Worker and staging app origins are API receivers, not docs links.
   '^https?://auto-routing\.kiloapps\.io/?$',

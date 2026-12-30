@@ -1,6 +1,6 @@
 // kilocode_change - new file
 import { fetchKiloModels, type KiloModelsResult } from "@kilocode/kilo-gateway"
-import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { Config } from "../config/config"
 import { Auth } from "../auth"
@@ -12,6 +12,15 @@ import * as Log from "@opencode-ai/core/util/log"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // kilocode_change
 import { httpClient } from "@opencode-ai/core/effect/app-node-platform" // kilocode_change
+import {
+  BASE_URL as FLUENCE_BASE_URL,
+  ENV_KEY as FLUENCE_ENV_KEY,
+  ENV_URL as FLUENCE_ENV_URL,
+  FluenceResponse,
+  MAX_RESPONSE_BYTES as FLUENCE_MAX_RESPONSE_BYTES,
+  parseModels as parseFluenceModels,
+  PROVIDER_ID as FLUENCE_ID,
+} from "@/kilocode/fluence/catalog"
 
 type Models = Provider["models"]
 type KiloOptions = NonNullable<Parameters<typeof fetchKiloModels>[0]>
@@ -123,8 +132,96 @@ export const layer: Layer.Layer<
       return Object.fromEntries((json.data ?? []).map((item) => [item.id, aperture(item)]))
     })
 
+    const cancelResponseBody = (response: HttpClientResponse.HttpClientResponse) =>
+      Effect.scoped(Stream.toPull(response.stream)).pipe(Effect.ignore)
+
+    const readBoundedFluenceModels = (response: HttpClientResponse.HttpClientResponse): Effect.Effect<Result> =>
+      Effect.gen(function* () {
+        const declared = Number(response.headers["content-length"] ?? 0)
+        if (Number.isFinite(declared) && declared > FLUENCE_MAX_RESPONSE_BYTES) {
+          yield* cancelResponseBody(response)
+          return { models: {}, error: { kind: "schema" as const } }
+        }
+        const chunks: Uint8Array[] = []
+        let total = 0
+        yield* response.stream.pipe(
+          Stream.mapError((err) => {
+            const isEmpty =
+              typeof err === "object" &&
+              err !== null &&
+              "reason" in err &&
+              typeof err.reason === "object" &&
+              err.reason !== null &&
+              "_tag" in err.reason &&
+              err.reason._tag === "EmptyBodyError"
+            return isEmpty ? { kind: "schema" as const } : { kind: "network" as const }
+          }),
+          Stream.runForEach((chunk) => {
+            total += chunk.byteLength
+            if (total > FLUENCE_MAX_RESPONSE_BYTES) {
+              return Effect.fail({ kind: "schema" as const })
+            }
+            chunks.push(chunk)
+            return Effect.void
+          }),
+        )
+        const merged = new Uint8Array(total)
+        let offset = 0
+        for (const chunk of chunks) {
+          merged.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        const text = new TextDecoder().decode(merged)
+        const raw = yield* Effect.try({
+          try: () => JSON.parse(text) as unknown,
+          catch: () => ({ kind: "schema" as const }),
+        })
+        const decoded = Schema.decodeUnknownOption(FluenceResponse)(raw)
+        if (Option.isNone(decoded)) {
+          return { models: {}, error: { kind: "schema" as const } }
+        }
+        return { models: parseFluenceModels(decoded.value) }
+      }).pipe(
+        Effect.catch(
+          (err): Effect.Effect<Result> =>
+            Effect.succeed({
+              models: {},
+              error: err.kind === "schema" ? { kind: "schema" as const } : { kind: "network" as const },
+            }),
+        ),
+      )
+
+    const fetchFluenceModels = Effect.fn("ModelCache.fetchFluenceModels")(function* (
+      options: Options,
+    ): Effect.fn.Return<Result> {
+      const trustedURL = (process.env[FLUENCE_ENV_URL]?.trim() || FLUENCE_BASE_URL).replace(/\/+$/, "")
+      const baseURL = (options.baseURL?.trim() || trustedURL).replace(/\/+$/, "")
+      const url = `${baseURL}/models`
+      const base = HttpClientRequest.get(url).pipe(HttpClientRequest.acceptJson)
+      // Never forward credentials when baseURL was overridden away from the trusted discovery host.
+      const sendKey = baseURL === trustedURL ? options.apiKey : undefined
+      const req = sendKey ? HttpClientRequest.bearerToken(base, sendKey) : base
+      return yield* Effect.gen(function* () {
+        const response = yield* http.execute(req)
+        if (response.status < 200 || response.status >= 300) {
+          yield* cancelResponseBody(response)
+          const kind =
+            response.status === 401 || response.status === 403 ? ("unauthorized" as const) : ("http" as const)
+          log.error("fluence model fetch failed", { status: response.status })
+          return { models: {}, error: { kind, status: response.status } }
+        }
+        return yield* readBoundedFluenceModels(response)
+      }).pipe(
+        Effect.timeoutOption("10 seconds"),
+        Effect.map(
+          (opt): Result => (Option.isSome(opt) ? opt.value : { models: {}, error: { kind: "network" as const } }),
+        ),
+        Effect.catch((): Effect.Effect<Result> => Effect.succeed({ models: {}, error: { kind: "network" as const } })),
+      )
+    })
+
     const authOptions = Effect.fn("ModelCache.authOptions")(function* (providerID: string) {
-      if (providerID !== "kilo" && providerID !== "apertis") return {}
+      if (providerID !== "kilo" && providerID !== "apertis" && providerID !== FLUENCE_ID) return {}
       const config = yield* cfg.get()
       const options: Options = {}
 
@@ -156,12 +253,33 @@ export const layer: Layer.Layer<
         })
       }
 
+      if (providerID === FLUENCE_ID) {
+        // Automatic discovery ignores project-config baseURL so untrusted checked-in configs
+        // cannot route stored or environment credentials to an arbitrary host.
+        // Key precedence matches runtime provider resolution: config apiKey -> stored auth -> env.
+        const item = config.provider?.[providerID]
+        const configKey = typeof item?.options?.apiKey === "string" ? item.options.apiKey.trim() : ""
+        const info = yield* auth.get(providerID)
+        const storedKey = info?.type === "api" ? info.key.trim() : ""
+        const envKey = process.env[FLUENCE_ENV_KEY]?.trim() || ""
+        const resolvedKey = configKey || storedKey || envKey
+        if (resolvedKey) options.apiKey = resolvedKey
+        const envUrl = process.env[FLUENCE_ENV_URL]?.trim()
+        if (envUrl) options.baseURL = envUrl
+        log.debug("fluence auth options resolved", {
+          providerID,
+          hasKey: !!options.apiKey,
+          hasBaseURL: !!options.baseURL,
+        })
+      }
+
       return options
     })
 
     const fetchModels = (providerID: string, options: Options): Effect.Effect<Result, unknown> => {
       if (providerID === "kilo") return kilo.fetch(options)
       if (providerID === "apertis") return fetchApertisModels(options).pipe(Effect.map((models) => ({ models })))
+      if (providerID === FLUENCE_ID) return fetchFluenceModels(options)
       log.debug("provider not implemented", { providerID })
       return Effect.succeed({ models: {} })
     }
@@ -195,7 +313,8 @@ export const layer: Layer.Layer<
           options?.policyStamp,
         ])
       }
-      if (providerID === "apertis") return JSON.stringify([providerID, options?.baseURL, options?.apiKey])
+      if (providerID === "apertis" || providerID === FLUENCE_ID)
+        return JSON.stringify([providerID, options?.baseURL, options?.apiKey])
       return providerID
     }
 
@@ -229,7 +348,8 @@ export const layer: Layer.Layer<
       Effect.gen(function* () {
         if ((versions.get(providerID) ?? 0) !== version) return result.models
         const empty = Object.keys(result.models).length === 0
-        const recovered = providerID === "kilo" && entry.view.empty && !empty && !result.error
+        const recovered =
+          (providerID === "kilo" || providerID === FLUENCE_ID) && entry.view.empty && !empty && !result.error
         if (result.error) {
           failures.set(providerID, result.error)
           log.warn("model fetch error", { providerID, error: result.error })
@@ -332,7 +452,7 @@ export const layer: Layer.Layer<
 
     const recover = Effect.fn("ModelCache.recover")(function* (entry: Cell, result: Result) {
       if (
-        entry.providerID !== "kilo" ||
+        (entry.providerID !== "kilo" && entry.providerID !== FLUENCE_ID) ||
         selected.get(entry.providerID) !== entry ||
         active.get(entry.providerID) !== entry ||
         entry.recovery ||

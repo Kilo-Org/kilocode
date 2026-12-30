@@ -127,6 +127,11 @@ export const dict = {
     "Подключение к локальному серверу {{provider}}. Оставьте ключ пустым, если сервер его не требует (обычно для localhost).",
   "provider.connect.atomicChat.description":
     "Подключение к Atomic Chat на этом компьютере (по умолчанию http://127.0.0.1:1337). Для локального API ключ не нужен — запустите Atomic Chat, загрузите модель и нажмите Connect.",
+  "provider.connect.fluence.description.prefix": "Создайте API-ключ в ",
+  "provider.connect.fluence.description.keysLink": "Fluence",
+  "provider.connect.fluence.description.middle": " или откройте ",
+  "provider.connect.fluence.description.docsLink": "документацию Fluence",
+  "provider.connect.fluence.description.suffix": ".",
   "provider.connect.apiKey.label": "{{provider}} API ключ",
   "provider.connect.apiKey.label.optional": "{{provider}} API ключ (необязательно)",
   "provider.connect.apiKey.placeholder": "API ключ",

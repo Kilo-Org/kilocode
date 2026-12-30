@@ -105,6 +105,10 @@
   <!-- packages/opencode/src/provider/provider.ts -->
 - <https://inference.do-ai.run/v1>
   <!-- packages/opencode/src/plugin/digitalocean.ts -->
+- <https://inference.fluence.cloud/app/keys>
+  <!-- packages/kilo-vscode/webview-ui/src/components/settings/ProviderConnectDialog.tsx -->
+- <https://inference.fluence.cloud/docs>
+  <!-- packages/kilo-vscode/webview-ui/src/components/settings/ProviderConnectDialog.tsx -->
 - <https://kilo.ai>
   <!-- packages/opencode/src/cli/cmd/github.handler.ts -->
   <!-- packages/opencode/src/kilocode/cloud/origin.ts -->

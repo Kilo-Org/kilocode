@@ -9,6 +9,11 @@ import type { JSX } from "solid-js"
 import type { RGBA } from "@opentui/core"
 import type { ProviderAuthAuthorization, ProviderFailure } from "@kilocode/sdk/v2"
 import { KiloAutoMethod } from "@/kilocode/components/dialog-kilo-auto-method"
+import {
+  API_KEYS_URL as FLUENCE_API_KEYS_URL,
+  DOCS_URL as FLUENCE_DOCS_URL,
+  PROVIDER_ID as FLUENCE_ID,
+} from "@/kilocode/fluence/catalog"
 export { selectProvider } from "@/kilocode/anaconda-desktop/tui/setup"
 export { cancelKiloDeviceAuthorization } from "@/kilocode/components/dialog-kilo-auto-method"
 export {
@@ -155,6 +160,17 @@ export function renderApiDescription(
       <text fg={theme.textMuted}>
         Connect to Atomic Chat on this machine (default http://127.0.0.1:1337). Leave API key empty for local server.
       </text>
+    )
+  }
+  if (providerID === FLUENCE_ID) {
+    return () => (
+      <box gap={1}>
+        <text fg={theme.textMuted}>Unified OpenAI-compatible inference across frontier and open-weight models.</text>
+        <text fg={theme.text}>
+          Get an API key at <span style={{ fg: theme.primary }}>{FLUENCE_API_KEYS_URL}</span> (docs:{" "}
+          <span style={{ fg: theme.primary }}>{FLUENCE_DOCS_URL}</span>)
+        </text>
+      </box>
     )
   }
   if (providerID !== "kilo") return undefined
