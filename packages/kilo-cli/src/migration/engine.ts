@@ -6,8 +6,8 @@
 // - A session that keeps failing is tried again, then skipped and recorded with its reason, and the run goes on.
 // - Progress after each batch, with the ids of the sessions that landed.
 // - The v1 event journal is cleared in short transactions sized to a time budget, not in one transaction that blocks
-//   every other writer for as long as tens of gigabytes take. A watermark taken before the first delete keeps the later
-//   transactions to the journal as it was, so an event the server writes meanwhile is never deleted.
+//   the event loop for as long as tens of gigabytes take. The move is exclusive: the watermark bounds the range on
+//   resume, not the identity of rows inserted by unsupported concurrent writers.
 // - The Kilo steps: hidden and transient text parts stay out of the model context, a v1 workspace id is dropped, and
 //   the editor context of a VS Code prompt moves into the message metadata. Logins are kept.
 // Left out on purpose: the import of an `opencode-next.db` (no Kilo build writes one), and upstream's module state and
@@ -155,8 +155,7 @@ function choose(sessions: readonly (MigrationInventory.Session & { parent_id: st
  * told from the last one: each transaction deletes small chunks and checks the clock between them, and the chunk size
  * halves after a slow chunk and doubles after a fast one. A pause is then bounded by one chunk, not by a guess. The
  * first transaction records the highest row of the journal; every transaction deletes only rows up to it, and the one
- * that finds nothing left also records upstream's cursor, so a restart in between carries on without touching rows
- * written after the move began.
+ * that finds nothing left also records upstream's cursor. Recovery after that point skips deletion altogether.
  */
 function clearJournal(db: Db, options: Options) {
   return Effect.gen(function* () {

@@ -511,9 +511,10 @@ the `status` and `sessions` events.
    to 3 s): each transaction deletes chunks of at most 64 rows and checks the clock between them, the chunk halving
    after a slow chunk and doubling after a fast one, so a pause is bounded by one chunk. The first transaction records
    the journal's highest rowid in the `kv` row `kilocode.migration.v1-v2`, and every transaction deletes only rows up to
-   it, so an event the server writes meanwhile survives; the transaction that finds nothing left also writes upstream's
-   `{ phase: "sessions" }`. Upstream's single transaction kept other writers out instead; split transactions need the
-   watermark to keep that guarantee.
+   it. The move is exclusive: after confirmation, stop normal Kilo activity. The server gates normal operations and
+   only one process runs the move. The entire old journal is discarded, not conversation history. The watermark
+   bounds the range on resume; it does not guarantee retention of concurrent writes (SQLite can reuse rowids).
+   The transaction that finds nothing left writes `{ phase: "sessions" }` so recovery never clears later v2 activity.
 2. **Sessions.** Walked by id, newest first, from upstream's cursor. Only the chosen ones are converted: `all`, `since`
    (each session updated since then with its whole tree, `MigrationInventory.window`, the rule `inspect` counts with) or
    `none`. Each session is one transaction that moves the cursor with the session's rows, so a stopped or killed run never

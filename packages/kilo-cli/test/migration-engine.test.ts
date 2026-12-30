@@ -259,7 +259,7 @@ test("a process killed during the move leaves a store the next run finishes with
   read(box.store, (db) => expect(db.query("SELECT count(*) AS n FROM session_message WHERE id = 'msg_marker'").get()).toEqual({ n: 1 }))
 }, 60_000)
 
-test("the journal is cleared in short transactions while the event loop keeps running, and a later event stays", async () => {
+test("the journal is cleared in short transactions while the event loop keeps running", async () => {
   const box = await confirmed({ state: "converting", events: 400, eventBytes: 100_000 })
   const ticks = { total: 0, atFirst: 0, atLast: 0 }
   const timer = setInterval(() => void ticks.total++, 0)
@@ -273,13 +273,7 @@ test("the journal is cleared in short transactions while the event loop keeps ru
       budget: 0,
       onProgress: async (progress) => {
         if (progress.phase !== "journal") return
-        // An event written between two transactions, after the watermark: the move must not delete it.
-        if (journal.length === 0) {
-          ticks.atFirst = ticks.total
-          read(box.store, (db) =>
-            db.run("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES ('evt_later', 'ses_later', 0, 'session.created', '{}')"),
-          )
-        }
+        if (journal.length === 0) ticks.atFirst = ticks.total
         ticks.atLast = ticks.total
         journal.push(progress.deleted)
       },
@@ -292,6 +286,22 @@ test("the journal is cleared in short transactions while the event loop keeps ru
   expect(journal.at(-1)).toBe(400)
   // Timers ran between the journal's transactions, not only after it.
   expect(ticks.atLast).toBeGreaterThan(ticks.atFirst)
+  read(box.store, (db) => expect(db.query("SELECT count(*) AS n FROM event").get()).toEqual({ n: 0 }))
+})
+
+test("an interrupted journal resumes, but never clears events after advancing to sessions", async () => {
+  const box = await confirmed({ state: "converting", events: 32 })
+  const input = { data: box.paths.data, store: box.store, sessions: all, budget: 0, batch: 1 }
+  for (const phase of ["journal", "sessions"]) {
+    const stop = new AbortController()
+    await expect(MigrationConvert.run({ ...input, signal: stop.signal, onProgress(progress) {
+      if (progress.phase === phase) stop.abort()
+    } })).rejects.toThrow()
+    read(box.store, (db) => expect(db.query("SELECT count(*) AS n FROM event").get()).toEqual({ n: phase === "journal" ? 16 : 0 }))
+  }
+  read(box.store, (db) => db.run("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES ('evt_later', 'ses_later', 0, 'session.created', '{}')"))
+  await MigrationConvert.run(input)
+  await MigrationConvert.run(input)
   read(box.store, (db) =>
     expect(db.query<{ id: string }, []>("SELECT id FROM event").all()).toEqual([{ id: "evt_later" }]),
   )
