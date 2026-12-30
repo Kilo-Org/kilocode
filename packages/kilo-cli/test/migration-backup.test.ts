@@ -190,12 +190,13 @@ test("the README's restore commands bring v1's files back byte for byte after th
   if (process.platform === "win32") return
   const box = await filled()
   // A project the store knows, with an Agent Manager file.
-  const agentManager = path.join(box.root, "work", ".kilo", "agent-manager.json")
+  const work = path.join(box.root, "work ' \" $HOME `pwd` $(pwd) \\end")
+  const agentManager = path.join(work, ".kilo", "agent-manager.json")
   await mkdir(path.dirname(agentManager), { recursive: true })
   await writeFile(agentManager, JSON.stringify({ version: 1, worktrees: {}, sessions: { ses_recent: { worktreeId: null } } }))
   const db = new Database(box.store)
   db.run("INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('prj_work', ?, 1, 2, '[]')", [
-    path.join(box.root, "work"),
+    work,
   ])
   db.close()
   // A Kilo Desktop state folder with its own sandbox settings beside it.
@@ -228,7 +229,7 @@ test("the README's restore commands bring v1's files back byte for byte after th
   expect(readme).toContain("   kilo service stop")
   expect(readme).toContain("   kilo service uninstall")
   expect(readme).toContain(`cp -Rp "${path.join(backup.path, "desktop-state", "1")}/." "${path.dirname(desktopState)}"`)
-  expect(readme).toContain(`cp -p "${path.join(backup.path, "projects", "1", ".kilo", "agent-manager.json")}" "${agentManager}"`)
+  expect(readme).toContain(`cp -p "${path.join(backup.path, "projects", "1", ".kilo", "agent-manager.json")}"`)
   // Steps 2 onward are the file-restore commands; step 1 stops the background service before moving files aside.
   const commands = readme
     .slice(readme.indexOf("\n2. "))

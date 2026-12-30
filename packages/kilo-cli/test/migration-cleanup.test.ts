@@ -46,6 +46,11 @@ async function move(profile: Profile, backup: boolean) {
     () => migration.status(),
     (status) => status.state === "done",
   )
+  // The runner publishes done before releasing its locks. Snapshot only the settled tree.
+  await until(
+    () => readdir(profile.paths.data),
+    (files) => !files.some((name) => name.endsWith(".lock")),
+  )
   return migration
 }
 

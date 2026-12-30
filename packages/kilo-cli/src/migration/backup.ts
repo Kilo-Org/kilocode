@@ -562,8 +562,8 @@ function updatedSince(store: string, time: string) {
 
 /** Restore steps that need no Kilo app, with this machine's paths. */
 function readme(input: Input, manifest: Manifest) {
-  const quote = (value: string) => `"${value.replaceAll('"', '\\"')}"`
-  const aside = `${path.join(path.dirname(input.paths.data), "kilo-restore-aside")}-$(date +%Y%m%d-%H%M%S)`
+  const quote = (value: string) => `"${value.replace(/[\\"$`]/g, "\\$&")}"`
+  const aside = path.join(path.dirname(input.paths.data), "kilo-restore-aside")
   const store = path.basename(input.store)
   const all = [...manifest.files, ...manifest.links]
   // Each project's Agent Manager file goes back to where it was, which no folder of the backup names.
@@ -616,7 +616,7 @@ function readme(input: Input, manifest: Manifest) {
     "   kilo service uninstall removes the login unit if you installed it with kilo service install, so Kilo v2",
     "   won't start at your next login; kilo uninstall is not needed unless you want to remove the Kilo v2 CLI.)",
     "2. Move the Kilo v2 session store and install record aside, into a new folder (nothing is deleted):",
-    `   ASIDE=${quote(aside)}`,
+    `   ASIDE=${quote(aside)}-$(date +%Y%m%d-%H%M%S)`,
     `   mkdir -p "$ASIDE"`,
     `   mv ${quote(input.store)}* ${quote(path.join(input.paths.data, "v2-install.json"))} "$ASIDE"/`,
     "3. Unpack the Kilo v1 session store:",
