@@ -77,6 +77,8 @@ export function kiloErrorLine(error: ReturnType<NamedError["toObject"]>): string
   if (code === KILO_ERROR_CODES.INVALID_TOKEN && (key.kind === "key" || key.kind === "proxy"))
     // parseKiloErrorCode found a code, so the body is JSON.
     return messages.rejected(key.value, isRecord(error.data) ? refusal(String(error.data.responseBody)) : undefined)
+  if (key.kind === "key" || key.kind === "proxy")
+    return `${kiloErrorTitle(code)}. Check KILO_API_KEY, or unset it to use your signed-in Kilo account (kilo account login).`
   return `${kiloErrorTitle(code)}. Run \`kilo account login\` to connect to Kilo Gateway.`
 }
 

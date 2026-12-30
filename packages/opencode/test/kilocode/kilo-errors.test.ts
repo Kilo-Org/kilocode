@@ -129,6 +129,22 @@ describe("signed-out copy", () => {
     }
   })
 
+  it("points a key run at KILO_API_KEY for other Kilo codes", () => {
+    const prior = process.env.KILO_API_KEY
+    process.env.KILO_API_KEY = "kilo_pat_SECRETsecretSECRETKW4w"
+    try {
+      const line = kiloErrorLine(
+        makeAPIError({ statusCode: 401, responseBody: JSON.stringify({ error: { code: "PAID_MODEL_AUTH_REQUIRED" } }) }),
+      )
+      expect(line).toBe(
+        "You need to sign in to use this model. Check KILO_API_KEY, or unset it to use your signed-in Kilo account (kilo account login).",
+      )
+    } finally {
+      if (prior === undefined) delete process.env.KILO_API_KEY
+      else process.env.KILO_API_KEY = prior
+    }
+  })
+
   it("leaves errors without a Kilo code to the caller", () => {
     expect(kiloErrorLine(makeAPIError({ statusCode: 500, message: "boom" }))).toBeUndefined()
   })

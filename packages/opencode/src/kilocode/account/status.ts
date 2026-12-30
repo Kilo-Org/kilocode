@@ -1,7 +1,7 @@
 import type { ClientContextResult } from "@kilocode/kilo-gateway"
 import { AccountError, type Grant } from "./uts"
 import { localAccount, localAccountVersion, type LocalAccount } from "./local"
-import { mask, resolveKey, type Resolved } from "../provider/static-key"
+import { mask, messages, resolveKey, type Resolved } from "../provider/static-key"
 
 const STATUS_CONTEXT_TIMEOUT = 10_000
 
@@ -193,14 +193,39 @@ export async function runAccountStatus(input: {
   readonly binary: string
   readonly signal: AbortSignal
 }): Promise<number> {
-  const { run, readVersion, binary, signal } = input
   const resolved = resolveKey()
-  const key = resolved.kind === "key" || resolved.kind === "proxy" ? resolved : undefined
-  // A key run needs no managed login; never create an account store just to report that there is none.
-  if (key && readVersion() === null) {
-    console.log(formatKeyStatus(key))
+  // A refused key is the answer on its own: the saved login is never used while KILO_API_KEY is set.
+  if (resolved.kind === "legacy" || resolved.kind === "invalid") {
+    console.error(messages[resolved.kind])
+    return 1
+  }
+  if (resolved.kind === "none") {
+    console.log(await managedStatus(input))
     return 0
   }
+  // The key is the credential in use, so it is reported first; the saved login is only a note after it.
+  const using = formatKeyStatus(resolved)
+  // Never create an account store just to report that there is none.
+  if (input.readVersion() === null) {
+    console.log(using)
+    return 0
+  }
+  const outcome = await managedStatus(input, resolved).then(
+    (text) => text ?? using,
+    (error: unknown) => {
+      if (input.signal.aborted) throw error
+      return `${using}\nSaved login: ${sanitizeDisplayText(error instanceof Error ? error.message : String(error))}`
+    },
+  )
+  console.log(outcome)
+  return 0
+}
+
+async function managedStatus(
+  input: Parameters<typeof runAccountStatus>[0],
+  key?: Extract<Resolved, { kind: "key" | "proxy" }>,
+): Promise<string | undefined> {
+  const { run, readVersion, binary, signal } = input
   // Read the active snapshot under the store lock and release it before network calls so a slow
   // profile read never blocks concurrent logout or organization selection.
   const snapshot = await run(async (store, oauth) => {
@@ -219,11 +244,8 @@ export async function runAccountStatus(input: {
       oauth,
     }
   })
-  if (!snapshot) {
-    // Only reachable with a key: without one, a missing login throws above.
-    if (key) console.log(formatKeyStatus(key))
-    return 0
-  }
+  // No saved login beside the key: the caller prints the key line alone.
+  if (!snapshot) return undefined
   const output = await readAccountStatus({
     grant: snapshot.grant,
     selectedOrg: snapshot.selectedOrg,
@@ -239,6 +261,5 @@ export async function runAccountStatus(input: {
     throw new AccountError("The Kilo account changed; run " + binary + " account status again", "account_busy")
   }
   signal.throwIfAborted()
-  console.log(output)
-  return 0
+  return output
 }
