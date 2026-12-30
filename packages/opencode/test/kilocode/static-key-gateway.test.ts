@@ -525,7 +525,12 @@ it.instance(
         KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", server.url).href,
       })
       const payload = ProviderPayload.parse((yield* request("/provider", dir)).body)
-      for (const failure of payload.failures ?? []) expect(failure.credential).toBeUndefined()
+      expect(payload.failed).toContain("kilo")
+      expect(payload.failures?.find((item) => item.providerID === "kilo")).toEqual({
+        providerID: "kilo",
+        kind: "unauthorized",
+        status: 401,
+      })
     }),
   cfg,
 )
