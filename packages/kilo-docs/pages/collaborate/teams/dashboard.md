@@ -33,7 +33,7 @@ The organization sidebar groups navigation into **Dashboard**, **Cloud**, and **
 
 - **Groups / Policies** (Enterprise only) - Organize members into groups and attach policies such as model access. See [Groups](/docs/collaborate/enterprise/groups).
 - **Subscriptions** (Owners, Admins, and Billing Managers) - Manage your plan and seat allocation. See [Subscriptions and seats](#subscriptions-and-seats).
-- **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, and DoltHub for organization workflows. See [Integrations](/docs/automate/integrations).
+- **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, Slack, Linear, and DoltHub for organization workflows, plus existing Discord connections. See [Integrations](/docs/automate/integrations).
 - **Service Accounts** (Owners and Admins) - Create dedicated accounts for background inference, shared integrations, and CI/CD pipelines. See [Service Accounts](/docs/collaborate/teams/service-accounts).
 - **Model Access** (Enterprise only; Owners and Admins can edit the **Models**, **Providers**, and **Advanced policies** tabs; Owners, Admins, and Billing Managers can edit **Auto routing**; Billing Managers have read-only access to the **Models**, **Providers**, and **Advanced policies** tabs, and Members have read-only access throughout) - Control which models and providers your team can use. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 - **Auto routing** (Teams only; Owners, Admins, and Billing Managers can edit; Members have read-only access) - Configure **Platform routing mode** and **Custom routers** for your organization. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls#auto-routing-tab).
@@ -122,7 +122,7 @@ Select from five **Period** options:
 
 ### Role access
 
-Owners, Admins, and Billing Managers can view organization-wide usage, including child organizations and **All Organizations** for parent organizations. Members only see their own usage. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
+Owners and Billing Managers can view organization-wide usage, including child organizations and **All Organizations** for parent organizations. Admins and Members only see their own usage. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
 
 ## Billing and invoices
 
@@ -177,7 +177,7 @@ Manage your Kilo Teams plan and seat allocation.
 
 - Enable or disable models and providers
 - Filter the **Models** and **Providers** tabs with **Search** and **Show enabled only**
-- Filter the **Providers** tab further by **No training**, **ZDR**, **Region**, and **Headquarters**
+- Filter the **Providers** tab further by **No training**, **ZDR**, **Requires**, and **Headquarters**
 - Enable or disable all shown models or providers with the bulk actions
 
 ### Model and provider details
