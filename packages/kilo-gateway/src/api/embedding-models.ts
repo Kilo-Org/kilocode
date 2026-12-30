@@ -45,6 +45,8 @@ const catalog = z.object({
 type Options = {
   baseURL?: string
   managedBaseURL?: string
+  /** Sends the managed catalog request with a caller's credential (for example a KILO_API_KEY transport). */
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
   token?: string
   signal?: AbortSignal
   attempts?: number
@@ -79,7 +81,9 @@ export async function fetchKiloEmbeddingModelCatalog(options: Options = {}): Pro
   for (const attempt of Array.from({ length: attempts }, (_, index) => index)) {
     if (options.signal?.aborted) throw options.signal.reason
     try {
-      const response = await fetch(url, { signal: options.signal, redirect: "error" })
+      const response = options.fetch
+        ? await options.fetch(url.href, { signal: options.signal, redirect: "error" })
+        : await fetch(url, { signal: options.signal, redirect: "error" })
       if (!response.ok) {
         const retryAfter = response.headers.get("Retry-After")
         issue.current = {

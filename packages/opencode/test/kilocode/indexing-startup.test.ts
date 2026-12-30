@@ -1155,17 +1155,21 @@ describe("indexing startup degradation", () => {
   test("a KILO_API_KEY run indexes with the key, never the saved login", async () => {
     const key = "kilo_pat_SECRETsecretSECRETsecretKW4w"
     const model = "mistralai/mistral-embed-2312"
-    const hits: { path: string; auth: string | null; catalogAuth?: boolean }[] = []
+    const hits: { path: string; auth: string | null }[] = []
+    const slow = 300
     using peer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       async fetch(request) {
         const url = new URL(request.url)
         hits.push({ path: url.pathname, auth: request.headers.get("Authorization") })
+        // A credential proxy enforces the bearer on every route, including the model list.
+        if (request.headers.get("Authorization") !== `Bearer ${key}`) return new Response(null, { status: 401 })
         if (url.pathname === "/api/v1/embedding-models")
           return Response.json({ defaultModel: model, models: [{ id: model, name: "Mistral", dimension: 2, scoreThreshold: 0 }], aliases: {} })
         if (request.method === "POST" && url.pathname === "/api/v1/embeddings") {
-          if (request.headers.get("Authorization") !== `Bearer ${key}`) return new Response(null, { status: 401 })
+          // Longer than the 25 s preparation deadline: the request timeout, not the preparation one, must apply.
+          if (slow) await Bun.sleep(slow)
           const body: { input: string[] } = await request.json()
           return Response.json({ data: body.input.map(() => ({ embedding: [0.25, 0.25] })) })
         }
@@ -1180,6 +1184,9 @@ describe("indexing startup degradation", () => {
     }
     const previous = Object.entries(env).map(([name]) => [name, process.env[name]] as const)
     Object.assign(process.env, env)
+    // Shrink the 25 s preparation deadline so a 300 ms batch would exceed it if it stayed attached.
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms) => realTimeout(ms === 25_000 ? 100 : ms))
     // Call-through spies: the saved login must not be read or spent while the key is set.
     const read = spyOn(serveAccount, "read")
     const gateway = spyOn(serveAccount, "gateway")
@@ -1200,6 +1207,7 @@ describe("indexing startup degradation", () => {
         },
       })
     } finally {
+      timeout.mockRestore()
       read.mockRestore()
       gateway.mockRestore()
       for (const [name, value] of previous) {
@@ -1208,6 +1216,39 @@ describe("indexing startup degradation", () => {
       }
     }
   }, 20_000)
+
+  test("a refused KILO_API_KEY disables indexing once instead of restarting every second", async () => {
+    const prior = process.env.KILO_API_KEY
+    process.env.KILO_API_KEY = "sk-not-a-kilo-key-1234"
+    const read = spyOn(serveAccount, "read")
+    await using tmp = await tmpdir({ git: true, config: kilo })
+    process.env.KILO_CONFIG_DIR = tmp.path
+    const published: KiloIndexing.Status[] = []
+    const on = (data: { directory?: string; payload?: { type?: string; properties?: { status?: KiloIndexing.Status } } }) => {
+      if (data.directory !== tmp.path || data.payload?.type !== KiloIndexing.Event.type) return
+      if (data.payload.properties?.status) published.push(data.payload.properties.status)
+    }
+    GlobalBus.on("event", on)
+    try {
+      await provideTestInstance({
+        directory: tmp.path,
+        fn: async () => {
+          const status = await wait(() => KiloIndexing.current(), "Disabled", 2_000)
+          expect(status.message).toContain("KILO_API_KEY is not a Kilo personal access token")
+          const settled = published.length
+          // Three account-check ticks: a restart on each would publish a fresh status every time.
+          await Bun.sleep(3_200)
+          expect(published.length).toBe(settled)
+          expect(read).not.toHaveBeenCalled()
+        },
+      })
+    } finally {
+      GlobalBus.off("event", on)
+      read.mockRestore()
+      if (prior === undefined) delete process.env.KILO_API_KEY
+      else process.env.KILO_API_KEY = prior
+    }
+  }, 15_000)
 
   test("asks an inactive managed account to log out before logging in", async () => {
     const read = spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "failed", reason: "inactive" } })
