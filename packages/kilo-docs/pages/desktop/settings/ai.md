@@ -44,13 +44,23 @@ To add a provider, select **Add AI Provider** and either:
 
 - **Choose a provider**. **Recommended** lists popular providers you haven't connected yet, such as **Amazon Bedrock**, **Anthropic**, **OpenAI**, **Google**, **OpenRouter**, and **Vercel**. Use **Search providers...** to find any other provider. Depending on the provider, paste its **API key**, enter the credentials it asks for (for example, AWS credentials for Amazon Bedrock), or sign in with an existing subscription. Providers that offer more than one way to connect ask you to select a login method; for example, OpenAI offers **ChatGPT Pro/Plus (browser)**. Signing in opens your browser: confirm the code shown in the dialog, or paste the authorization code back into it and select **Connect**.
 - **Add a custom provider** with **Custom provider** for any OpenAI- or Anthropic-compatible endpoint. To enable a custom AI provider, you'll need:
-    - The **Provider name**
-    - An **API format** (OpenAI Compatible, OpenAI Responses, or Anthropic Messages)
-    - The **Base URL**
-    - An optional **API key** (only needed when the endpoint requires authentication).
-    - The **Model ID(s)** the endpoint exposes. Flag whether each model supports **Reasoning** or **Images**.
+    - The **Provider name**.
+    - An **API format**: **OpenAI Compatible** (the default), **OpenAI Responses**, or **Anthropic Messages**.
+    - A **Base URL** that starts with `http://` or `https://`.
+    - An optional **API key**, only needed when the endpoint requires authentication.
+    - A **Models** list with at least one entry. Each model has a **Model ID**, a required **Context**, an optional **Max output**, and **Reasoning** and **Images** toggles; use the **Remove** action to delete a model. The **All models** toggles turn **Reasoning** or **Images** on or off for every model at once.
 
-    **Advanced settings** adds custom request headers — use `{env:MY_API_TOKEN}` in a header value to pull a secret from the environment.
+    Select **Load models from server** to query the endpoint's model list at `<Base URL>/models`, then search the results and add one or more models. The action is enabled only when the **Base URL** is a valid `http://` or `https://` URL. If loading fails, Kilo shows an actionable error with **Try again**. You can still add models by **Model ID** manually.
+
+    **Context** is required for every model before you can save. Enter a whole number from **256** to **1,048,576** tokens using digits, optional thousands separators, or a `K` suffix (`64K` equals `65,536`). A missing **Context** blocks saving, and Kilo uses the value for conversation compaction.
+
+    When you add a model, Kilo tries to detect its context window automatically from **llama.cpp** and **vLLM** servers. You can also select the detect button beside the **Context** field to retry detection. Detection shows **Context from server** with the detected value or **Context not detected** when the server doesn't report one. **Save** is disabled while detection runs. If the server connection changes, Kilo clears detected contexts and keeps values you entered manually.
+
+    **Max output** is optional. When you set it, enter a whole number from **1** to **1,048,576** tokens that is no more than half the model's **Context**. When you leave it blank, Kilo reserves a fifth of the **Context** for replies, up to **32,000** tokens.
+
+    Before saving, Kilo validates the form: the **Provider name** and an `http://` or `https://` **Base URL** are required, at least one model is required, **Model ID** values must be unique, and token limits must be whole numbers in range.
+
+    **Advanced settings** adds custom request headers. Each header requires both a name and a value, and header names must be unique (case-insensitive). Use `{env:MY_API_TOKEN}` in a header value to pull a secret from the environment.
 
 Hosted models run through the gateway, so signing in is required to use them.
 
