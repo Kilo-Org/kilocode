@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mask, resolveKey as resolve } from "../../../src/kilocode/provider/static-key"
+import { mask, messages, resolveKey as resolve } from "../../../src/kilocode/provider/static-key"
 
 const KEYS = [
   "KILO_API_KEY",
@@ -79,6 +79,19 @@ describe("resolveKey", () => {
     })
   })
 
+  test("a Kilo host with a non-standard URL keeps the key check", () => {
+    for (const url of [
+      "https://ai-gateway.kilo.ai/api/v1?x=1",
+      "https://u@ai-gateway.kilo.ai/api/v1",
+      "https://ai-gateway.kilo.ai/api/v1x",
+      "https://ai-gateway.kilo.ai/other",
+      "https://staging-ai-gateway.kilo.ai/whatever",
+    ]) {
+      expect(resolveKey({ KILO_AI_GATEWAY_URL: url, KILO_API_KEY: "placeholder-123" }).kind).toBe("invalid")
+    }
+    expect(resolveKey({ KILO_API_URL: "https://api.kilo.ai/foo", KILO_API_KEY: "placeholder-123" }).kind).toBe("invalid")
+  })
+
   test("the development stack keeps the prefix check against its own gateway", () => {
     expect(
       resolveKey({
@@ -100,7 +113,28 @@ describe("mask", () => {
     expect(mask("placeholder-123")).toBe("plac…-123")
   })
 
-  test("never reveals a short value", () => {
+  test("never reveals most of a short value", () => {
     expect(mask("abcdefgh")).toBe("…")
+    expect(mask("kilo_pat_abcd")).toBe("…")
+    expect(mask("abcdefghi")).toBe("…")
+    expect(mask("kilo_pat_abcdefgh")).toBe("…")
+    expect(mask("kilo_pat_abcdefghi")).toBe("kilo_pat_…fghi")
+  })
+})
+
+describe("messages.rejected", () => {
+  const PAT = "kilo_pat_SECRETsecretSECRETKW4w"
+
+  test("redacts the key when the server echoes it", () => {
+    const line = messages.rejected(PAT, `bad token ${PAT}`)
+    expect(line).not.toContain(PAT)
+    expect(line).toContain("was rejected: bad token kilo_pat_…KW4w.")
+  })
+
+  test("strips control and escape characters and caps the length", () => {
+    const line = messages.rejected(PAT, "line1\n\u001b[31mred\u001b[0m\tend" + "x".repeat(500))
+    expect(line).toContain("was rejected: line1 red end")
+    expect(line).not.toMatch(/[\u0000-\u001f\u007f]/)
+    expect(line.length).toBeLessThan(500)
   })
 })

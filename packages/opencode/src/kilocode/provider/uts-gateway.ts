@@ -383,12 +383,12 @@ function anonymous(provider?: ScopeProvider): Promise<CatalogResult | undefined>
   return pending
 }
 
-// The stamp of a catalog fetched with KILO_API_KEY; it names the key by hash, never by value.
+// The stamp of a catalog fetched with KILO_API_KEY: gateway, key (by hash, never by value) and organization.
 function keyStamp(key: Keyed) {
   return (
     "static:" +
     createHash("sha256")
-      .update(JSON.stringify([key.base, key.value]))
+      .update(JSON.stringify([key.base, key.value, process.env.KILO_ORG_ID?.trim() ?? ""]))
       .digest("base64url")
   )
 }
@@ -398,10 +398,14 @@ function parsed(body: string) {
   return Option.isSome(parseJson(body)) ? refusal(body) : undefined
 }
 
+// The key is the only credential on the request: SDK placeholders (`x-api-key: anonymous`) and other credential
+// headers are dropped, and the organization header comes only from KILO_ORG_ID.
 function keyHeaders(key: Keyed, input?: HeadersInit) {
   const headers = new Headers(input)
+  for (const name of ["x-api-key", "proxy-authorization", "cookie", HEADER_ORGANIZATIONID]) headers.delete(name)
   headers.set("authorization", `Bearer ${key.value}`)
-  if (process.env.KILO_ORG_ID) headers.set(HEADER_ORGANIZATIONID, process.env.KILO_ORG_ID)
+  const org = process.env.KILO_ORG_ID?.trim()
+  if (org) headers.set(HEADER_ORGANIZATIONID, org)
   return headers
 }
 
@@ -410,7 +414,7 @@ function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
   previous = undefined
   anon = undefined
   const stamp = keyStamp(key)
-  const entryKey = stamp + "\n" + (process.env.KILO_ORG_ID ?? "")
+  const entryKey = stamp
   if (catalog?.key === entryKey && catalog.expires > Date.now()) return catalog.pending
   const entry: Entry = { key: entryKey, expires: Date.now() + CATALOG_TTL_MS, pending: Promise.resolve(undefined) }
   const refused = { reason: undefined as string | undefined }
@@ -636,11 +640,12 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
             ...(req.body ? { duplex: "half" } : {}),
           }
           const response = await fetch(req.url, init)
-          timeout.clear()
           if (response.status === 401 || response.status === 403) {
+            // Still under the request deadline and cancellation: a stalled error body must not hang the turn.
             const reason = parsed(await response.text())
             throw fail(keyMessages.rejected(keyed.value, reason), response.status)
           }
+          timeout.clear()
           const remaining = deadline === undefined ? undefined : deadline - Date.now()
           return remaining !== undefined && firstByte
             ? wrapFirstByte(response, Math.max(remaining, 1), firstByte)

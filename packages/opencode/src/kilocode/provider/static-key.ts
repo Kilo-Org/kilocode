@@ -29,22 +29,38 @@ export const messages = {
   legacy: `KILO_API_KEY holds a legacy Kilo API key, which this version of Kilo no longer accepts. Create a personal access token at ${PROFILE_URL} and set KILO_API_KEY to it.`,
   invalid: `KILO_API_KEY is not a Kilo personal access token (kilo_pat_...) or bot key (kilo_bot_...). Create one at ${PROFILE_URL}.`,
   rejected: (value: string, reason?: string) =>
-    `Kilo API key from KILO_API_KEY (${mask(value)}) was rejected${reason?.trim() ? `: ${reason.trim().replace(/\.+$/, "")}` : ""}. Create a new token at ${PROFILE_URL} and set KILO_API_KEY, or unset KILO_API_KEY to use your signed-in Kilo account (kilo account login).`,
+    `Kilo API key from KILO_API_KEY (${mask(value)}) was rejected${display(value, reason)}. Create a new token at ${PROFILE_URL} and set KILO_API_KEY, or unset KILO_API_KEY to use your signed-in Kilo account (kilo account login).`,
+}
+
+const MAX_REASON = 200
+
+// A server-supplied reason, made safe to print: the key redacted, control and escape sequences removed, length capped.
+function display(value: string, reason?: string) {
+  const text = (reason ?? "")
+    .replaceAll(value, mask(value))
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\.+$/, "")
+  if (!text) return ""
+  return `: ${text.length > MAX_REASON ? text.slice(0, MAX_REASON) + "…" : text}`
 }
 
 function trim(url: string) {
   return url.replace(/\/+$/, "")
 }
 
-/** Whether a gateway base belongs to Kilo's production or staging service. */
-function official(base: string) {
+/**
+ * Whether a gateway base is on a Kilo host: the production or staging gateway or API origin. Decided by host only,
+ * so a Kilo URL with an unusual path, query or userinfo still gets the key check.
+ */
+function kiloHost(base: string) {
   const url = URL.parse(base)
-  if (!url || url.username || url.password || url.search || url.hash) return false
-  return (["production", "staging"] as const).some((env) => {
-    const gateway = new URL(managedGatewayBase(env))
-    if (url.origin === gateway.origin) return url.pathname.startsWith(gateway.pathname)
-    return url.origin === managedApiBase(env) && /^\/api\/(?:gateway\/v1|openrouter)(?:\/|$)/.test(url.pathname)
-  })
+  if (!url) return true
+  return (["production", "staging"] as const).some(
+    (env) => url.host === new URL(managedGatewayBase(env)).host || url.host === new URL(managedApiBase(env)).host,
+  )
 }
 
 export function resolveKey(): Resolved {
@@ -55,7 +71,7 @@ export function resolveKey(): Resolved {
   const overridden =
     stage !== "development" && (!!env[ENV_KILO_AI_GATEWAY_URL]?.trim() || !!env[ENV_KILO_API_URL]?.trim())
   const base = trim(overridden ? resolveKiloAiGatewayBase(env) : managedGatewayBase(stage))
-  if (overridden && !official(base)) return { kind: "proxy", value, base }
+  if (overridden && !kiloHost(base)) return { kind: "proxy", value, base }
   const prefix = PREFIXES.find((item) => value.startsWith(item[0]))
   if (prefix) return { kind: "key", value, type: prefix[1], base }
   if (JWT.test(value)) return { kind: "legacy", value }
@@ -76,7 +92,9 @@ export function refusal(body: string) {
 
 /** A displayable form of a key: its known prefix (or first four characters), an ellipsis, and the last four. */
 export function mask(value: string) {
-  if (value.length <= 8) return "…"
   const prefix = PREFIXES.find((item) => value.startsWith(item[0]))?.[0] ?? value.slice(0, 4)
+  // Keep at least half the characters after the prefix hidden, and never fewer than five.
+  const hidden = value.length - prefix.length - 4
+  if (hidden < 5 || hidden < (value.length - prefix.length) / 2) return "…"
   return `${prefix}…${value.slice(-4)}`
 }

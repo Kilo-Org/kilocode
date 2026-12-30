@@ -9,7 +9,7 @@ import { z } from "zod"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { serveAccount } from "../../src/kilocode/account/serve"
-import { invalidateCatalog } from "../../src/kilocode/provider/uts-gateway"
+import { invalidateCatalog, languageModel } from "../../src/kilocode/provider/uts-gateway"
 import * as Log from "@opencode-ai/core/util/log"
 import { Provider } from "../../src/provider/provider"
 import { Server } from "../../src/server/server"
@@ -37,7 +37,7 @@ const ProviderPayload = z.object({
 })
 const SessionPayload = z.object({ id: z.string() })
 
-type Hit = { path: string; auth: string | null; org: string | null }
+type Hit = { path: string; auth: string | null; org: string | null; key?: string | null }
 
 const MODELS = {
   data: [
@@ -72,6 +72,7 @@ function gateway(hits: Hit[], answer: (path: string) => Response | undefined = (
             path,
             auth: req.headers.get("authorization"),
             org: req.headers.get("x-kilocode-organizationid"),
+            key: req.headers.get("x-api-key"),
           })
           const custom = answer(path)
           if (custom) return custom
@@ -387,4 +388,82 @@ it.instance(
       },
     },
   },
+)
+
+it.instance(
+  "an Anthropic-dialect model carries only the key: no anonymous x-api-key",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const server = yield* gateway(hits, (path) =>
+        path.endsWith("/models")
+          ? Response.json({ data: [{ ...MODELS.data[0], id: "anthropic/claude", opencode: { ai_sdk_provider: "anthropic" } }] })
+          : path.includes("messages")
+            ? Response.json({
+                id: "m1",
+                type: "message",
+                role: "assistant",
+                model: "anthropic/claude",
+                content: [{ type: "text", text: "hi" }],
+                stop_reason: "end_turn",
+                usage: { input_tokens: 1, output_tokens: 1 },
+              })
+            : undefined,
+      )
+      yield* official(server.url.href, PAT)
+      const model = yield* Provider.use.getModel(ProviderV2.ID.kilo, ModelV2.ID.make("anthropic/claude"))
+      const lang = yield* Provider.use.getLanguage(model)
+      yield* Effect.promise(() =>
+        lang.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+      )
+      const call = hits.find((hit) => hit.path.includes("messages"))
+      expect(call).toMatchObject({ auth: `Bearer ${PAT}`, key: null, org: null })
+    }),
+  cfg,
+)
+
+it.instance(
+  "changing KILO_ORG_ID after a model was selected refuses the request before it is sent",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const server = yield* gateway(hits)
+      yield* official(server.url.href, PAT)
+      const model = yield* Provider.use.getModel(ProviderV2.ID.kilo, ModelV2.ID.make("kilo-auto/free"))
+      const lang = yield* Provider.use.getLanguage(model)
+      process.env.KILO_ORG_ID = crypto.randomUUID()
+      const err = yield* Effect.promise(() =>
+        Promise.resolve(lang.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })).catch(
+          (cause: unknown) => cause,
+        ),
+      )
+      expect(err instanceof Error ? err.message : "").toContain("changed since this model was selected")
+      expect(hits.filter((hit) => hit.path.endsWith("/chat/completions"))).toEqual([])
+    }),
+  cfg,
+)
+
+it.instance(
+  "a rejection whose body stalls is bounded by the request timeout",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const server = yield* gateway(hits, (path) =>
+        path.endsWith("/chat/completions")
+          ? new Response(new ReadableStream({ start() {} }), { status: 401 })
+          : undefined,
+      )
+      yield* official(server.url.href, PAT)
+      const model = yield* Provider.use.getModel(ProviderV2.ID.kilo, ModelV2.ID.make("kilo-auto/free"))
+      const lang = languageModel(model, false, { timeout: 500 })
+      const started = Date.now()
+      const err = yield* Effect.promise(() =>
+        Promise.resolve(lang.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })).catch(
+          (cause: unknown) => cause,
+        ),
+      )
+      expect(err).toBeInstanceOf(Error)
+      expect(Date.now() - started).toBeLessThan(5_000)
+    }),
+  cfg,
 )
