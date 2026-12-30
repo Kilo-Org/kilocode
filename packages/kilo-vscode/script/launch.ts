@@ -250,7 +250,7 @@ async function compile() {
 
 function cleanEnv(input: NodeJS.ProcessEnv) {
   const env = { ...input, HOME: homedir().trim() }
-  for (const key of ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "KILO_TEST_HOME"]) {
+  for (const key of ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]) {
     const value = env[key]
     if (value !== undefined) env[key] = value.trim()
   }

@@ -149,7 +149,7 @@ async function runChild() {
     XDG_CONFIG_HOME: dirs.config,
     XDG_CACHE_HOME: dirs.cache,
     XDG_STATE_HOME: dirs.state,
-    KILO_TEST_HOME: home,
+    USERPROFILE: home,
     KILO_TEST_MANAGED_CONFIG_DIR: dirs.managed,
     KILO_DB: join(root, "kilo.sqlite"),
     KILO_CLI_UTS_ENVIRONMENT: "development",

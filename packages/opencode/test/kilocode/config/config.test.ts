@@ -1927,13 +1927,13 @@ describe("legacy MCP group reporting", () => {
     const env = {
       APPDATA: process.env.APPDATA,
       HOME: process.env.HOME,
-      KILO_TEST_HOME: process.env.KILO_TEST_HOME,
+      USERPROFILE: process.env.USERPROFILE,
       KILO_PLATFORM: process.env.KILO_PLATFORM,
       KILOCODE_FEATURE: process.env.KILOCODE_FEATURE,
     }
     process.env.APPDATA = home.path
     process.env.HOME = home.path
-    process.env.KILO_TEST_HOME = home.path
+    process.env.USERPROFILE = home.path
     delete process.env.KILOCODE_FEATURE
     if (platform === undefined) delete process.env.KILO_PLATFORM
     else process.env.KILO_PLATFORM = platform

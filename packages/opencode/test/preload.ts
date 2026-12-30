@@ -47,7 +47,8 @@ process.env["KILO_SNAPSHOT_MATERIALIZE_IDLE_MS"] ??= "0" // kilocode_change - sn
 // This prevents tests from picking up real user configs/skills from ~/.claude/skills
 const testHome = path.join(dir, "home")
 await fs.mkdir(testHome, { recursive: true })
-process.env["KILO_TEST_HOME"] = testHome
+process.env["HOME"] = testHome // kilocode_change
+process.env["USERPROFILE"] = testHome // kilocode_change
 
 // Set test managed config directory to isolate tests from system managed settings
 const testManagedConfigDir = path.join(dir, "managed")

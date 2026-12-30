@@ -65,9 +65,12 @@ test("account data directory follows each supported platform store", () => {
   expect(normalize(accountLocation("darwin", {}, "/Users/u").dir)).toBe(
     "/Users/u/Library/Application Support/kilo-uts",
   )
-  expect(normalize(accountLocation("win32", { KILO_TEST_HOME: "C:\\tests\\home" }, "/ignored").dir)).toBe(
-    "C:/tests/home/kilo-uts",
+  expect(normalize(accountLocation("win32", {}, "C:\\tests\\home").dir)).toBe(
+    "C:/tests/home/AppData/Local/kilo-uts",
   )
+  expect(
+    normalize(accountLocation("win32", { KILO_TEST_HOME: "C:\\injected\\home" }, "C:\\tests\\home").dir),
+  ).toBe("C:/tests/home/AppData/Local/kilo-uts")
   expect(normalize(accountLocation("darwin", { KILO_CLI_UTS_ENVIRONMENT: "staging" }, "/Users/u").env)).toBe("staging")
   expect(() => accountLocation("freebsd", {}, "/home/u")).toThrow("supported system credential store")
   let rejected: unknown
@@ -83,14 +86,13 @@ test("account data directory follows each supported platform store", () => {
 
 test.if(process.platform === "win32")("an inherited LOCALAPPDATA cannot redirect the account store", () => {
   const env = { ...process.env }
-  delete env.KILO_TEST_HOME
   const trusted = accountLocation("win32", env).dir
   const injected = win32.join(homedir(), "kilo-injected-appdata")
   const module = new URL("../../../src/kilocode/account/local.ts", import.meta.url).href
   const result = Bun.spawnSync([
     process.execPath, "--no-env-file", "-e",
     `import { accountLocation } from ${JSON.stringify(module)}; process.stdout.write(accountLocation().dir)`,
-  ], { env: { ...env, LOCALAPPDATA: injected } })
+  ], { env: { ...env, LOCALAPPDATA: injected, KILO_TEST_HOME: injected } })
   expect(result.exitCode).toBe(0)
   expect(result.stdout.toString()).toBe(trusted)
   expect(trusted).not.toBe(win32.join(injected, "kilo-uts"))

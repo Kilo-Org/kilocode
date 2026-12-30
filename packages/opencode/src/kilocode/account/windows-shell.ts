@@ -4,13 +4,11 @@ import { windowsSystem32 } from "./custody/windows"
 import { AccountError } from "./uts"
 
 const SHELL = {
-  SHGetKnownFolderPath: { args: ["ptr", "u32", "ptr", "ptr"], returns: "i32" },
   ShellExecuteW: { args: ["ptr", "ptr", "ptr", "ptr", "ptr", "i32"], returns: "u64" },
 } as const satisfies FFI.Symbols
 const OLE = {
   CoInitializeEx: { args: ["ptr", "u32"], returns: "i32" },
   CoUninitialize: { args: [], returns: "void" },
-  CoTaskMemFree: { args: ["u64"], returns: "void" },
 } as const satisfies FFI.Symbols
 
 function withShell<T>(run: (ffi: typeof FFI, shell: FFI.Library<typeof SHELL>["symbols"], ole: FFI.Library<typeof OLE>["symbols"]) => T) {
@@ -34,31 +32,6 @@ function withShell<T>(run: (ffi: typeof FFI, shell: FFI.Library<typeof SHELL>["s
   } finally {
     kernel.close()
   }
-}
-
-let localAppData: string | undefined
-
-export function windowsLocalAppData(): string {
-  return (localAppData ??= withShell(({ read, ptr }, shell, ole) => {
-    // FOLDERID_LocalAppData, in the native GUID byte order.
-    const id = Buffer.from("8527b3f1ba6fcf4f9d557b8e7f157091", "hex")
-    const out = new BigUint64Array(1)
-    // Use the user's default profile location; inspect the path ourselves before opening anything.
-    const status = shell.SHGetKnownFolderPath(id, 0x4400, null, out) // DEFAULT_PATH | DONT_VERIFY
-    const address = read.ptr(ptr(out))
-    try {
-      if (status !== 0 || !address) {
-        throw new AccountError("Kilo could not locate Windows Local AppData", "store_unavailable")
-      }
-      let path = ""
-      for (let offset = 0, value: number; (value = read.u16(address, offset)) !== 0; offset += 2) {
-        path += String.fromCharCode(value)
-      }
-      return path
-    } finally {
-      if (address) ole.CoTaskMemFree(BigInt(address))
-    }
-  }))
 }
 
 type BrowserShell = {

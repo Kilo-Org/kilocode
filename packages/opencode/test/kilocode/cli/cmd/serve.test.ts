@@ -28,7 +28,7 @@ test("prints the local IPv6 URL for wildcard binds", async () => {
         XDG_DATA_HOME: path.join(tmp.path, ".local/share"),
         XDG_STATE_HOME: path.join(tmp.path, ".local/state"),
         XDG_CACHE_HOME: path.join(tmp.path, ".cache"),
-        KILO_TEST_HOME: tmp.path,
+        USERPROFILE: tmp.path,
         KILO_CONFIG_CONTENT: "{}",
         KILO_DISABLE_PROJECT_CONFIG: "1",
         KILO_DISABLE_AUTOUPDATE: "1",

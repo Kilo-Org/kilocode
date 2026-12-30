@@ -59,6 +59,24 @@ describe("kilo tui thread", () => {
       const state = { text: "", exit: undefined as Exit | undefined }
       const ready = Promise.withResolvers<void>()
       const stopped = Promise.withResolvers<void>()
+      const env = sanitizedProcessEnv({
+        HOME: root.path,
+        USERPROFILE: root.path,
+        XDG_CONFIG_HOME: path.join(root.path, ".config"),
+        XDG_DATA_HOME: path.join(root.path, ".local/share"),
+        XDG_STATE_HOME: path.join(root.path, ".local/state"),
+        XDG_CACHE_HOME: path.join(root.path, ".cache"),
+        KILO_CONFIG_CONTENT: "{}",
+        KILO_AUTH_CONTENT: "{}",
+        KILO_DISABLE_PROJECT_CONFIG: "1",
+        KILO_DISABLE_AUTOUPDATE: "1",
+        KILO_DISABLE_MODELS_FETCH: "1",
+        KILO_DISABLE_TERMINAL_TITLE: "0",
+        KILO_DEV_CWD: "",
+        KILO_PURE: "1",
+        TERM: "xterm-256color",
+      })
+      delete env.KILO_TEST_HOME
       const proc = spawn(
         process.execPath,
         [
@@ -71,22 +89,7 @@ describe("kilo tui thread", () => {
           cols: 120,
           rows: 40,
           cwd: root.path,
-          env: sanitizedProcessEnv({
-            HOME: root.path,
-            XDG_CONFIG_HOME: path.join(root.path, ".config"),
-            XDG_DATA_HOME: path.join(root.path, ".local/share"),
-            XDG_STATE_HOME: path.join(root.path, ".local/state"),
-            XDG_CACHE_HOME: path.join(root.path, ".cache"),
-            KILO_CONFIG_CONTENT: "{}",
-            KILO_AUTH_CONTENT: "{}",
-            KILO_DISABLE_PROJECT_CONFIG: "1",
-            KILO_DISABLE_AUTOUPDATE: "1",
-            KILO_DISABLE_MODELS_FETCH: "1",
-            KILO_DISABLE_TERMINAL_TITLE: "0",
-            KILO_DEV_CWD: "",
-            KILO_PURE: "1",
-            TERM: "xterm-256color",
-          }),
+          env,
         },
       )
       const data = proc.onData((chunk) => {

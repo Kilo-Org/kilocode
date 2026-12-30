@@ -39,6 +39,9 @@ describe("rendered PTY smoke", () => {
       await run(source, 10_000)
       const env = JSON.parse(readFileSync(dump, "utf8")) as Record<string, string>
       expect(env.HOME).toBeTruthy()
+      expect(env.USERPROFILE).toBe(env.HOME)
+      expect(env.APPDATA).toBe(join(env.HOME, "AppData", "Roaming"))
+      expect(env.LOCALAPPDATA).toBe(join(env.HOME, "AppData", "Local"))
       expect(env.XDG_CONFIG_HOME).toContain(env.HOME)
       expect(env.XDG_DATA_HOME).toContain(env.HOME)
       expect(env.KILO_TEST_HOME).toBeUndefined()

@@ -441,7 +441,7 @@ export type ManagedPolicyModel = {
   opencode?: { family: string }
 }
 
-export const managedPolicyModels: ManagedPolicyModel[] = [
+const managedPolicyModels: ManagedPolicyModel[] = [
   {
     id: "kilo-auto/free",
     name: "Managed Policy Model",
@@ -462,6 +462,12 @@ export const managedPolicyModels: ManagedPolicyModel[] = [
     opencode: { family: "gpt" },
   },
 ]
+
+export const applyPatchModel = "kilo/gpt-5-codex"
+
+export function managedPolicyModelCatalog(applyPatch = false): ManagedPolicyModel[] {
+  return applyPatch ? managedPolicyModels : managedPolicyModels.filter((model) => model.id !== "gpt-5-codex")
+}
 
 export type FixtureOptions = {
   byok?: boolean
@@ -702,7 +708,7 @@ export function startManagedPolicyFixture(input: {
       }
 
       if (url.pathname === "/api/v1/models") {
-        return Response.json({ data: managedPolicyModels })
+        return Response.json({ data: managedPolicyModelCatalog(options.applyPatch) })
       }
       if (url.pathname === "/api/v1/chat/completions") {
         const body = await request.json().catch(() => undefined)
@@ -900,6 +906,11 @@ export function startManagedPolicyFixture(input: {
   const browserLog = join(input.home, "browser-open.txt")
   const fakeBin = join(input.home, "bin")
   mkdirSync(fakeBin, { recursive: true })
+  if (options.applyPatch) {
+    const configDir = join(input.home, "config", "kilo")
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(join(configDir, "kilo.json"), JSON.stringify({ model: applyPatchModel }, null, 2))
+  }
   const browserShim = '#!/bin/sh\nprintf \'%s\' "$1" > "$KILO_FAKE_BROWSER_LOG"\nexit 0\n'
   for (const name of ["open", "xdg-open"]) {
     const shim = join(fakeBin, name)
@@ -932,6 +943,9 @@ export function startManagedPolicyFixture(input: {
     },
     env: {
       HOME: input.home,
+      USERPROFILE: input.home,
+      APPDATA: join(input.home, "AppData", "Roaming"),
+      LOCALAPPDATA: join(input.home, "AppData", "Local"),
       XDG_CONFIG_HOME: join(input.home, "config"),
       XDG_CACHE_HOME: join(input.home, "cache"),
       XDG_STATE_HOME: join(input.home, "state"),
@@ -951,7 +965,7 @@ export function startManagedPolicyFixture(input: {
           "@kilocode/kilo-indexing",
           ...(options.customTools ? [pathToFileURL(join(dirname(input.workspace), "plugin.js")).href] : []),
         ],
-        model: options.applyPatch ? "kilo/gpt-5-codex" : "kilo/kilo-auto/free",
+        model: options.applyPatch ? applyPatchModel : "kilo/kilo-auto/free",
         permission: {
           bash: "allow",
           "catalog_*": "allow",

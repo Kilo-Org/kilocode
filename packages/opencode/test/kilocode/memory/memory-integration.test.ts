@@ -81,13 +81,17 @@ async function withData<T>(dir: string, fn: () => Promise<T> | T) {
 }
 
 async function withHome<T>(dir: string, fn: () => Promise<T> | T) {
-  const prior = process.env.KILO_TEST_HOME
-  process.env.KILO_TEST_HOME = dir
+  const prior = process.env.HOME
+  const profile = process.env.USERPROFILE
+  process.env.HOME = dir
+  process.env.USERPROFILE = dir
   try {
     return await fn()
   } finally {
-    if (prior === undefined) delete process.env.KILO_TEST_HOME
-    if (prior !== undefined) process.env.KILO_TEST_HOME = prior
+    if (prior === undefined) delete process.env.HOME
+    else process.env.HOME = prior
+    if (profile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = profile
   }
 }
 

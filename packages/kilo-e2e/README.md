@@ -112,9 +112,9 @@ Cloud and IDE consumers should implement against `schema/*.v<version>.json` rath
 
 `src/managed-policy/fixture.ts` is a test-only boundary fixture for the managed-policy harnesses. It is never imported by shipping packages. Tests reach its loopback issuer, profile, policy, cloud-session, and model endpoints through process-boundary contracts rather than production test switches:
 
-- `HOME`, `USERPROFILE`, and `XDG_*` directories isolate settings, credentials, state, and cache per fixture.
+- `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, and `XDG_*` directories isolate settings, credentials, state, and cache per fixture.
 - A PATH browser shim records browser opens instead of launching a real browser.
-- `KILO_CONFIG_CONTENT` supplies ordinary provider/model configuration; `applyPatch` selects the GPT-family `kilo/gpt-5-codex` model through that configuration when a session needs `apply_patch`.
+- `KILO_CONFIG_CONTENT` supplies ordinary provider/model configuration; `applyPatch` selects the GPT-family `kilo/gpt-5-codex` model through that configuration and the fixture's global `config/kilo/kilo.json`, advertises the patch model in the catalog only for those sessions, and leaves other fixtures on `kilo/kilo-auto/free`.
 - `KILO_MODELS_URL` and `KILO_AI_GATEWAY_URL` point model and gateway lookups at the loopback fixture.
 - `KILO_CLI_UTS_ENVIRONMENT=development` with loopback-only `KILO_CLI_UTS_DEV_*` and `KILO_API_URL` endpoints exercises the documented development account contract.
 - `KILO_ACCOUNT_BACKEND=file` uses the documented Linux file-custody user setting so synthetic credentials never touch a host keyring.

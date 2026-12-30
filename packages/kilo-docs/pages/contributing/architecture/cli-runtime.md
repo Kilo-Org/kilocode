@@ -208,7 +208,7 @@ Runtime environment variables that alter client behavior are documented product 
 | `KILO_ACCOUNT_BACKEND=file` | On Linux only, choose file credential custody for a new sign-in when no backend is saved. See [setup authentication](/docs/getting-started/setup-authentication). |
 | `KILO_CONFIG_CONTENT`, `KILO_MODELS_URL`, `KILO_AI_GATEWAY_URL` | Standard configuration and provider/gateway endpoint overrides. |
 
-Test harnesses isolate homes with `HOME`, `USERPROFILE`, and `XDG_*` directories and a fresh process profile instead of production test switches. `KILO_E2E_LLM_URL` is not a supported runtime variable; apply-patch selection comes from model metadata.
+Test harnesses isolate homes with `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, and `XDG_*` directories and a fresh process profile instead of production test switches. The Windows account store follows the isolated home directory. `KILO_E2E_LLM_URL` and `KILO_TEST_HOME` are not supported runtime variables; apply-patch selection comes from model metadata.
 
 ## Persistence
 

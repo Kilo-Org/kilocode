@@ -97,7 +97,7 @@ Helper inputs are not written into the writable artifact directory. They live in
 
 ## Strict prebuilt PTY interaction and replay
 
-`pty-driver.ts` is a host-side PTY interaction driver for registered session flows. It validates a prebuilt binary (ELF/Mach-O/PE target, optional digest, optional complete CLI distribution), runs it in a fresh isolated profile with allowlisted environment and explicit HOME/XDG directories, emits sanitized `frame`, `timing` and `resize` events, captures final visible cells, and can replay a recording to compare final visible cells. Default launcher commands and user-facing CLI behavior are unchanged.
+`pty-driver.ts` is a host-side PTY interaction driver for registered session flows. It validates a prebuilt binary (ELF/Mach-O/PE target, optional digest, optional complete CLI distribution), runs it in a fresh isolated profile with allowlisted environment and explicit HOME/USERPROFILE/APPDATA/LOCALAPPDATA/XDG directories, emits sanitized `frame`, `timing` and `resize` events, captures final visible cells, and can replay a recording to compare final visible cells. Default launcher commands and user-facing CLI behavior are unchanged.
 
 ```bash
 cd packages/opencode

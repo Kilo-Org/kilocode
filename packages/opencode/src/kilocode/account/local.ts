@@ -28,7 +28,6 @@ import {
   type PolicyRevocations,
 } from "./store"
 import { keyringFor } from "./keyring"
-import { windowsLocalAppData } from "./windows-shell"
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
 export type LogoutOutcome = "signed_out" | "local_reset"
@@ -36,7 +35,8 @@ export type LogoutOutcome = "signed_out" | "local_reset"
 export function accountLocation(
   platform: NodeJS.Platform = process.platform,
   source: Readonly<Record<string, string | undefined>> = process.env,
-  home: string = homedir(),
+  home: string =
+    (platform === "win32" ? source.USERPROFILE || source.HOME : source.HOME || source.USERPROFILE) || homedir(),
 ) {
   const env = environment(source.KILO_CLI_UTS_ENVIRONMENT)
   if (platform === "linux") {
@@ -47,9 +47,7 @@ export function accountLocation(
     return { dir: join(home, "Library", "Application Support", "kilo-uts"), env }
   }
   if (platform === "win32") {
-    const root = source.KILO_TEST_HOME
-    if (root && win32.isAbsolute(root)) return { dir: win32.join(root, "kilo-uts"), env }
-    return { dir: win32.join(windowsLocalAppData(), "kilo-uts"), env }
+    return { dir: win32.join(home, "AppData", "Local", "kilo-uts"), env }
   }
   throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")
 }

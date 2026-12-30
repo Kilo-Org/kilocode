@@ -459,7 +459,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
         env["XDG_CONFIG_HOME"] = File(root, "config").apply { mkdirs() }.absolutePath
         env["XDG_CACHE_HOME"] = File(root, "cache").apply { mkdirs() }.absolutePath
         env["XDG_STATE_HOME"] = File(root, "state").apply { mkdirs() }.absolutePath
-        env["KILO_TEST_HOME"] = home.absolutePath
+        env["USERPROFILE"] = home.absolutePath
         env["KILO_DB"] = File(root, "kilo.sqlite").absolutePath
         env["KILO_CLI_UTS_ENVIRONMENT"] = "development"
         env["KILO_CLI_UTS_DEV_ISSUER"] = origin

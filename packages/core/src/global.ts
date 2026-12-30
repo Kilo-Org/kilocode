@@ -29,7 +29,11 @@ const tmp = path.join(os.tmpdir(), app)
 
 const paths = {
   get home() {
-    return (process.env.KILO_TEST_HOME ?? os.homedir()).trim() // kilocode_change — defensive trim, see above
+    const home =
+      process.platform === "win32"
+        ? process.env["USERPROFILE"] || process.env["HOME"]
+        : process.env["HOME"] || process.env["USERPROFILE"]
+    return (home || os.homedir()).trim() // kilocode_change — defensive trim, see above
   },
   data,
   bin: path.join(cache, "bin"),

@@ -18,7 +18,15 @@ function real(directory: string) {
   }
 }
 
-export function allowed(directory: string, home = (process.env.KILO_TEST_HOME ?? os.homedir()).trim()) {
+function homeDir() {
+  const home =
+    process.platform === "win32"
+      ? process.env["USERPROFILE"] || process.env["HOME"]
+      : process.env["HOME"] || process.env["USERPROFILE"]
+  return (home || os.homedir()).trim()
+}
+
+export function allowed(directory: string, home = homeDir()) {
   const value = path.win32.normalize(directory)
   const prefix = "\\\\?\\UNC\\"
   const windows = value.toUpperCase().startsWith(prefix) ? `\\\\${value.slice(prefix.length)}` : value
