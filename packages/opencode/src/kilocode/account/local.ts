@@ -37,7 +37,8 @@ function windowsDataRoot(value: string | undefined) {
   if (!value) return
   const normalized = win32.normalize(value)
   if (!/^[A-Z]:\\/i.test(normalized)) return
-  const parts = normalized.slice(3).split("\\")
+  const rest = normalized.slice(3)
+  const parts = rest ? rest.split("\\") : []
   if (parts.some((part) => !part || /[\x00-\x1f/:*?"<>|]|[. ]$/.test(part))) return
   return normalized
 }
