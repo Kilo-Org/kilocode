@@ -19,10 +19,11 @@ export async function waitForRunCatalog(
     format === "default"
       ? setTimeout(() => UI.println(`${UI.Style.TEXT_DIM}⏳ kilo2 models: ${target}${UI.Style.TEXT_NORMAL}`), 1000)
       : undefined
+  const gateway = !model || model.providerID === "kilo"
   // Sample the local Gateway diagnostic shortly before expiry. Never extend the deadline to get it.
   let detail: string | undefined
   const diagnostic =
-    !model || model.providerID === "kilo"
+    gateway
       ? setTimeout(
           () => {
             void gatewayDetail(client, directory, signal).then(
@@ -52,9 +53,13 @@ export async function waitForRunCatalog(
         signal.throwIfAborted()
         return
       }
+      // A KILO_API_KEY the Gateway refused cannot clear by waiting: stop now with the message about the key.
+      const refused = gateway ? await keyRefusal(client, directory, signal) : undefined
+      if (refused) throw new KeyRefused(refused)
       await scheduler.wait(delay, { signal })
     }
   } catch (error) {
+    if (error instanceof KeyRefused) throw new Error(`No prompt was sent. ${error.message}`)
     cancel.throwIfAborted()
     if (!deadline.aborted) throw error
     throw new Error(
@@ -73,4 +78,28 @@ async function gatewayDetail(client: Pick<OpenCodeClient, "rpc">, directory: str
     .rpc(KiloGatewayRpc.Definition)
     ["catalog.status"]({}, { location: { directory }, signal })
   if (Schema.is(KiloGatewayRpc.CatalogFailure)(failure)) return KiloGatewayRpc.catalogFailureMessage(failure)
+}
+
+class KeyRefused extends Error {}
+
+// The message when KILO_API_KEY caused the catalog failure: the host's own text about the key (masked, with the
+// Gateway's reason sanitized), else the short label.
+async function keyRefusal(client: Pick<OpenCodeClient, "rpc">, directory: string, signal: AbortSignal) {
+  const { KiloGatewayRpc } = await import("@opencode/schema/kilocode/gateway")
+  const { Schema } = await import("effect")
+  const options = { location: { directory }, signal }
+  const rpc = client.rpc(KiloGatewayRpc.Definition)
+  // Best effort: an unreadable status only means the run keeps waiting until its deadline.
+  const status: unknown = await rpc["catalog.status"]({}, options).catch(() => undefined)
+  const failure = Schema.is(Schema.Struct({ failure: KiloGatewayRpc.CatalogFailure }))(status)
+    ? status.failure
+    : undefined
+  if (failure?.credential !== "key") return undefined
+  // The `models` RPC fails with the host's message about the key; RPC errors are plain `{ type, message, data }`.
+  const Refusal = Schema.Struct({ message: Schema.String, data: KiloGatewayRpc.CatalogFailure })
+  const message = await rpc.models({}, options).then(
+    () => undefined,
+    (error: unknown) => (Schema.is(Refusal)(error) && error.data.credential === "key" ? error.message : undefined),
+  )
+  return message ?? KiloGatewayRpc.catalogFailureMessage(failure)
 }
