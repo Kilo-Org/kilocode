@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
 import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { createHash } from "node:crypto"
-import { existsSync } from "node:fs"
+import { existsSync, unlinkSync, writeFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
@@ -319,6 +319,33 @@ test("a store that changes during the copy fails the check and leaves no backup"
   expect(error).toMatchObject({ code: "backup_mismatch" })
   expect(existsSync(folder) || existsSync(MigrationBackup.partial(folder))).toBe(false)
 }, 60_000)
+
+test("a WAL appearing or disappearing during archive readback prevents publication", async () => {
+  for (const present of [true, false]) {
+    const box = await filled()
+    const wal = `${box.store}-wal`
+    if (!present) await rm(wal, { force: true })
+    if (present) await writeFile(wal, "fixture")
+    const target = MigrationBackup.target(box.paths.data)
+    const archived = (await stat(box.store)).size + (present ? (await stat(wal)).size : 0)
+    await expect(MigrationBackup.run({ ...box, target, env: shared, progress(done) {
+      // The first plain copy follows the initial store check. Link sizes make total an estimate.
+      if (done <= archived || existsSync(wal) !== present) return
+      if (present) unlinkSync(wal)
+      else writeFileSync(wal, "new WAL")
+    } })).rejects.toMatchObject({ code: "backup_mismatch" })
+    expect(existsSync(wal)).toBe(!present)
+    expect(existsSync(target)).toBe(false)
+  }
+}, 60_000)
+
+test("a source that cannot be inspected is not a missing optional file", async () => {
+  const box = await filled()
+  const target = MigrationBackup.target(box.paths.data)
+  const paths = { ...box.paths, config: path.join(box.store, "not-a-directory") }
+  await expect(MigrationBackup.run({ ...box, paths, target, env: shared })).rejects.toMatchObject({ code: "ENOTDIR" })
+  expect(existsSync(target)).toBe(false)
+})
 
 test("another process holding the store is named, and the backup doesn't start", async () => {
   if (process.platform === "win32") return

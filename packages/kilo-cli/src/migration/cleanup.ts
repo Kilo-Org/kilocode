@@ -242,7 +242,7 @@ async function check(original: Original, backed: ReadonlyMap<string, MigrationBa
   if (!copy || !Buffer.from(copy).equals(bytes)) return "differs_from_v2" as const
   const entry = backed.get(original.path)
   if (!entry || entry.sha256 !== hash(bytes)) return "not_in_backup" as const
-  const saved = await MigrationBackup.sha256(path.join(backup, entry.path)).catch(() => undefined)
+  const saved = await MigrationBackup.copyPath(backup, entry.path).then(MigrationBackup.sha256).catch(() => undefined)
   if (saved !== entry.sha256) return "not_in_backup" as const
   return undefined
 }
@@ -289,7 +289,8 @@ async function placeFiles(
   const v2 = place.v2
   const policies = new Set(moved.map(hash))
   const setting = /^[0-9a-f]{64}\.json$/
-  const read = (file: string) => async () => readFile(file).catch(() => undefined)
+  const read = (file: string) => async () => MigrationBackup.copyPath(v2, path.relative(v2, file))
+    .then((copy) => readFile(copy)).catch(() => undefined)
   const active = [
     ...(await walk(path.join(v1.active, "kilo-sandbox-preference"))).map((file): Original => {
       const name = path.basename(file)

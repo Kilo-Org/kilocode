@@ -7,7 +7,7 @@
 export * as MigrationBackup from "./backup"
 
 import { createHash } from "node:crypto"
-import { constants, createReadStream, existsSync, readFileSync, statSync } from "node:fs"
+import { constants, createReadStream, existsSync, lstatSync, readFileSync, statSync } from "node:fs"
 import {
   chmod,
   copyFile,
@@ -67,7 +67,7 @@ export function target(data: string) {
 
 /** The store files the archive holds: the store and, when there is one, its WAL. */
 export function storeFiles(store: string) {
-  return [store, `${store}-wal`].filter((file) => existsSync(file))
+  return [store, `${store}-wal`].filter((file) => statSync(file, { throwIfNoEntry: false }) !== undefined)
 }
 
 /**
@@ -104,7 +104,7 @@ export function sources(
     ...desktopChannels.map((name) => ({ from: desktopConfig(name, env, home), to: path.join("desktop", name) })),
     ...projects
       .map((project) => path.join(project, ".kilo", "agent-manager.json"))
-      .filter((file) => existsSync(file))
+      .filter((file) => lstatSync(file, { throwIfNoEntry: false }) !== undefined)
       .map((file, index) => ({ from: file, to: path.join(projectsFolder, String(index + 1), ".kilo", "agent-manager.json") })),
   ]
   return plain
@@ -279,17 +279,18 @@ async function checkStore(
   written: MigrationTar.Digests,
   unpacked?: MigrationTar.Digests,
 ) {
-  const after = await Promise.all(files.map(fingerprint))
-  const same =
-    after.every((value, index) => value === before[index]) &&
-    entries.every((entry) => written.get(path.basename(entry.file))?.size === entry.size) &&
-    (unpacked === undefined ||
-      (written.size === unpacked.size &&
-        [...written].every(([name, digest]) => unpacked.get(name)?.sha256 === digest.sha256)))
-  if (same) return
+  const current = storeFiles(store)
+  const after = await Promise.all(current.map(fingerprint))
+  const changed = current.length !== files.length || current.some((file, i) => file !== files[i] || after[i] !== before[i])
+  const short = entries.some((entry) => written.get(path.basename(entry.file))?.size !== entry.size)
+  const damaged = unpacked && (written.size !== unpacked.size ||
+    [...written].some(([name, digest]) => unpacked.get(name)?.sha256 !== digest.sha256))
+  if (!changed && !short && !damaged) return
   throw new MigrationFailure(
     "backup_mismatch",
-    `${store} changed while it was backed up, so the copy can't be trusted. Quit every other Kilo app, then try again.`,
+    changed || short
+      ? `${store} changed while it was backed up, so the copy can't be trusted. Quit every other Kilo app, then try again.`
+      : `The backup archive did not match the bytes read from ${store}.`,
   )
 }
 
@@ -307,7 +308,9 @@ type Copies = { files: Copy[]; links: Link[]; missing: string[] }
 async function copyAll(plain: readonly Source[], work: string, tick: (bytes: number) => void) {
   const copies: Copies = { files: [], links: [], missing: [] }
   for (const source of plain) {
-    const info = await lstat(source.from).catch(() => undefined)
+    const info = await lstat(source.from).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
     if (!info) {
       copies.missing.push(source.from)
       continue
@@ -404,6 +407,7 @@ export function complete(folder: string): Result | undefined {
 export function manifest(folder: string): Manifest | undefined {
   const text = (() => {
     try {
+      if (!lstatSync(folder).isDirectory() || !lstatSync(path.join(folder, manifestFile)).isFile()) return undefined
       return readFileSync(path.join(folder, manifestFile), "utf8")
     } catch {
       return undefined
@@ -411,7 +415,10 @@ export function manifest(folder: string): Manifest | undefined {
   })()
   if (text === undefined) return undefined
   const decoded = decodeManifest(text)
-  return decoded._tag === "Some" ? decoded.value : undefined
+  if (decoded._tag === "None") return undefined
+  const found = decoded.value
+  if (found.store.archive !== path.join("data", `${path.basename(found.store.path)}.tar.gz`)) return undefined
+  return found
 }
 
 function summary(folder: string, manifest: Manifest): Result {
@@ -424,7 +431,8 @@ function summary(folder: string, manifest: Manifest): Result {
 
 function archiveSize(folder: string, manifest: Manifest) {
   try {
-    return statSync(path.join(folder, manifest.store.archive)).size
+    if (!lstatSync(path.join(folder, "data")).isDirectory()) return 0
+    return lstatSync(path.join(folder, manifest.store.archive)).size
   } catch {
     return 0
   }
@@ -491,7 +499,7 @@ async function inspect(input: { readonly target: string; readonly store: string;
 
 /** The archive, when it is missing or doesn't unpack to the store files `backup.json` lists. */
 async function archiveDamage(target: string, found: Manifest) {
-  const unpacked = await MigrationTar.read(path.join(target, found.store.archive)).catch(
+  const unpacked = await copyPath(target, found.store.archive).then((file) => MigrationTar.read(file)).catch(
     (error: NodeJS.ErrnoException) => {
       if (transient.has(error.code ?? "")) throw error
       return undefined
@@ -504,11 +512,28 @@ async function archiveDamage(target: string, found: Manifest) {
   return whole ? [] : [found.store.archive]
 }
 
+/** A regular copy must survive deletion of the original. Only declared links may have a link leaf. */
+export async function copyPath(root: string, relative: string, link = false) {
+  const parts = relative.split(process.platform === "win32" ? /[\\/]/ : path.sep)
+  if (path.isAbsolute(relative) || parts.some((part) => !part || part === "." || part === ".." || path.parse(part).root))
+    throw new Error("Invalid backup path")
+  const leaf = parts.pop()!
+  let dir = root
+  for (const part of ["", ...parts]) {
+    dir = path.join(dir, part)
+    if (!(await lstat(dir)).isDirectory()) throw new Error("Redirected copy directory")
+  }
+  const file = path.join(dir, leaf)
+  const info = await lstat(file)
+  if (link ? !info.isSymbolicLink() : !info.isFile() || info.nlink !== 1) throw new Error("Not an independent copy")
+  return file
+}
+
 /** The copies and links that are missing or don't match `backup.json`. */
 async function copyDamage(target: string, found: Manifest) {
   const files = await Promise.all(
     found.files.map(async (file) => {
-      const hash = await sha256(path.join(target, file.path)).catch((error: NodeJS.ErrnoException) => {
+      const hash = await copyPath(target, file.path).then(sha256).catch((error: NodeJS.ErrnoException) => {
         if (transient.has(error.code ?? "")) throw error
         return undefined
       })
@@ -517,7 +542,7 @@ async function copyDamage(target: string, found: Manifest) {
   )
   const links = await Promise.all(
     found.links.map(async (link) => {
-      const pointed = await readlink(path.join(target, link.path)).catch(() => undefined)
+      const pointed = await copyPath(target, link.path, true).then((file) => readlink(file)).catch(() => undefined)
       return pointed === link.target ? [] : [link.path]
     }),
   )

@@ -3,10 +3,11 @@ import { afterEach, expect, test } from "bun:test"
 import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { copyFile, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { copyFile, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
+import { MigrationBackup } from "../src/migration/backup"
 import { MigrationCleanup } from "../src/migration/cleanup"
 import { MigrationRecord } from "../src/migration/record"
 import { cleanup, closeAll, day, now, sha256, v1Profile } from "./lib/v1-machine"
@@ -317,6 +318,26 @@ test("a move that isn't verified, failed or not confirmed removes nothing", asyn
   stopPending()
   expect(KiloDatabase.readInstall(pending.paths.data).kind).toBe("missing")
   expect(await files(pending)).toEqual(before)
+}, 60_000)
+
+test.skipIf(process.platform === "win32")("redirected copies cannot authorize deletion", async () => {
+  const profile = await v1Profile()
+  closeAll()
+  await waited(profile)
+  const target = migration(profile).backup!.path
+  const original = visibility(profile, "ses_recent")
+  const folder = path.join(target, "data", "storage", "session-visibility")
+  await rm(folder, { recursive: true })
+  await symlink(path.dirname(original), folder)
+  const v2 = path.join(profile.paths.state, "sandbox", "preference", `${sha256(profile.work)}.json`)
+  await rm(v2)
+  await symlink(preference(profile), v2)
+  await expect(MigrationBackup.copyPath(target, path.relative(target, original))).rejects.toThrow()
+  expect(await MigrationBackup.check({ target, store: profile.store })).toMatchObject({ case: "damaged" })
+  await serverStart(profile)
+  expect(existsSync(original)).toBe(true)
+  expect(existsSync(preference(profile))).toBe(true)
+  expect(kept(migration(profile).report!, "sandbox-settings")).toContainEqual(["differs_from_v2", 1])
 }, 60_000)
 
 test("a file v2 holds differently, or the backup doesn't hold, stays", async () => {
