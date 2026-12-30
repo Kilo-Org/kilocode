@@ -25,6 +25,7 @@
   <!-- packages/kilo-vscode/webview-ui/src/components/profile/ProfileView.tsx -->
 - <https://app.kilo.ai/profile>
   <!-- packages/kilo-vscode/webview-ui/src/components/profile/ProfileView.tsx -->
+  <!-- packages/opencode/src/kilocode/provider/static-key.ts -->
 - <https://app.kilo.ai/tui.json>
   <!-- packages/opencode/src/config/tui-migrate.ts -->
 - <https://app.kilo.ai/usage>

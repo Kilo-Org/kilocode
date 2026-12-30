@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { ClientContextResult } from "@kilocode/kilo-gateway"
-import { formatAccountStatus, readAccountStatus } from "../../../src/kilocode/account/status"
+import { formatAccountStatus, formatKeyStatus, readAccountStatus } from "../../../src/kilocode/account/status"
 import { AccountError, type Grant } from "../../../src/kilocode/account/uts"
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111"
@@ -360,5 +360,37 @@ describe("readAccountStatus", () => {
         signal: cancel.signal,
       }),
     ).rejects.toThrow("cancelled")
+  })
+})
+
+describe("formatKeyStatus", () => {
+  const PAT = "kilo_pat_SECRETsecretSECRETKW4w"
+
+  test("names the key, masked, with its kind", () => {
+    expect(
+      formatKeyStatus({
+        kind: "key",
+        value: PAT,
+        type: "personal access token",
+        base: "https://ai-gateway.kilo.ai/api/v1",
+      }),
+    ).toBe("Using: Kilo API key from KILO_API_KEY (kilo_pat_…KW4w, personal access token)")
+  })
+
+  test("names the custom endpoint host for a proxy", () => {
+    expect(formatKeyStatus({ kind: "proxy", value: "placeholder-123", base: "http://127.0.0.1:8787/api/v1" })).toBe(
+      "Using: KILO_API_KEY with a custom Kilo endpoint (127.0.0.1:8787)",
+    )
+  })
+
+  test("marks a signed-in account as not in use", () => {
+    expect(
+      formatKeyStatus(
+        { kind: "key", value: PAT, type: "bot key", base: "https://ai-gateway.kilo.ai/api/v1" },
+        "user@example.invalid",
+      ),
+    ).toBe(
+      "Using: Kilo API key from KILO_API_KEY (kilo_pat_…KW4w, bot key)\nNot in use: signed-in account user@example.invalid (KILO_API_KEY takes precedence)",
+    )
   })
 })

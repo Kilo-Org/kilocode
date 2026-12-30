@@ -1,0 +1,390 @@
+import { afterEach, expect, spyOn } from "bun:test"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { Database } from "@opencode-ai/core/database/database"
+import { Flag } from "@opencode-ai/core/flag/flag"
+import { ModelV2 } from "@opencode-ai/core/model"
+import { ProviderV2 } from "@opencode-ai/core/provider"
+import { Effect, Layer } from "effect"
+import { z } from "zod"
+import { Auth } from "../../src/auth"
+import { Config } from "../../src/config/config"
+import { serveAccount } from "../../src/kilocode/account/serve"
+import { invalidateCatalog } from "../../src/kilocode/provider/uts-gateway"
+import * as Log from "@opencode-ai/core/util/log"
+import { Provider } from "../../src/provider/provider"
+import { Server } from "../../src/server/server"
+import { Storage } from "../../src/storage/storage"
+import { disposeAllInstances, TestInstance } from "../fixture/fixture"
+import { resetDatabase } from "../fixture/db"
+import { testEffectShared } from "../lib/effect"
+
+const it = testEffectShared(
+  Layer.mergeAll(
+    AppNodeBuilder.build(Provider.node),
+    AppNodeBuilder.build(Database.node),
+    AppNodeBuilder.build(Storage.node),
+    AppNodeBuilder.build(Auth.node),
+    AppNodeBuilder.build(Config.node),
+  ),
+)
+
+const PAT = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+const MASKED = "kilo_pat_…KW4w"
+const ProviderPayload = z.object({
+  all: z.array(z.object({ id: z.string(), models: z.record(z.string(), z.unknown()) })),
+  connected: z.array(z.string()),
+  failed: z.array(z.string()),
+})
+const SessionPayload = z.object({ id: z.string() })
+
+type Hit = { path: string; auth: string | null; org: string | null }
+
+const MODELS = {
+  data: [
+    {
+      id: "kilo-auto/free",
+      name: "Auto Free",
+      context_length: 128_000,
+      max_completion_tokens: 4096,
+      supported_parameters: ["tools"],
+      pricing: { prompt: "0", completion: "0" },
+      isFree: true,
+    },
+  ],
+}
+
+const STREAM = [
+  'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"kilo-auto/free","choices":[{"index":0,"delta":{"role":"assistant","content":"pong from key"},"finish_reason":null}]}\n\n',
+  'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"kilo-auto/free","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":3,"total_tokens":6}}\n\n',
+  "data: [DONE]\n\n",
+].join("")
+
+/** A local stand-in for the Kilo gateway: records every request and answers by path. */
+function gateway(hits: Hit[], answer: (path: string) => Response | undefined = () => undefined) {
+  return Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname
+          hits.push({
+            path,
+            auth: req.headers.get("authorization"),
+            org: req.headers.get("x-kilocode-organizationid"),
+          })
+          const custom = answer(path)
+          if (custom) return custom
+          if (path.endsWith("/models")) return Response.json(MODELS)
+          if (path.endsWith("/chat/completions"))
+            return new Response(STREAM, { headers: { "content-type": "text/event-stream" } })
+          return new Response(null, { status: 404 })
+        },
+      }),
+    ),
+    (server) => Effect.promise(() => server.stop(true)),
+  )
+}
+
+const KEYS = [
+  "KILO_API_KEY",
+  "KILO_AI_GATEWAY_URL",
+  "KILO_API_URL",
+  "KILO_CLI_UTS_ENVIRONMENT",
+  "KILO_CLI_UTS_DEV_GATEWAY",
+  "KILO_ORG_ID",
+] as const
+
+function env(values: Partial<Record<(typeof KEYS)[number], string>>) {
+  return Effect.acquireRelease(
+    Effect.sync(() => {
+      const prior = {
+        flag: Flag.KILO_DISABLE_MODELS_FETCH,
+        env: Object.fromEntries(KEYS.map((k) => [k, process.env[k]])),
+      }
+      for (const key of KEYS) {
+        const value = values[key]
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      Flag.KILO_DISABLE_MODELS_FETCH = true
+      invalidateCatalog()
+      return prior
+    }),
+    (prior) =>
+      Effect.sync(() => {
+        invalidateCatalog()
+        for (const key of KEYS) {
+          const value = prior.env[key]
+          if (value === undefined) delete process.env[key]
+          else process.env[key] = value
+        }
+        Flag.KILO_DISABLE_MODELS_FETCH = prior.flag
+      }),
+  )
+}
+
+/** The official-URL path, pointed at the loopback development gateway the CLI already supports. */
+function official(url: string, key: string, extra: Partial<Record<(typeof KEYS)[number], string>> = {}) {
+  return env({
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", url).href,
+    KILO_API_KEY: key,
+    ...extra,
+  })
+}
+
+function request(path: string, dir: string, init?: RequestInit) {
+  return Effect.promise(async () => {
+    const headers = new Headers(init?.headers)
+    headers.set("x-kilo-directory", dir)
+    const res = await Server.Default().app.request(path, { ...init, headers })
+    const text = await res.text()
+    return { status: res.status, text, body: JSON.parse(text) as unknown }
+  })
+}
+
+function prompt(dir: string, text: string) {
+  return Effect.gen(function* () {
+    const created = yield* request("/session", dir, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    })
+    const sid = SessionPayload.parse(created.body).id
+    return yield* request(`/session/${sid}/message`, dir, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: { providerID: "kilo", modelID: "kilo-auto/free" },
+        parts: [{ type: "text", text }],
+      }),
+    })
+  })
+}
+
+afterEach(async () => {
+  invalidateCatalog()
+  await disposeAllInstances()
+  await resetDatabase()
+})
+
+const cfg = { config: { formatter: false, lsp: false } }
+
+it.instance(
+  "a personal access token serves the catalog and a turn with the key as bearer, without the managed login",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const hits: Hit[] = []
+      const server = yield* gateway(hits)
+      yield* official(server.url.href, PAT)
+      // The managed account state is not consulted for the kilo provider while a key is set (call-through spy).
+      const read = yield* Effect.acquireRelease(
+        Effect.sync(() => spyOn(serveAccount, "read")),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      )
+
+      const res = yield* request("/provider", dir)
+      const payload = ProviderPayload.parse(res.body)
+      expect(payload.connected).toContain("kilo")
+      expect(Object.keys(payload.all.find((item) => item.id === "kilo")?.models ?? {})).toEqual(["kilo-auto/free"])
+
+      const reply = yield* prompt(dir, "say pong")
+      expect(reply.status).toBe(200)
+      expect(reply.text).toContain("pong from key")
+      expect(hits.map((hit) => hit.path)).toEqual(["/api/v1/models", "/api/v1/chat/completions"])
+      for (const hit of hits) expect(hit.auth).toBe(`Bearer ${PAT}`)
+      expect(read).not.toHaveBeenCalled()
+    }),
+  cfg,
+)
+
+it.instance(
+  "KILO_ORG_ID is passed through with a key",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const hits: Hit[] = []
+      const server = yield* gateway(hits)
+      const org = crypto.randomUUID()
+      yield* official(server.url.href, "kilo_bot_SECRETsecretSECRETsecretZZ9z", { KILO_ORG_ID: org })
+      const reply = yield* prompt(dir, "say pong")
+      expect(reply.text).toContain("pong from key")
+      expect(hits.map((hit) => hit.org)).toEqual([org, org])
+    }),
+  cfg,
+)
+
+it.instance(
+  "a legacy key is refused before any request, with the legacy message",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const server = yield* gateway(hits)
+      yield* official(server.url.href, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl")
+      const err = yield* Provider.use.getModel(ProviderV2.ID.kilo, ModelV2.ID.make("kilo-auto/free")).pipe(Effect.flip)
+      expect(err.message).toContain("KILO_API_KEY holds a legacy Kilo API key")
+      expect(err.message).toContain("https://app.kilo.ai/profile")
+      expect(hits).toEqual([])
+    }),
+  cfg,
+)
+
+it.instance(
+  "a value that is not a Kilo key is refused on official URLs before any request",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const server = yield* gateway(hits)
+      yield* official(server.url.href, "sk-not-a-kilo-key-1234")
+      const err = yield* Provider.use.getModel(ProviderV2.ID.kilo, ModelV2.ID.make("kilo-auto/free")).pipe(Effect.flip)
+      expect(err.message).toContain("KILO_API_KEY is not a Kilo personal access token")
+      expect(hits).toEqual([])
+    }),
+  cfg,
+)
+
+for (const status of [401, 403]) {
+  it.instance(
+    `a ${status} on the catalog reports the rejection with the server's reason and never falls back`,
+    () =>
+      Effect.gen(function* () {
+        const hits: Hit[] = []
+        const server = yield* gateway(hits, () => Response.json({ error: "invalid_token", success: false }, { status }))
+        yield* official(server.url.href, PAT)
+        const err = yield* Provider.use
+          .getModel(ProviderV2.ID.kilo, ModelV2.ID.make("kilo-auto/free"))
+          .pipe(Effect.flip)
+        expect(err.message).toContain(`Kilo API key from KILO_API_KEY (${MASKED}) was rejected: invalid_token.`)
+        expect(err.message).not.toContain(PAT)
+        expect(hits.every((hit) => hit.auth === `Bearer ${PAT}`)).toBe(true)
+      }),
+    cfg,
+  )
+}
+
+it.instance(
+  "a rejection on inference surfaces as the session error with the masked key",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const hits: Hit[] = []
+      const server = yield* gateway(hits, (path) =>
+        path.endsWith("/chat/completions")
+          ? Response.json({ error: { code: "INVALID_TOKEN", message: "Token has been revoked" } }, { status: 401 })
+          : undefined,
+      )
+      yield* official(server.url.href, PAT)
+      const reply = yield* prompt(dir, "say pong")
+      expect(reply.text).toContain(`Kilo API key from KILO_API_KEY (${MASKED}) was rejected: Token has been revoked.`)
+      expect(reply.text).not.toContain(PAT)
+    }),
+  cfg,
+)
+
+it.instance(
+  "an overridden gateway URL receives any key unchanged",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const hits: Hit[] = []
+      const server = yield* gateway(hits)
+      yield* env({ KILO_AI_GATEWAY_URL: new URL("/api/v1", server.url).href, KILO_API_KEY: "placeholder-123" })
+      const reply = yield* prompt(dir, "say pong")
+      expect(reply.text).toContain("pong from key")
+      expect(hits.map((hit) => hit.path)).toEqual(["/api/v1/models", "/api/v1/chat/completions"])
+      for (const hit of hits) expect(hit.auth).toBe("Bearer placeholder-123")
+    }),
+  cfg,
+)
+
+it.instance(
+  "a changed key refetches the catalog under the new key",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const hits: Hit[] = []
+      const server = yield* gateway(hits)
+      yield* official(server.url.href, PAT)
+      yield* request("/provider", dir)
+      process.env.KILO_API_KEY = "kilo_pat_OTHERotherOTHERotherAAAA"
+      yield* request("/provider", dir)
+      expect(hits.map((hit) => hit.auth)).toEqual([`Bearer ${PAT}`, "Bearer kilo_pat_OTHERotherOTHERotherAAAA"])
+    }),
+  cfg,
+)
+
+it.instance(
+  "the full key never appears in logs across the catalog and inference paths",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const lines: string[] = []
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+            lines.push(String(chunk))
+            return true
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      )
+      yield* Effect.acquireRelease(
+        Effect.promise(() => Log.init({ print: true, level: "DEBUG" })),
+        () => Effect.promise(() => Log.init({ print: false })),
+      )
+      const hits: Hit[] = []
+      const server = yield* gateway(hits, (path) =>
+        path.endsWith("/chat/completions")
+          ? Response.json({ error: "invalid_token", success: false }, { status: 401 })
+          : undefined,
+      )
+      yield* official(server.url.href, PAT)
+      const reply = yield* prompt(dir, "say pong")
+      expect(lines.length).toBeGreaterThan(0)
+      expect(lines.join("")).not.toContain(PAT)
+      expect(reply.text).not.toContain(PAT)
+    }),
+  cfg,
+)
+
+it.instance(
+  "a non-Kilo provider falls back to kilo-auto/small only while a key is set",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const small = {
+        id: "kilo-auto/small",
+        name: "Auto Small",
+        context_length: 128_000,
+        max_completion_tokens: 4096,
+        supported_parameters: ["tools"],
+      }
+      const server = yield* gateway(hits, (path) =>
+        path.endsWith("/models") ? Response.json({ data: [...MODELS.data, small] }) : undefined,
+      )
+      yield* official(server.url.href, PAT)
+      const keyed = yield* Provider.use.getSmallModel(ProviderV2.ID.make("local-byok"))
+      expect(keyed ? `${keyed.providerID}/${keyed.id}` : undefined).toBe("kilo/kilo-auto/small")
+
+      delete process.env.KILO_API_KEY
+      invalidateCatalog()
+      hits.length = 0
+      expect(yield* Provider.use.getSmallModel(ProviderV2.ID.make("local-byok"))).toBeUndefined()
+      expect(hits).toEqual([])
+    }),
+  {
+    config: {
+      formatter: false,
+      lsp: false,
+      provider: {
+        "local-byok": {
+          npm: "@ai-sdk/openai-compatible",
+          options: { apiKey: "local-key" },
+          models: { custom: { name: "Custom", limit: { context: 32_000, output: 4096 } } },
+        },
+      },
+    },
+  },
+)

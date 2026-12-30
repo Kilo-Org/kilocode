@@ -26,6 +26,7 @@ import {
   vertexEndpointDerived,
 } from "@opencode-ai/core/kilocode/provider-endpoint"
 import type { Provider } from "@/provider/provider"
+import { resolveKey } from "./static-key"
 
 /** Default timeout (ms) for provider HTTP requests (connection phase). */
 export const REQUEST_TIMEOUT_MS = 300_000 // 5 minutes
@@ -323,15 +324,16 @@ export function kiloSmallModelPriority(providerID: string): string[] | undefined
 }
 
 /**
- * Kilo credentials come only from the managed account. No environment variable, stored auth entry or provider
- * config key is treated as a Kilo credential.
+ * Whether a non-Kilo small-model lookup may fall back to Kilo without contacting the gateway first. Only
+ * `KILO_API_KEY` counts (see static-key.ts); stored auth entries and provider config keys are not Kilo credentials.
  */
 export function hasKiloCredentials(
   _cfg: { provider?: Record<string, { options?: { apiKey?: string } } | null> },
   _auth: unknown,
   _env: Record<string, string | undefined>,
 ) {
-  return false
+  const key = resolveKey().kind
+  return key === "key" || key === "proxy"
 }
 
 // ---------------------------------------------------------------------------

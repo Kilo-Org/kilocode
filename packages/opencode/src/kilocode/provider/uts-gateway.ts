@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { createManagedKilo, fetchKiloModels, type KiloModelsResult } from "@kilocode/kilo-gateway"
+import {
+  createManagedKilo,
+  fetchKiloModels,
+  HEADER_ORGANIZATIONID,
+  type KiloModelsResult,
+} from "@kilocode/kilo-gateway"
 import { Provider as CatalogProvider } from "@opencode-ai/core/models-dev"
 import { APICallError } from "ai"
 import { Option, Schema } from "effect"
@@ -22,6 +27,7 @@ import { serveAccount, type AccountRead } from "../account/serve"
 import { resolveScope, type ScopeProvider } from "./catalog"
 import { retryable } from "./catalog-recovery"
 import { buildTimeoutSignal, requestTimeout, wrapFirstByte } from "./provider"
+import { messages as keyMessages, refusal, resolveKey, type Resolved } from "./static-key"
 
 const CATALOG_TTL_MS = 60_000
 // While the Gateway is failing, the last valid catalog keeps serving and a refresh retries on this interval.
@@ -62,7 +68,8 @@ type CatalogResult =
   | { status: "unavailable"; message: string; failure?: CatalogFailure }
 type Entry = { key: string; expires: number; retry?: number; pending: Promise<CatalogResult | undefined> }
 type Identity = { subject: string; organization: string | null }
-type Provenance = { kind: "managed"; stamp: string } | { kind: "anonymous" }
+type Provenance = { kind: "managed"; stamp: string } | { kind: "anonymous" } | { kind: "static"; stamp: string }
+type Keyed = Extract<Resolved, { kind: "key" | "proxy" }>
 let catalog: Entry | undefined
 let timer: NodeJS.Timeout | undefined
 // The last valid catalog and the account and organization it belongs to.
@@ -133,7 +140,10 @@ function snapshot(identity: Identity) {
   const key = createHash("sha256")
     .update(JSON.stringify([env, identity.subject, identity.organization]))
     .digest("base64url")
-  return { root, file: fileCredentials(root, { name: (_env, name) => name + ".json", max: MAX_CATALOG_BYTES })(env, key) }
+  return {
+    root,
+    file: fileCredentials(root, { name: (_env, name) => name + ".json", max: MAX_CATALOG_BYTES })(env, key),
+  }
 }
 
 async function saveSnapshot(identity: Identity, models: Provider["models"], entry: Entry) {
@@ -373,7 +383,81 @@ function anonymous(provider?: ScopeProvider): Promise<CatalogResult | undefined>
   return pending
 }
 
+// The stamp of a catalog fetched with KILO_API_KEY; it names the key by hash, never by value.
+function keyStamp(key: Keyed) {
+  return (
+    "static:" +
+    createHash("sha256")
+      .update(JSON.stringify([key.base, key.value]))
+      .digest("base64url")
+  )
+}
+
+// A refusal body that is not JSON carries no reason.
+function parsed(body: string) {
+  return Option.isSome(parseJson(body)) ? refusal(body) : undefined
+}
+
+function keyHeaders(key: Keyed, input?: HeadersInit) {
+  const headers = new Headers(input)
+  headers.set("authorization", `Bearer ${key.value}`)
+  if (process.env.KILO_ORG_ID) headers.set(HEADER_ORGANIZATIONID, process.env.KILO_ORG_ID)
+  return headers
+}
+
+/** The catalog for a run authenticated by KILO_API_KEY. No managed account state is read, and nothing falls back. */
+function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
+  previous = undefined
+  anon = undefined
+  const stamp = keyStamp(key)
+  const entryKey = stamp + "\n" + (process.env.KILO_ORG_ID ?? "")
+  if (catalog?.key === entryKey && catalog.expires > Date.now()) return catalog.pending
+  const entry: Entry = { key: entryKey, expires: Date.now() + CATALOG_TTL_MS, pending: Promise.resolve(undefined) }
+  const refused = { reason: undefined as string | undefined }
+  const pending = fetchKiloModels({
+    managed: {
+      baseURL: key.base,
+      fetch: async (url, init) => {
+        const res = await fetch(url, { ...init, headers: keyHeaders(key, init.headers), redirect: "error" })
+        const body = await res.text()
+        if (res.status === 401 || res.status === 403) refused.reason = parsed(body)
+        return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
+      },
+    },
+  }).then(
+    (result): CatalogResult | undefined => {
+      if (catalog !== entry) return undefined
+      if (!result.error) return { status: "managed", stamp, models: result.models }
+      entry.retry = result.error.retryAfter
+      return {
+        status: "unavailable",
+        message:
+          result.error.kind === "unauthorized"
+            ? keyMessages.rejected(key.value, refused.reason)
+            : "The Kilo model catalog is unavailable.",
+        failure: failure(result.error),
+      }
+    },
+    (error: unknown): CatalogResult | undefined => {
+      if (catalog !== entry) return undefined
+      return { status: "unavailable", message: "The Kilo model catalog is unavailable.", failure: reason(error) }
+    },
+  )
+  entry.pending = pending
+  clearTimer()
+  catalog = entry
+  schedule(entry)
+  return pending
+}
+
 export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResult | undefined> {
+  // KILO_API_KEY, when set, is the only credential for the kilo provider.
+  const env = resolveKey()
+  if (env.kind === "legacy" || env.kind === "invalid") {
+    invalidateCatalog()
+    return { status: "unavailable", message: keyMessages[env.kind], failure: { kind: "unauthenticated" } }
+  }
+  if (env.kind !== "none") return keyCatalog(env)
   const { state } = await serveAccount.read()
   if (state.state === "signed_out") {
     const restricted = orgRequired(provider)
@@ -468,6 +552,10 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
 }
 
 export function recordModel(model: Model, version: string) {
+  if (version.startsWith("static:")) {
+    provenance.set(model, { kind: "static", stamp: version })
+    return
+  }
   provenance.set(model, { kind: "managed", stamp: version })
 }
 
@@ -478,7 +566,7 @@ export function recordAnonymous(model: Model) {
 /** The verified account projection a catalog model was recorded under, if any. */
 export function modelVersion(model: Model) {
   const item = provenance.get(model)
-  return item?.kind === "managed" ? item.stamp : undefined
+  return item?.kind === "managed" || item?.kind === "static" ? item.stamp : undefined
 }
 
 export function isAnonymous(model: object) {
@@ -498,7 +586,9 @@ function pinned(url: string, base: string) {
 export function languageModel(model: Model, denyTraining: boolean, options: Record<string, unknown> = model.options) {
   const source = provenance.get(model)
   if (source === undefined) throw new Error("Select a Kilo model from the active Kilo catalog.")
-  const base = gatewayBase()
+  const key = source.kind === "static" ? resolveKey() : undefined
+  const keyed = key?.kind === "key" || key?.kind === "proxy" ? key : undefined
+  const base = keyed?.base ?? gatewayBase()
   const gateway = createManagedKilo({
     baseURL: base,
     dataCollection:
@@ -520,6 +610,46 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
       )
       const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals)
       const guarded = () => timeout.signal?.aborted === true || firstByte?.signal.aborted === true
+      if (source.kind === "static") {
+        const fail = (message: string, status?: number) => {
+          timeout.clear()
+          return new APICallError({
+            message,
+            url: req.url,
+            requestBodyValues: undefined,
+            statusCode: status,
+            isRetryable: false,
+          })
+        }
+        // The key that built this catalog must still be the one in the environment.
+        if (!keyed || keyStamp(keyed) !== source.stamp)
+          throw fail("KILO_API_KEY changed since this model was selected. Select the model again.")
+        if (!pinned(req.url, base)) throw fail("Kilo Gateway request targeted an unexpected endpoint.")
+        try {
+          const init: RequestInit & { duplex?: "half"; timeout?: false } = {
+            method: req.method,
+            body: req.body,
+            headers: keyHeaders(keyed, req.headers),
+            redirect: "error",
+            signal,
+            timeout: false,
+            ...(req.body ? { duplex: "half" } : {}),
+          }
+          const response = await fetch(req.url, init)
+          timeout.clear()
+          if (response.status === 401 || response.status === 403) {
+            const reason = parsed(await response.text())
+            throw fail(keyMessages.rejected(keyed.value, reason), response.status)
+          }
+          const remaining = deadline === undefined ? undefined : deadline - Date.now()
+          return remaining !== undefined && firstByte
+            ? wrapFirstByte(response, Math.max(remaining, 1), firstByte)
+            : response
+        } catch (cause) {
+          timeout.clear()
+          throw cause
+        }
+      }
       if (source.kind === "anonymous") {
         if (!pinned(req.url, base)) {
           timeout.clear()
@@ -612,7 +742,9 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
         })
         timeout.clear()
         const remaining = deadline === undefined ? undefined : deadline - Date.now()
-        return remaining !== undefined && firstByte ? wrapFirstByte(response, Math.max(remaining, 1), firstByte) : response
+        return remaining !== undefined && firstByte
+          ? wrapFirstByte(response, Math.max(remaining, 1), firstByte)
+          : response
       } catch (cause) {
         timeout.clear()
         if (req.signal.aborted || guarded()) throw cause

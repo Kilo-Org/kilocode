@@ -111,8 +111,22 @@ describe("signed-out copy", () => {
   it("gives `kilo run` a one-line message that names the login command", () => {
     const error = makeAPIError({ statusCode: 401, responseBody: SIGNED_OUT })
     expect(kiloErrorLine(error)).toBe(
-      "You've been signed out of Kilo. Run `kilo auth login` to connect to Kilo Gateway.",
+      "You've been signed out of Kilo. Run `kilo account login` to connect to Kilo Gateway.",
     )
+  })
+
+  it("names KILO_API_KEY, masked, when a key is active and the gateway rejects it", () => {
+    const prior = process.env.KILO_API_KEY
+    process.env.KILO_API_KEY = "kilo_pat_SECRETsecretSECRETKW4w"
+    try {
+      const line = kiloErrorLine(makeAPIError({ statusCode: 401, responseBody: SIGNED_OUT }))
+      expect(line).toBe(
+        "Kilo API key from KILO_API_KEY (kilo_pat_…KW4w) was rejected: Your authentication token is invalid. Please sign in again. Create a new token at https://app.kilo.ai/profile and set KILO_API_KEY, or unset KILO_API_KEY to use your signed-in Kilo account (kilo account login).",
+      )
+    } finally {
+      if (prior === undefined) delete process.env.KILO_API_KEY
+      else process.env.KILO_API_KEY = prior
+    }
   })
 
   it("leaves errors without a Kilo code to the caller", () => {

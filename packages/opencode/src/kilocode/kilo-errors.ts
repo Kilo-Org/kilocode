@@ -1,5 +1,6 @@
 import type { NamedError } from "@opencode-ai/core/util/error"
 import { isRecord } from "@/util/record"
+import { messages, refusal, resolveKey } from "./provider/static-key"
 
 export const KILO_ERROR_CODES = {
   PAID_MODEL_AUTH_REQUIRED: "PAID_MODEL_AUTH_REQUIRED",
@@ -72,7 +73,11 @@ export function showKiloErrorToast(
 export function kiloErrorLine(error: ReturnType<NamedError["toObject"]>): string | undefined {
   const code = parseKiloErrorCode(error)
   if (!code) return undefined
-  return `${kiloErrorTitle(code)}. Run \`kilo auth login\` to connect to Kilo Gateway.`
+  const key = resolveKey()
+  if (code === KILO_ERROR_CODES.INVALID_TOKEN && (key.kind === "key" || key.kind === "proxy"))
+    // parseKiloErrorCode found a code, so the body is JSON.
+    return messages.rejected(key.value, isRecord(error.data) ? refusal(String(error.data.responseBody)) : undefined)
+  return `${kiloErrorTitle(code)}. Run \`kilo account login\` to connect to Kilo Gateway.`
 }
 
 /**

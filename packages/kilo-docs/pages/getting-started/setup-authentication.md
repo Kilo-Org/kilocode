@@ -179,6 +179,29 @@ Organization bot keys (`kilo_bot_...`) are inference-only keys for shared organi
 
 Bot keys are scoped to `kilo-gateway:inference` and can be revoked individually. An organization can have up to 100 active bot keys. Keys bill to the organization under the Service Account's daily and monthly spend limits, which block further paid inference requests when exceeded without suspending the Service Account. Because keys belong to the Service Account, they keep working if the admin who created them leaves the organization. See [Organization Service Accounts](/docs/gateway/oauth#organization-service-accounts).
 
+### Use a Kilo API key with the CLI
+
+Set `KILO_API_KEY` to run the Kilo CLI without `kilo account login`, for example in scripts, tools, and behind a credential proxy:
+
+```bash
+KILO_API_KEY=kilo_pat_... kilo run -m kilo/kilo-auto/free "say hello"
+```
+
+- Use a personal access token for your own scripts and tools.
+- Use an organization bot key for automation the organization owns.
+- In CI, prefer [workload OIDC token exchange](/docs/collaborate/teams/service-accounts#workload-oidc-token-exchange) with a Service Account. Use a key only if you must.
+
+When `KILO_API_KEY` is set, it is the only Kilo credential the CLI uses, even if you are also signed in. If the key is rejected, the run fails with the reason; it does not fall back to your signed-in account. Unset `KILO_API_KEY` to use your account again. A key run uses the Kilo Gateway model catalog and inference only; organization policy, session sync, and Cloud Agents need a signed-in account.
+
+On Kilo's own URLs the CLI accepts only `kilo_pat_...` and `kilo_bot_...` values and refuses a legacy API key before sending any request. When `KILO_AI_GATEWAY_URL` or `KILO_API_URL` points to another host, such as a credential proxy, the CLI sends `KILO_API_KEY` to it unchanged and the proxy decides.
+
+Run `kilo account status` to see which credential is active. The key is always shown masked:
+
+```
+Using: Kilo API key from KILO_API_KEY (kilo_pat_…KW4w, personal access token)
+Not in use: signed-in account you@example.com (KILO_API_KEY takes precedence)
+```
+
 ### Legacy API key
 
 {% callout type="warning" title="Legacy API key" %}
