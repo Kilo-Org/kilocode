@@ -131,7 +131,7 @@ test("--sessions takes all, none, a duration or a past date, as the session choi
   expect(MigrateChoice.sessions("2w", NOW)).toEqual({ kind: "since", since: "2026-11-30T12:00:00.000Z" })
   expect(MigrateChoice.sessions("36h", NOW)).toEqual({ kind: "since", since: "2026-12-13T00:00:00.000Z" })
   expect(MigrateChoice.sessions("2026-10-27", NOW)).toEqual({ kind: "since", since: "2026-10-27T00:00:00.000Z" })
-  for (const value of ["", "14", "0d", "14x", "yesterday", "2027-01-01", "2026-13-45"])
+  for (const value of ["", "14", "0d", "14x", "200000w", "100000000w", "yesterday", "2027-01-01", "2026-13-45"])
     expect(MigrateChoice.sessions(value, NOW)).toBeUndefined()
   expect(MigrateFlow.parse({ sessions: "soon", yes: true }, NOW)).toEqual({
     error: MigrateCopy.text("cli.migrate.invalidPeriod", { value: "soon" }),
