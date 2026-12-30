@@ -106,3 +106,29 @@ describe("session.listGlobal", () => {
     { git: true },
   )
 })
+
+describe("session.list", () => {
+  it.instance(
+    "excludes archived sessions when archived is false",
+    () =>
+      Effect.gen(function* () {
+        const visible = yield* withSession({ title: "visible-session" })
+        const archived = yield* withSession({ title: "archived-session" })
+
+        yield* SessionNs.Service.use((session) => session.setArchived({ sessionID: archived.id, time: Date.now() }))
+
+        const sessions = yield* SessionNs.Service.use((session) => session.list({ limit: 200, archived: false }))
+        const ids = sessions.map((session) => session.id)
+
+        expect(ids).toContain(visible.id)
+        expect(ids).not.toContain(archived.id)
+
+        // Unset keeps the historical behavior for existing callers.
+        const allSessions = yield* SessionNs.Service.use((session) => session.list({ limit: 200 }))
+        const allIds = allSessions.map((session) => session.id)
+
+        expect(allIds).toContain(archived.id)
+      }),
+    { git: true },
+  )
+})

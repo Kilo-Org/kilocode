@@ -103,7 +103,7 @@ export const SessionListCommand = effectCmd({
     // kilocode_change start
     const sessions = args.all
       ? yield* Session.Service.use((svc) => svc.listGlobal({ roots: true, limit: args.maxCount, search: args.search }))
-      : yield* Session.Service.use((svc) => svc.list({ roots: true, limit: args.maxCount, search: args.search }))
+      : yield* Session.Service.use((svc) => svc.list({ roots: true, limit: args.maxCount, search: args.search, archived: false }))
     // kilocode_change end
 
     if (sessions.length === 0) return
