@@ -39,7 +39,7 @@ describe("desktop quickstart documentation", () => {
   it("documents the composer footer usage summary and popover", () => {
     const paragraph = composerFooterParagraph()
     expect(paragraph).toContain("circular context meter with the used percentage")
-    expect(paragraph).toContain("hidden when the context window is unknown")
+    expect(paragraph).toContain("shows **Unknown** instead of a percentage when the context window is unknown")
     expect(paragraph).toContain("warning styling above 85% full")
     expect(paragraph).toContain("session input and output token totals")
     expect(paragraph).toContain("session cost in USD")

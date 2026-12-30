@@ -117,7 +117,7 @@ The controls around the input let you:
 
 Below the input, an open chat shows where its changes go: **Local** or the name of its worktree. You choose this when you [start the session](#start-a-session).
 
-After a chat has run, the footer also shows a circular context meter with the used percentage, session input and output token totals, and the session cost in USD. The meter is hidden when the context window is unknown and uses warning styling above 85% full. Selecting the meter opens a popover with the used and total context (or **Unknown**), a progress bar, a **Token usage** breakdown (**Input**, **Output**, **Reasoning**, **Cache read**, **Cache write**), session and last-turn cost, and per-model cost shares with input and output tokens and cost. A new chat shows no usage before its first message.
+After a chat has run, the footer also shows a circular context meter with the used percentage, session input and output token totals, and the session cost in USD. The meter shows **Unknown** instead of a percentage when the context window is unknown and uses warning styling above 85% full. Selecting the meter opens a popover with the used and total context (or **Unknown**), a progress bar, a **Token usage** breakdown (**Input**, **Output**, **Reasoning**, **Cache read**, **Cache write**), session and last-turn cost, and per-model cost shares with input and output tokens and cost. A new chat shows no usage before its first message.
 
 ### Send your first message
 
