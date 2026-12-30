@@ -42,7 +42,7 @@ export function renderGutter(
  */
 function failureMessage(failure: ProviderFailure): string {
   // Signing in cannot help while KILO_API_KEY takes precedence.
-  if (failure.credential === "key") return "KILO_API_KEY not accepted — check or unset it"
+  if (failure.credential === "key") return "KILO_API_KEY not accepted — check it"
   switch (failure.kind) {
     case "unauthorized":
       return `Credentials rejected${failure.status ? ` (HTTP ${failure.status})` : ""} — sign in again`

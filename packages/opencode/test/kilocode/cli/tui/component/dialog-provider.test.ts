@@ -33,7 +33,7 @@ describe("failedDescription", () => {
       { providerID: "kilo", kind: "unauthenticated" as const, credential: "key" as const },
       { providerID: "kilo", kind: "unauthorized" as const, status: 401, credential: "key" as const },
     ]) {
-      expect(failedDescription("kilo", ["kilo"], [failure])).toBe("(KILO_API_KEY not accepted — check or unset it)")
+      expect(failedDescription("kilo", ["kilo"], [failure])).toBe("(KILO_API_KEY not accepted — check it)")
     }
   })
 
