@@ -1,8 +1,8 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
 import { lstat, rm } from "node:fs/promises"
-import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { homeDir } from "@opencode-ai/core/kilocode/global"
 import { defaultOrganizationId, type ClientContextResult } from "@kilocode/kilo-gateway"
 import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import { AccountContextError } from "../permission/account-context-wire"
@@ -33,10 +33,20 @@ import { windowsLocalAppData } from "./windows-shell"
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
 export type LogoutOutcome = "signed_out" | "local_reset"
 
+function windowsDataRoot(value: string | undefined) {
+  if (!value) return
+  const normalized = win32.normalize(value)
+  if (!/^[A-Z]:\\/i.test(normalized)) return
+  const rest = normalized.slice(3).replace(/\\+$/, "")
+  const parts = rest ? rest.split("\\") : []
+  if (parts.some((part) => !part || /[\x00-\x1f/:*?"<>|]|[. ]$/.test(part))) return
+  return normalized
+}
+
 export function accountLocation(
   platform: NodeJS.Platform = process.platform,
   source: Readonly<Record<string, string | undefined>> = process.env,
-  home: string = homedir(),
+  home: string = homeDir(source, platform),
 ) {
   const env = environment(source.KILO_CLI_UTS_ENVIRONMENT)
   if (platform === "linux") {
@@ -47,9 +57,8 @@ export function accountLocation(
     return { dir: join(home, "Library", "Application Support", "kilo-uts"), env }
   }
   if (platform === "win32") {
-    const root = source.KILO_TEST_HOME
-    if (root && win32.isAbsolute(root)) return { dir: win32.join(root, "kilo-uts"), env }
-    return { dir: win32.join(windowsLocalAppData(), "kilo-uts"), env }
+    const data = windowsDataRoot(source.XDG_DATA_HOME) ?? windowsLocalAppData()
+    return { dir: win32.join(data, "kilo-uts"), env }
   }
   throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")
 }

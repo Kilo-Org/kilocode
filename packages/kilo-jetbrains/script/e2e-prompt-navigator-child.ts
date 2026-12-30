@@ -665,7 +665,7 @@ function fixtureEnv(): Record<string, string> {
     XDG_CONFIG_HOME: state.config,
     XDG_CACHE_HOME: state.cache,
     XDG_STATE_HOME: state.state,
-    KILO_TEST_HOME: home,
+    USERPROFILE: home,
     KILO_ACCOUNT_BACKEND: "file",
     KILO_CLI_UTS_ENVIRONMENT: "development",
     KILO_CLI_UTS_DEV_ISSUER: origin,

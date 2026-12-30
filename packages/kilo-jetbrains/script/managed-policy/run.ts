@@ -703,6 +703,7 @@ async function main(args: string[]) {
           byok: session === "settings",
           stdioMcp: batch.some((id) => id.includes("stdio")),
           customTools: session === "custom-tools",
+          applyPatch: session === "apply-patch",
           localPermission:
             session === "local-permissions"
               ? { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } }

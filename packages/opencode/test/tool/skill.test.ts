@@ -14,6 +14,26 @@ import { disposeAllInstances, provideTmpdirInstance, TestInstance } from "../fix
 import { SessionID, MessageID } from "../../src/session/schema"
 import { testEffect } from "../lib/effect"
 
+// kilocode_change start - isolate home through HOME/USERPROFILE
+function useHome(dir: string) {
+  return Effect.acquireRelease(
+    Effect.sync(() => {
+      const prev = { home: process.env.HOME, profile: process.env.USERPROFILE }
+      process.env.HOME = dir
+      process.env.USERPROFILE = dir
+      return prev
+    }),
+    (prev) =>
+      Effect.sync(() => {
+        if (prev.home === undefined) delete process.env.HOME
+        else process.env.HOME = prev.home
+        if (prev.profile === undefined) delete process.env.USERPROFILE
+        else process.env.USERPROFILE = prev.profile
+      }),
+  )
+}
+// kilocode_change end
+
 const baseCtx: Omit<Tool.Context, "ask"> = {
   sessionID: SessionID.make("ses_test"),
   messageID: MessageID.make("msg_test"),
@@ -54,13 +74,7 @@ Use this skill.
       )
       yield* Effect.promise(() => Bun.write(path.join(skill, "scripts", "demo.txt"), "demo"))
 
-      const home = process.env.KILO_TEST_HOME
-      process.env.KILO_TEST_HOME = dir
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          process.env.KILO_TEST_HOME = home
-        }),
-      )
+      yield* useHome(dir) // kilocode_change
 
       const registry = yield* ToolRegistry.Service
       const agent = { name: "build", mode: "primary" as const, permission: [], options: {} }
@@ -110,13 +124,7 @@ Use this skill.
   it.instance("execute preserves not found message", () =>
     Effect.gen(function* () {
       const dir = (yield* TestInstance).directory
-      const home = process.env.KILO_TEST_HOME
-      process.env.KILO_TEST_HOME = dir
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          process.env.KILO_TEST_HOME = home
-        }),
-      )
+      yield* useHome(dir) // kilocode_change
 
       const registry = yield* ToolRegistry.Service
       const agent = { name: "build", mode: "primary" as const, permission: [], options: {} }
@@ -151,13 +159,7 @@ Use this skill.
     provideTmpdirInstance(
       (dir) =>
         Effect.gen(function* () {
-          const home = process.env.KILO_TEST_HOME
-          process.env.KILO_TEST_HOME = dir
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              process.env.KILO_TEST_HOME = home
-            }),
-          )
+          yield* useHome(dir) // kilocode_change
 
           const registry = yield* ToolRegistry.Service
           const agent = { name: "build", mode: "primary" as const, permission: [], options: {} }

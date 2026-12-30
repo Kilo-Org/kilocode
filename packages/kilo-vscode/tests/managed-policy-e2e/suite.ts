@@ -20,6 +20,7 @@ import {
   sideEffect,
   startManagedPolicyFixture,
   type CloudSessionFixture,
+  type FixtureOptions,
   type ManagedPolicyFixture,
   type PolicyMode,
 } from "@kilocode/kilo-e2e/managed-policy/fixture"
@@ -1493,19 +1494,18 @@ async function runChatScenarios(
     }
     initialize(workspace, root)
     writeSettings(userData)
-    const fixture =
-      session === "local-permissions"
-        ? startManagedPolicyFixture({
-            home,
-            workspace,
-            options: {
-              localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } },
-              stdioMcp: true,
-            },
-          })
+    const fixtureOptions: FixtureOptions = {
+      ...(session === "local-permissions"
+        ? {
+            localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } },
+            stdioMcp: true,
+          }
         : session === "custom-tools"
-          ? startManagedPolicyFixture({ home, workspace, options: { customTools: true } })
-          : startManagedPolicyFixture({ home, workspace, options: { stdioMcp: session === "default" } })
+          ? { customTools: true }
+          : { stdioMcp: session === "default" }),
+      applyPatch: session === "apply-patch",
+    }
+    const fixture = startManagedPolicyFixture({ home, workspace, options: fixtureOptions })
     fixtureRef = fixture
     const scenarios = build({
       base: fixture.serverBase,
@@ -1521,13 +1521,11 @@ async function runChatScenarios(
     loggedIn = true
     clearPolicyCache(home)
     const sessionEnv: Record<string, string> =
-      session === "apply-patch"
-        ? { KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` }
-        : session === "code-mode"
-          ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
-          : session === "custom-tools"
-            ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
-            : {}
+      session === "code-mode"
+        ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
+        : session === "custom-tools"
+          ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
+          : {}
     const launched = launch(runtime, {
       workspace,
       userData,
@@ -2254,8 +2252,6 @@ export async function runSelection(selection: Selection, runtime: Runtime): Prom
   }
 }
 
-type ChatTarget = Awaited<ReturnType<typeof chat>>
-
 type HistoryProbeMessage = {
   type: string
   at: number
@@ -2764,7 +2760,7 @@ async function waitForDollarDecision(
 }
 
 async function findCorePids(home: string) {
-  const markers = [`KILO_TEST_HOME=${home}`, `HOME=${home}`]
+  const markers = [`HOME=${home}`]
   const matches = (argv: string[], env: string[]) => {
     const base = argv.at(0)?.split(/[\\/]/).at(-1) ?? ""
     if (!/^kilo(?:\.exe)?$/i.test(base)) return false

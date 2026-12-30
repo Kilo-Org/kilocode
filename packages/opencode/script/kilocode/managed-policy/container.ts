@@ -849,25 +849,25 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
   let ctx: FixtureContext | undefined
   let tui: Tui | undefined
   try {
-    const options: FixtureOptions =
-      session === "local-permissions"
+    const options: FixtureOptions = {
+      ...(session === "local-permissions"
         ? { localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } } }
         : session === "custom-tools"
           ? { customTools: true }
-          : { stdioMcp: session === "default" }
+          : { stdioMcp: session === "default" }),
+      applyPatch: session === "apply-patch",
+    }
     let fx: ManagedPolicyFixture
     let extra: Record<string, string>
     try {
       ctx = await setupFixture({ options, policy: { kind: "document" } })
       fx = ctx.fixture
       extra =
-        session === "apply-patch"
-          ? { KILO_E2E_LLM_URL: `${fx.serverBase}/api/v1` }
-          : session === "code-mode"
-            ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
-            : session === "custom-tools"
-              ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
-              : {}
+        session === "code-mode"
+          ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
+          : session === "custom-tools"
+            ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
+            : {}
       if (mode !== "bash") extra.SHELL = shellPath
       if (indexing) {
         const config = JSON.parse(fx.env.KILO_CONFIG_CONTENT)

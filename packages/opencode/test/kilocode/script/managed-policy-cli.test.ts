@@ -240,8 +240,6 @@ describe("CLI/TUI shared Docker container options", () => {
       XDG_DATA_HOME: "/tmp/kilo-home/.local/share",
       XDG_STATE_HOME: "/tmp/kilo-home/.local/state",
       XDG_CACHE_HOME: "/tmp/kilo-home/.cache",
-      KILO_TEST_HOME: "/tmp/kilo-home",
-      KILO_NO_DAEMON: "1",
       KILO_BIN: "/opt/kilo/bin/kilo",
       KILO_SEED: "/artifacts/driver/seed.js",
       KILO_ARTIFACTS: "/artifacts",
@@ -258,6 +256,8 @@ describe("CLI/TUI shared Docker container options", () => {
       KILO_COMMIT: "b".repeat(40),
     })
     expect(options.command).toEqual(["bun", "/artifacts/driver/container.js"])
+    expect(options.env).not.toHaveProperty("KILO_TEST_HOME")
+    expect(options.env).not.toHaveProperty("KILO_NO_DAEMON")
 
     const args = containerRunArgs(options)
     expect(args).toContain("--platform")

@@ -43,19 +43,25 @@ This skill is loaded from the global home directory.
   )
 }
 
+// kilocode_change start - isolate home through HOME/USERPROFILE
 const withHome = <A, E, R>(home: string, self: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
-      const prev = process.env.KILO_TEST_HOME
-      process.env.KILO_TEST_HOME = home
+      const prev = { home: process.env.HOME, profile: process.env.USERPROFILE }
+      process.env.HOME = home
+      process.env.USERPROFILE = home
       return prev
     }),
     () => self,
     (prev) =>
       Effect.sync(() => {
-        process.env.KILO_TEST_HOME = prev
+        if (prev.home === undefined) delete process.env.HOME
+        else process.env.HOME = prev.home
+        if (prev.profile === undefined) delete process.env.USERPROFILE
+        else process.env.USERPROFILE = prev.profile
       }),
   )
+// kilocode_change end
 
 const discovered = <T extends { location: string }>(list: readonly T[]) =>
   list.filter((skill) => ![Skill.BUILTIN_LOCATION, "<built-in>"].includes(skill.location)) // kilocode_change

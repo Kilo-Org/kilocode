@@ -58,7 +58,8 @@ test("refreshes the session snapshot after a backend restart", async () => {
   ].join("\n")
   const env = {
     ...process.env,
-    KILO_TEST_HOME: path.join(root, "home"),
+    HOME: path.join(root, "home"),
+    USERPROFILE: path.join(root, "home"),
     XDG_CACHE_HOME: path.join(root, "cache"),
     XDG_CONFIG_HOME: path.join(root, "config"),
     XDG_DATA_HOME: path.join(root, "data"),
@@ -93,7 +94,7 @@ test("refreshes the session snapshot after a backend restart", async () => {
       enabled: true,
       mode: "proxy",
       allowedHosts: ["api.github.com:443"],
-      writablePaths: [path.join(os.homedir(), "sandbox-output")],
+      writablePaths: [path.join(root, "home", "sandbox-output")],
       version: 0,
     })
     const restored = run({

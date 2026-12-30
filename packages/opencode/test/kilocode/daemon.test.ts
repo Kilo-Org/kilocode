@@ -359,15 +359,34 @@ describe("daemon manager", () => {
     expect((await Daemon.status()).running).toBe(false)
   })
 
-  test("daemon client honors the escape hatch", async () => {
+  test("daemon client honors the documented KILO_NO_DAEMON opt-out", async () => {
     await using tmp = await tmpdir()
     const started = await Daemon.start(opts(tmp.path))
-    process.env.KILO_NO_DAEMON = "1"
+    try {
+      process.env.KILO_NO_DAEMON = "1"
 
-    const daemon = await DaemonClient.connect()
+      const daemon = await DaemonClient.connect()
 
-    expect(daemon).toBeUndefined()
-    expect((await Daemon.status()).state?.pid).toBe(started.state?.pid)
+      expect(daemon).toBeUndefined()
+      expect((await Daemon.status()).state?.pid).toBe(started.state?.pid)
+    } finally {
+      await Daemon.stop()
+    }
+  }, 45_000)
+
+  test("daemon client keeps default attach when test-only home variables are set", async () => {
+    await using tmp = await tmpdir()
+    const started = await Daemon.start(opts(tmp.path))
+    const previous = process.env.KILO_TEST_HOME
+    process.env.KILO_TEST_HOME = path.join(tmp.path, "test-home")
+    try {
+      const daemon = await DaemonClient.connect()
+      expect(daemon?.url).toBe(started.state?.url)
+    } finally {
+      await Daemon.stop()
+      if (previous === undefined) delete process.env.KILO_TEST_HOME
+      else process.env.KILO_TEST_HOME = previous
+    }
   }, 45_000)
 
   test("daemon client returns authenticated attach settings", async () => {

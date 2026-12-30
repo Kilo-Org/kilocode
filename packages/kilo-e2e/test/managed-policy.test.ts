@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as compatFixture from "../../kilo-vscode/tests/managed-policy-e2e/fixture"
 import * as compatScenarios from "../../kilo-vscode/tests/managed-policy-e2e/scenarios"
 import * as compatSelector from "../../kilo-vscode/tests/managed-policy-e2e/selector"
-import { prepareWorkspace, startManagedPolicyFixture } from "../src/managed-policy/fixture"
+import {
+  applyPatchModel,
+  managedPolicyModelCatalog,
+  prepareWorkspace,
+  startManagedPolicyFixture,
+} from "../src/managed-policy/fixture"
 import {
   buildChatScenarios,
   buildUiScenarios,
@@ -111,6 +116,39 @@ describe("managed policy fixture in the neutral module", () => {
     if (!local || typeof local !== "object" || !("command" in local) || !Array.isArray(local.command)) return undefined
     return typeof local.command[1] === "string" ? local.command[1] : undefined
   }
+
+  test("uses boundary home isolation and a GPT-family model for apply-patch sessions", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kilo-policy-fixture-"))
+    const home = join(dir, "home")
+    const patchHome = join(dir, "patch-home")
+    const fixture = startManagedPolicyFixture({ home, workspace: join(dir, "workspace") })
+    const patch = startManagedPolicyFixture({
+      home: patchHome,
+      workspace: join(dir, "patch-workspace"),
+      options: { applyPatch: true },
+    })
+    try {
+      expect(fixture.env.HOME).toBe(home)
+      expect(fixture.env.USERPROFILE).toBe(home)
+      expect(fixture.env.APPDATA).toBe(join(home, "AppData", "Roaming"))
+      expect(fixture.env.LOCALAPPDATA).toBe(join(home, "AppData", "Local"))
+      expect(fixture.env.KILO_TEST_HOME).toBeUndefined()
+      expect(fixture.env.KILO_NO_DAEMON).toBeUndefined()
+      expect(JSON.parse(fixture.env.KILO_CONFIG_CONTENT).model).toBe("kilo/kilo-auto/free")
+      expect(JSON.parse(patch.env.KILO_CONFIG_CONTENT).model).toBe(applyPatchModel)
+      expect(managedPolicyModelCatalog().map((model) => model.id)).toEqual(["kilo-auto/free"])
+      expect(managedPolicyModelCatalog(true).map((model) => model.id)).toEqual(["kilo-auto/free", "gpt-5-codex"])
+      expect(managedPolicyModelCatalog(true).find((model) => model.id === "gpt-5-codex")?.opencode?.family).toBe("gpt")
+      expect(existsSync(join(home, "config", "kilo", "kilo.json"))).toBe(false)
+      expect(JSON.parse(readFileSync(join(patchHome, "config", "kilo", "kilo.json"), "utf8"))).toEqual({
+        model: applyPatchModel,
+      })
+    } finally {
+      patch.stop()
+      fixture.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   test("starts loopback servers and resolves the default stdio MCP fixture", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kilo-policy-fixture-"))

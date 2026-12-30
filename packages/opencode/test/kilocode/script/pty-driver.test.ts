@@ -26,7 +26,7 @@ const bun = process.execPath
 function app(input: { fresh?: boolean; secrets?: boolean; dump?: string } = {}) {
   const fresh = input.fresh
     ? `
-const file = join(process.env.KILO_TEST_HOME, "state.txt")
+const file = join(process.env.HOME, "state.txt")
 const fresh = !existsSync(file)
 if (fresh) writeFileSync(file, "state")
 const banner = fresh ? "FRESH:yes" : "FRESH:no"
@@ -169,10 +169,12 @@ describe("PTY interaction and replay driver", () => {
       const result = await runSession({ binary: bun, args: ["-e", source], flow: "test.env" })
       const env = parseJson(dump) as Record<string, string>
       for (const name of names) expect(env[name]).toBeUndefined()
-      expect(env.KILO_NO_DAEMON).toBe("1")
-      expect(env.KILO_TEST_HOME).toBe(result.profile)
+      expect(env.KILO_NO_DAEMON).toBeUndefined()
+      expect(env.KILO_TEST_HOME).toBeUndefined()
       expect(env.HOME).toBe(result.profile)
       expect(env.USERPROFILE).toBe(result.profile)
+      expect(env.APPDATA).toBe(join(result.profile, "AppData", "Roaming"))
+      expect(env.LOCALAPPDATA).toBe(join(result.profile, "AppData", "Local"))
       expect(env.XDG_DATA_HOME).toBe(join(result.profile, ".local", "share"))
       expect(env.XDG_CONFIG_HOME).toBe(join(result.profile, ".config"))
       expect(env.XDG_STATE_HOME).toBe(join(result.profile, ".local", "state"))
@@ -419,7 +421,11 @@ setInterval(() => {}, 1000)
       cache: "/tmp/profile/.cache",
       tmp: "/tmp/profile/tmp",
     }
-    expect(isolatedEnv(profile).KILO_NO_DAEMON).toBe("1")
+    expect(isolatedEnv(profile).KILO_NO_DAEMON).toBeUndefined()
+    expect(isolatedEnv(profile).KILO_TEST_HOME).toBeUndefined()
+    expect(isolatedEnv(profile).APPDATA).toBe(join("/tmp/profile", "AppData", "Roaming"))
+    expect(isolatedEnv(profile).LOCALAPPDATA).toBe(join("/tmp/profile", "AppData", "Local"))
+    expect(() => isolatedEnv(profile, { LOCALAPPDATA: "/tmp/other" })).toThrow("Cannot override")
     expect(() => isolatedEnv(profile, { HOME: "/tmp/other" })).toThrow("Cannot override")
     expect(() => isolatedEnv(profile, { Home: "/tmp/other" })).toThrow("Cannot override")
     expect(() => isolatedEnv(profile, { kilo_no_daemon: "0" })).toThrow("Cannot override")
