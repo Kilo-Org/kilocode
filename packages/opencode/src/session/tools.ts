@@ -577,12 +577,32 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           const attachments: Omit<SessionV1.FilePart, "id" | "sessionID" | "messageID">[] = []
           for (const contentItem of result.content) {
             if (contentItem.type === "text") textParts.push(contentItem.text)
-            else if (contentItem.type === "image" || contentItem.type === "audio") { // kilocode_change - audio uses the same file attachment path as image
+            else if (contentItem.type === "image") {
               attachments.push({
                 type: "file",
                 mime: contentItem.mimeType,
                 url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
               })
+            // kilocode_change start - gate MCP audio like other tool-result media: size, MIME, and model audio input
+            } else if (contentItem.type === "audio") {
+              const mime = contentItem.mimeType
+              const size = base64Size(contentItem.data)
+              if (!mime.startsWith("audio/")) {
+                textParts.push(`[Audio MCP content omitted: ${mime} is not a supported attachment type]`)
+              } else if (size > MAX_MCP_RESOURCE_BLOB_BYTES) {
+                textParts.push(
+                  `[Audio MCP content omitted: ${mime}, ${formatBytes(size)} exceeds ${formatBytes(MAX_MCP_RESOURCE_BLOB_BYTES)}]`,
+                )
+              } else if (!input.model.capabilities?.input?.audio) {
+                textParts.push("[Audio MCP content omitted: this model does not support audio input]")
+              } else {
+                attachments.push({
+                  type: "file",
+                  mime,
+                  url: `data:${mime};base64,${contentItem.data}`,
+                })
+              }
+            // kilocode_change end
             } else if (contentItem.type === "resource") {
               const { resource } = contentItem
               if (resource.text) textParts.push(resource.text)

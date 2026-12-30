@@ -3,4 +3,4 @@
 "@kilocode/cli": patch
 ---
 
-Keep MCP resource links and audio clips in tool results so the agent can see the returned URI or attached audio
+Keep MCP resource links and audio clips in tool results, omitting audio when the model cannot use it

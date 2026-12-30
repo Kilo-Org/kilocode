@@ -40,6 +40,13 @@ const model = {
   api: { id: "test-model" },
 } as Provider.Model
 
+const audioModel = {
+  ...model,
+  capabilities: {
+    input: { text: true, audio: true, image: false, video: false, pdf: false },
+  },
+} as Provider.Model
+
 const def = {
   name: "find",
   description: "Find a document",
@@ -211,7 +218,7 @@ it.effect("attaches MCP audio tool results instead of returning empty output", (
 
     const tools = yield* SessionTools.resolve({
       agent,
-      model,
+      model: audioModel,
       session: sessionInfo,
       processor,
       namedAgentTypes: [],
@@ -242,6 +249,59 @@ it.effect("attaches MCP audio tool results instead of returning empty output", (
           url: "data:audio/wav;base64,UklGRg==",
         },
       ],
+    })
+  }),
+)
+
+it.effect("omits MCP audio with a text placeholder when the model lacks audio input", () =>
+  Effect.gen(function* () {
+    const processor = {
+      message: {
+        id: messageID,
+        sessionID,
+        role: "assistant",
+        parentID: MessageID.ascending(),
+        agent: "build",
+        mode: "build",
+        path: { cwd: "/tmp", root: "/tmp" },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        modelID: ModelV2.ID.make("test-model"),
+        providerID: ProviderV2.ID.make("test"),
+        time: { created: 1 },
+      } satisfies SessionV1.Assistant,
+      metadata: () => Effect.void,
+      completeToolCall: () => Effect.void,
+    } satisfies Pick<SessionProcessor.Handle, "message" | "metadata" | "completeToolCall">
+
+    const tools = yield* SessionTools.resolve({
+      agent,
+      model,
+      session: sessionInfo,
+      processor,
+      namedAgentTypes: [],
+      messages: [],
+      promptOps: {} as never,
+      memoryCache: {},
+    }).pipe(Effect.provideService(InstanceRef, instance))
+
+    const execute = tools.audio_play?.execute
+    if (!execute) throw new Error("audio_play tool is missing execute")
+
+    const output = yield* Effect.promise(() =>
+      execute(
+        {},
+        {
+          toolCallId: "call-mcp-audio-gated",
+          abortSignal: new AbortController().signal,
+          messages: [],
+        },
+      ),
+    )
+
+    expect(output).toMatchObject({
+      output: "[Audio MCP content omitted: this model does not support audio input]",
+      attachments: [],
     })
   }),
 )
