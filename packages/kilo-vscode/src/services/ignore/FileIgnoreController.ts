@@ -98,7 +98,13 @@ export class FileIgnoreController {
     }
 
     const relative = path.relative(this.workspacePath, resolved)
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || WINDOWS_DRIVE.test(relative)) {
+    if (
+      !relative ||
+      relative === ".." ||
+      relative.startsWith(".." + path.sep) ||
+      path.isAbsolute(relative) ||
+      WINDOWS_DRIVE.test(relative)
+    ) {
       return null
     }
 
