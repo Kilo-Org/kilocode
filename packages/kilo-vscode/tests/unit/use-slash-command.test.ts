@@ -799,3 +799,119 @@ describe("select", () => {
     ctx.dispose()
   })
 })
+
+describe("mid-prompt slash popup", () => {
+  const loaded = (ctx: ReturnType<typeof setup>) =>
+    ctx.fire({
+      type: "commandsLoaded",
+      commands: [
+        { name: "skill-alpha", description: "alpha skill", source: "skill", hints: ["alpha"] },
+        { name: "verify", description: "Verify changes", hints: ["check"] },
+      ],
+    })
+
+  it("opens the popup when / starts a token anywhere in the prompt", () => {
+    const ctx = setup(() => {})
+    loaded(ctx)
+    ctx.slash.onInput("hello /sk", "hello /sk".length)
+    expect(ctx.slash.show()).toBe(true)
+    expect(ctx.slash.results().map((cmd) => cmd.name)).toContain("skill-alpha")
+    ctx.dispose()
+  })
+
+  it("keeps the start-of-prompt behavior", () => {
+    const ctx = setup(() => {})
+    loaded(ctx)
+    ctx.slash.onInput("/sk", 3)
+    expect(ctx.slash.show()).toBe(true)
+    ctx.slash.onInput("src/foo", 7)
+    expect(ctx.slash.show()).toBe(false)
+    ctx.slash.onInput("http://x", 8)
+    expect(ctx.slash.show()).toBe(false)
+    ctx.slash.onInput("and/or", 6)
+    expect(ctx.slash.show()).toBe(false)
+    ctx.dispose()
+  })
+
+  it("does not open for / inside prose that mentions a command", () => {
+    const ctx = setup(() => {})
+    loaded(ctx)
+    ctx.slash.onInput("what does /compact do", "what does /compact do".length)
+    expect(ctx.slash.show()).toBe(false)
+    ctx.dispose()
+  })
+
+  it("replaces only the slash token and keeps the prefix text", () => {
+    const ctx = setup(() => {})
+    loaded(ctx)
+    const text = "hello /verify"
+    ctx.slash.onInput(text, text.length)
+    const textarea = {
+      value: text,
+      selectionStart: text.length,
+      setSelectionRange(start: number, _end: number) {
+        textarea.selectionStart = start
+      },
+      focus: () => {},
+    } as unknown as HTMLTextAreaElement
+    let currentText = ""
+    const entry = ctx.slash.results().find((cmd) => cmd.name === "verify")!
+    ctx.slash.select(entry, textarea, (text) => (currentText = text))
+    expect(currentText).toBe("hello /verify ")
+    expect(textarea.value).toBe("hello /verify ")
+    expect(textarea.selectionStart).toBe("hello /verify ".length)
+    expect(ctx.slash.show()).toBe(false)
+    ctx.dispose()
+  })
+
+  it("keeps the nested popup open and preserves the prefix", () => {
+    const ctx = setup(() => {})
+    const text = "hello /rev"
+    ctx.slash.onInput(text, text.length)
+    const textarea = {
+      value: text,
+      selectionStart: text.length,
+      setSelectionRange(start: number, _end: number) {
+        textarea.selectionStart = start
+      },
+      focus: () => {},
+    } as unknown as HTMLTextAreaElement
+    let currentText = ""
+    const review = ctx.slash.results().find((cmd) => cmd.name === "review")!
+    ctx.slash.select(review, textarea, (text) => (currentText = text))
+    expect(currentText).toBe("hello /review ")
+    expect(ctx.slash.show()).toBe(true)
+
+    const staged = ctx.slash.results().find((cmd) => cmd.name === "review staged")!
+    ctx.slash.select(staged, textarea, (text) => (currentText = text))
+    expect(currentText).toBe("hello /review staged ")
+    ctx.dispose()
+  })
+
+  it("keeps the prefix for mid-prompt action commands", () => {
+    const state = { fired: 0, text: "hello /myact" }
+    const ctx = setup(() => {}, {
+      extra: [
+        {
+          name: "myact",
+          hints: [],
+          action: () => (state.fired += 1),
+        },
+      ],
+    })
+    ctx.slash.onInput(state.text, state.text.length)
+    const textarea = {
+      value: state.text,
+      selectionStart: state.text.length,
+      setSelectionRange(start: number, _end: number) {
+        textarea.selectionStart = start
+      },
+    } as unknown as HTMLTextAreaElement
+    const entry = ctx.slash.results().find((cmd) => cmd.name === "myact")!
+    ctx.slash.select(entry, textarea, (text) => (state.text = text))
+    expect(state.fired).toBe(1)
+    expect(state.text).toBe("hello ")
+    expect(textarea.selectionStart).toBe("hello ".length)
+    ctx.dispose()
+  })
+})
