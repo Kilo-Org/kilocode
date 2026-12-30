@@ -13,6 +13,7 @@ import { Env } from "../../src/env"
 import { Git } from "../../src/git" // kilocode_change
 import { RuntimeFlags } from "../../src/effect/runtime-flags"
 import { Plugin } from "../../src/plugin/index"
+import { GlobalBus } from "../../src/bus/global" // kilocode_change
 
 import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -37,6 +38,7 @@ const it = testEffect(
       [RuntimeFlags.node, RuntimeFlags.layer({ disableDefaultPlugins: true })],
     ]),
     AppNodeBuilder.build(CrossSpawnSpawner.node),
+    configLayer, // kilocode_change
   ),
 )
 const systemHook = "experimental.chat.system.transform"
@@ -100,6 +102,42 @@ describe("plugin.trigger", () => {
       }),
     ),
   )
+
+  // kilocode_change start
+  it.instance("reruns config hooks after a config reload", () => {
+    ;(globalThis as any).__kiloConfigHookRuns = 0
+    return withProject(
+      [
+        "export default async () => ({",
+        "  config: async (cfg) => {",
+        "    globalThis.__kiloConfigHookRuns = (globalThis.__kiloConfigHookRuns ?? 0) + 1",
+        "    cfg.provider ??= {}",
+        '    cfg.provider.demo = { options: { apiKey: "test-key" } }',
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      Effect.gen(function* () {
+        const plugin = yield* Plugin.Service
+        const config = yield* Config.Service
+        yield* plugin.init()
+        expect((globalThis as any).__kiloConfigHookRuns).toBe(1)
+        expect((yield* config.get()).provider?.demo?.options?.apiKey).toBe("test-key")
+
+        yield* config.invalidate()
+        GlobalBus.emit("event", {
+          directory: "global",
+          payload: { type: "global.config.updated", properties: {} },
+        })
+        for (let i = 0; i < 100 && (globalThis as any).__kiloConfigHookRuns < 2; i++) {
+          yield* Effect.promise(() => Bun.sleep(10))
+        }
+        expect((globalThis as any).__kiloConfigHookRuns).toBe(2)
+        expect((yield* config.get()).provider?.demo?.options?.apiKey).toBe("test-key")
+      }),
+    )
+  })
+  // kilocode_change end
 
   it.instance("awaits asynchronous hooks", () =>
     withProject(
