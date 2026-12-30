@@ -217,12 +217,11 @@ function unquoted(text: string) {
         out += char
       } else if (quote === '"' && char === "\\") {
         i++
-      } else if (quote === '"' && (char === "`" || (char === "$" && text[i + 1] === "("))) {
-        // POSIX shells still run command substitution inside double quotes,
-        // so keep it visible for the operator check in mutates().
-        out += char === "$" ? "$(" : char
-        if (char === "$") i++
       }
+      // Command substitution inside double quotes still runs, but it is part of
+      // this one Git command: classifying by the subcommand keeps a mutating
+      // command escalated (git commit -m "release $(date)") and a read-only
+      // one sandboxed, where the substitution runs inside the sandbox.
       continue
     }
     if (char === "'" || char === '"') {

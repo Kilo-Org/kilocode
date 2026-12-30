@@ -139,8 +139,10 @@ describe("sandbox Git mutation classification", () => {
     expect(mutates("git commit -m 'unbalanced; quote")).toBe(false)
     expect(mutates("git commit -m 'line 1\nline 2'")).toBe(true)
     expect(mutates("git commit -m 'a `b` c'")).toBe(true)
-    expect(mutates('git commit -m "a `b` c"')).toBe(false)
-    expect(mutates('git commit -m "a $(b) c"')).toBe(false)
+    expect(mutates('git commit -m "a `b` c"')).toBe(true)
+    expect(mutates('git commit -m "a $(b) c"')).toBe(true)
+    expect(mutates('git commit -m "release $(date)"')).toBe(true)
+    expect(mutates('git log --format="$(date)"')).toBe(false)
   })
 
   test("classifies Git mutations inside compound shell commands", () => {
