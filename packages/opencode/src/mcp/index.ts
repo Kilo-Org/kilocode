@@ -33,6 +33,7 @@ import { FSUtil } from "@opencode-ai/core/fs-util"
 import { McpOAuthPendingProvider, McpOAuthProvider, OAUTH_CALLBACK_PATH } from "./oauth-provider"
 import { McpOAuthCallback } from "./oauth-callback"
 import { McpAuth } from "./auth"
+import { resolveNpx } from "@/kilocode/mcp/npx" // kilocode_change
 import { probe } from "@/kilocode/mcp/sse-probe" // kilocode_change - normalize the optional GET stream probe
 import { oauthGuard } from "@/kilocode/mcp/oauth-fetch" // kilocode_change - bind automatic invalidation to the rejected credential
 import { refreshExpired } from "@/kilocode/mcp/refresh" // kilocode_change - refresh an expired token the SDK would otherwise report as needs_auth
@@ -467,7 +468,7 @@ const layer = Layer.effect(
       const bridge = yield* EffectBridge.make() // kilocode_change - drain child stderr without writing over the TUI
       const transport = new StdioClientTransport({
         stderr: "pipe",
-        command: cmd,
+        command: resolveNpx(cmd, mcp.environment), // kilocode_change
         args: finalArgs, // kilocode_change
         cwd,
         // kilocode_change start - local MCPs must not inherit backend credentials
