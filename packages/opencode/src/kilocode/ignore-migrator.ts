@@ -99,6 +99,48 @@ export namespace IgnoreMigrator {
   }
 
   /**
+   * Expand a gitignore pattern into one or more Opencode wildcard globs.
+   *
+   * Per gitignore semantics, patterns without a leading or middle `/` (allowing
+   * only an optional trailing `/`) are unanchored and match at both the root
+   * and any nested directory. Since Wildcard.match anchors with `^...$`, an
+   * unanchored pattern that does not already start with `*` emits both the
+   * root-level glob (`foo`) and a nested-path glob (`*\/foo`).
+   */
+  export function convertToGlobs(pattern: string): string[] {
+    const glob = convertToGlob(pattern)
+    if (!glob) return []
+    const body = pattern.endsWith("/") ? pattern.slice(0, -1) : pattern
+    if (!body.includes("/") && !glob.startsWith("*")) {
+      return [glob, `*/${glob}`]
+    }
+    return [glob]
+  }
+
+  function setRule(rules: Record<string, ConfigPermission.Action>, glob: string, action: ConfigPermission.Action) {
+    // Delete first so re-inserted keys move to the end of property iteration order
+    // (Permission.evaluate resolves rules with last-match-wins).
+    delete rules[glob]
+    rules[glob] = action
+  }
+
+  function applySource(rules: Record<string, ConfigPermission.Action>, list: IgnorePattern[]) {
+    for (const item of list) {
+      if (item.negated) continue
+      for (const glob of convertToGlobs(item.pattern)) {
+        setRule(rules, glob, "deny")
+      }
+    }
+
+    for (const item of list) {
+      if (!item.negated) continue
+      for (const glob of convertToGlobs(item.pattern)) {
+        setRule(rules, glob, "allow")
+      }
+    }
+  }
+
+  /**
    * Load patterns from a .kilocodeignore file
    */
   async function loadIgnoreFile(filepath: string, source: "global" | "project"): Promise<IgnorePattern[]> {
@@ -117,31 +159,27 @@ export namespace IgnoreMigrator {
   /**
    * Build permission rules from ignore patterns.
    *
-   * Order matters! Patterns are evaluated in order:
+   * Order matters because Permission.evaluate uses last-match-wins:
    * 1. Start with "*": "allow" (default allow)
-   * 2. Add deny patterns
-   * 3. Add negated patterns (allow) last to override denies
+   * 2. Apply project deny patterns, then project negated (allow) patterns
+   * 3. Apply global deny patterns, then global negated (allow) patterns
+   *
+   * Applying global rules last ensures project `!` negations cannot override
+   * global deny rules, while each scope's `!` can still negate its own denies.
    */
   export function buildPermissionRules(patterns: IgnorePattern[]): Record<string, ConfigPermission.Action> {
     const rules: Record<string, ConfigPermission.Action> = {
       "*": "allow", // Default: allow all
     }
 
-    // First pass: add deny rules
-    for (const p of patterns) {
-      if (!p.negated) {
-        const glob = convertToGlob(p.pattern)
-        rules[glob] = "deny"
-      }
-    }
-
-    // Second pass: add negated (allow) rules - these override denies
-    for (const p of patterns) {
-      if (p.negated) {
-        const glob = convertToGlob(p.pattern)
-        rules[glob] = "allow"
-      }
-    }
+    applySource(
+      rules,
+      patterns.filter((item) => item.source === "project"),
+    )
+    applySource(
+      rules,
+      patterns.filter((item) => item.source === "global"),
+    )
 
     return rules
   }
@@ -153,7 +191,7 @@ export namespace IgnoreMigrator {
     const warnings: string[] = []
     const allPatterns: IgnorePattern[] = []
 
-    // 1. Load global .kilocodeignore (lower priority)
+    // 1. Load global .kilocodeignore (takes precedence over project negations)
     if (!options.skipGlobalPaths) {
       const globalPatterns = await loadIgnoreFile(GLOBAL_KILOCODEIGNORE, "global")
       allPatterns.push(...globalPatterns)
@@ -163,7 +201,7 @@ export namespace IgnoreMigrator {
       }
     }
 
-    // 2. Load project .kilocodeignore (higher priority - added last)
+    // 2. Load project .kilocodeignore
     const projectIgnorePath = path.join(options.projectDir, KILOCODEIGNORE_FILE)
     const projectPatterns = await loadIgnoreFile(projectIgnorePath, "project")
     allPatterns.push(...projectPatterns)

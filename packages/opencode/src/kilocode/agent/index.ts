@@ -116,16 +116,7 @@ const gitReads: Record<string, "allow"> = {
 // The commands `envGuards` derives from: the plain readers plus the git readers.
 const guardedReads: Record<string, "allow"> = { ...readable, ...gitReads }
 
-export const readOnlyBash: Record<string, "allow" | "ask" | "deny"> = {
-  "*": "deny",
-  ...readable,
-  "git *": "deny",
-  ...gitReads,
-  // The git allows above would otherwise win by last match, so the environment
-  // file rules land after them. The same level the read rule applies.
-  ...envGuards(guardedReads, "ask"),
-  "gh *": "ask",
-  ...gh,
+const readOnlyBashBlocklist: Record<string, "deny"> = {
   // Everything below is a blocklist layered on the allowlist above: it catches ways
   // an "allowed" read-only command can still write files, chain commands, or exec an
   // arbitrary program. This is defense-in-depth, not a sandbox — the durable fix is
@@ -157,6 +148,21 @@ export const readOnlyBash: Record<string, "allow" | "ask" | "deny"> = {
   "man *-P*": "deny",
   "man *--pager*": "deny",
   "man *-H*": "deny",
+}
+
+const readOnlyBashEnvGuards = envGuards(guardedReads, "ask")
+
+export const readOnlyBash: Record<string, "allow" | "ask" | "deny"> = {
+  "*": "deny",
+  ...readable,
+  "git *": "deny",
+  ...gitReads,
+  // The git allows above would otherwise win by last match, so the environment
+  // file rules land after them. The same level the read rule applies.
+  ...readOnlyBashEnvGuards,
+  "gh *": "ask",
+  ...gh,
+  ...readOnlyBashBlocklist,
 }
 
 const exploreBash: Record<string, "allow" | "ask" | "deny"> = {
@@ -324,6 +330,90 @@ export function hardenPlan(
   item.permission = Permission.merge(item.permission, planEditGuard(worktree), ...edit)
 }
 
+const safeReadOnlyBashAllowPatterns = [...Object.keys(readable), ...Object.keys(gitReads), ...Object.keys(gh)]
+const safeReadOnlyBashAskPatterns = ["gh *"]
+const readOnlyBashRules = Permission.fromConfig({ bash: readOnlyBash })
+const readOnlyBashEnvRules = Permission.fromConfig({ bash: readOnlyBashEnvGuards })
+const readOnlyBashBlocklistRules = Permission.fromConfig({ bash: readOnlyBashBlocklist })
+
+// Clamp a bash rule to the readOnlyBash ceiling: denies pass through unchanged,
+// while ask/allow rules only apply to patterns covered by readOnlyBash's safe
+// allow/ask prefixes (never widening denied commands such as `rm` or `python`).
+function clampAskBashRule(rule: Permission.Rule): Permission.Ruleset {
+  if (rule.action === "deny") {
+    return [{ ...rule, permission: "bash" }]
+  }
+  const out: Permission.Rule[] = []
+  if (rule.action === "ask") {
+    const safe = [...safeReadOnlyBashAllowPatterns, ...safeReadOnlyBashAskPatterns]
+    for (const pattern of safe) {
+      if (Wildcard.match(pattern, rule.pattern)) {
+        out.push({ permission: "bash", pattern, action: "ask" })
+      }
+    }
+    if (safe.some((pattern) => Wildcard.match(rule.pattern, pattern))) {
+      out.push({ permission: "bash", pattern: rule.pattern, action: "ask" })
+    }
+    return out
+  }
+  // rule.action === "allow": only re-allows safe read-only commands (e.g. after a
+  // user's own `"*": "deny"` allowlist baseline), clamping `gh *` to `ask`.
+  for (const pattern of safeReadOnlyBashAskPatterns) {
+    if (Wildcard.match(pattern, rule.pattern)) {
+      out.push({ permission: "bash", pattern, action: "ask" })
+    }
+  }
+  if (safeReadOnlyBashAskPatterns.some((pattern) => Wildcard.match(rule.pattern, pattern))) {
+    out.push({ permission: "bash", pattern: rule.pattern, action: "ask" })
+  }
+  for (const pattern of safeReadOnlyBashAllowPatterns) {
+    if (Wildcard.match(pattern, rule.pattern)) {
+      out.push({ permission: "bash", pattern, action: "allow" })
+    }
+  }
+  if (safeReadOnlyBashAllowPatterns.some((pattern) => Wildcard.match(rule.pattern, pattern))) {
+    out.push({ permission: "bash", pattern: rule.pattern, action: "allow" })
+  }
+  return out
+}
+
+function clampAskBashList(rules: Permission.Ruleset): Permission.Ruleset {
+  return rules.filter((rule) => Wildcard.match("bash", rule.permission)).flatMap(clampAskBashRule)
+}
+
+function reapplyAskBashEnvGuards(current: Permission.Ruleset, clamped: Permission.Ruleset): Permission.Ruleset {
+  const out: Permission.Rule[] = []
+  for (const guardRule of readOnlyBashEnvRules) {
+    if (Permission.evaluate("bash", guardRule.pattern, current).action === "allow") {
+      out.push(guardRule)
+    }
+  }
+  for (const rule of clamped) {
+    if (rule.action !== "allow") continue
+    if (readOnlyBashEnvRules.some((guardRule) => Wildcard.match(rule.pattern, guardRule.pattern))) {
+      out.push({ permission: "bash", pattern: rule.pattern, action: "ask" })
+    }
+  }
+  return out
+}
+
+function hardenAskBash(user: Permission.Ruleset, perAgent: Permission.Ruleset): Permission.Ruleset {
+  const agentClamped = clampAskBashList(perAgent)
+  const withAgent = [...readOnlyBashRules, ...agentClamped]
+  const agentEnv = reapplyAskBashEnvGuards(withAgent, agentClamped)
+
+  // Global user config only tightens ask bash via denies (and any allowlist
+  // baseline that starts with a bash deny); standalone global ask/allow rules
+  // do not override ask's read-only baseline.
+  const userBash = user.filter((rule) => Wildcard.match("bash", rule.permission))
+  const firstDeny = userBash.findIndex((rule) => rule.action === "deny")
+  const userClamped = firstDeny === -1 ? [] : userBash.slice(firstDeny).flatMap(clampAskBashRule)
+  const withUser = [...withAgent, ...agentEnv, ...userClamped]
+  const userEnv = userClamped.length > 0 ? reapplyAskBashEnvGuards(withUser, userClamped) : []
+
+  return [...withUser, ...userEnv, ...readOnlyBashBlocklistRules]
+}
+
 export function hardenExplore(
   key: string,
   item: { permission: Permission.Ruleset },
@@ -335,6 +425,207 @@ export function hardenExplore(
     Permission.fromConfig({ bash: exploreBash }),
     // Hardening is a ceiling, so retain any stricter user-authored denies.
     ...explicit.map(denies),
+  )
+}
+
+export function hardenAsk(
+  key: string,
+  item: { native?: boolean; permission: Permission.Ruleset },
+  kilo: Pick<KiloData, "mcpRules" | "board"> = { mcpRules: {}, board: false },
+  user: Permission.Ruleset = [],
+  perAgent: Permission.Ruleset = [],
+) {
+  if (key !== "ask") return
+  if (item.native !== true) return
+
+  const guard = askGuard(kilo.mcpRules, kilo.board)
+  const mcpKeys = Object.keys(kilo.mcpRules)
+  // Keep pattern-scoped guard permissions (`external_directory`) out of blanket
+  // `known` expansion so per-agent `"*": "allow"` or `external_directory: "allow"`
+  // cannot override askGuard's workspace boundary (`[Truncate.GLOB]: "allow"`).
+  const known = new Set(
+    guard
+      .map((rule) => rule.permission)
+      .filter(
+        (permission) =>
+          permission !== "*" &&
+          permission !== "external_directory" &&
+          !Object.hasOwn(kilo.mcpRules, permission) &&
+          !guarded.includes(permission) &&
+          permission !== "edit",
+      ),
+  )
+
+  const safeLayer = [
+    ...guard.filter((rule) => rule.permission === "*" || known.has(rule.permission)),
+    ...[user, perAgent].flatMap((rules) =>
+      rules.flatMap((rule) =>
+        [...known]
+          .filter((permission) => Wildcard.match(permission, rule.permission))
+          .map((permission) => ({ ...rule, permission })),
+      ),
+    ),
+  ]
+
+  // Global user denies (including catch-all `"*": "deny"` and wildcard permission
+  // patterns like `"g*": "deny"`) remain a hard ceiling over per-agent allows on
+  // safe tools, while preserving allowlist baselines inside `user` (e.g.
+  // `{ "*": "deny", read: "allow" }` or `{ read: { "*": "deny", "src/*": "allow" } }`).
+  const userKnownDenies: Permission.Rule[] = []
+  for (const permission of known) {
+    const userForPerm = user
+      .filter((rule) => Wildcard.match(permission, rule.permission))
+      .map((rule) => ({ ...rule, permission }))
+    const firstDeny = userForPerm.findIndex((rule) => rule.action === "deny")
+    if (firstDeny === -1) continue
+
+    const tail = userForPerm.slice(firstDeny)
+    const lastDeny = tail.findLastIndex((rule) => rule.action === "deny")
+    const liftedByWildcard = tail
+      .slice(lastDeny + 1)
+      .some((rule) => rule.pattern === "*" && rule.action !== "deny")
+    if (liftedByWildcard) continue
+
+    userKnownDenies.push(...tail)
+    // Preserve stricter per-agent denies/asks on patterns that `user` still allows.
+    const perAgentTighten = perAgent
+      .filter((rule) => Wildcard.match(permission, rule.permission) && rule.action !== "allow")
+      .map((rule) => ({ ...rule, permission }))
+    for (const rule of perAgentTighten) {
+      if (rule.action === "deny") {
+        userKnownDenies.push(rule)
+        continue
+      }
+      if (rule.pattern === "*") {
+        for (const allowed of tail) {
+          if (allowed.action === "allow") {
+            userKnownDenies.push({ permission, pattern: allowed.pattern, action: "ask" })
+          }
+        }
+        continue
+      }
+      if (Permission.evaluate(permission, rule.pattern, [...safeLayer, ...userKnownDenies]).action === "allow") {
+        userKnownDenies.push(rule)
+      }
+    }
+  }
+
+  // Keep read `.env` prompts from being auto-approved by broad catch-all allows,
+  // while preserving stricter user/per-agent `ask` or `deny` rules.
+  const effectiveSafe = [...safeLayer, ...userKnownDenies]
+  const readEnvCeiling: Permission.Rule[] = []
+  if (Permission.evaluate("read", ".env", effectiveSafe).action === "allow") {
+    readEnvCeiling.push({ permission: "read", pattern: "*.env", action: "ask" })
+  }
+  if (Permission.evaluate("read", ".env.local", effectiveSafe).action === "allow") {
+    readEnvCeiling.push({ permission: "read", pattern: "*.env.*", action: "ask" })
+    if (Permission.evaluate("read", ".env.example", effectiveSafe).action === "allow") {
+      readEnvCeiling.push({ permission: "read", pattern: "*.env.example", action: "allow" })
+    }
+  }
+
+  // Re-apply askGuard's pattern-scoped `external_directory` ceiling (`Truncate.GLOB`
+  // only) while honoring stricter user/per-agent denies and `Truncate.GLOB` asks.
+  const externalDirLayer: Permission.Rule[] = [...guard.filter((rule) => rule.permission === "external_directory")]
+  for (const rules of [user, perAgent]) {
+    const extRules = rules
+      .filter((rule) => Wildcard.match("external_directory", rule.permission))
+      .map((rule) => ({ ...rule, permission: "external_directory" }))
+    const lastDeny = extRules.findLastIndex((rule) => rule.action === "deny")
+    const liftedByWildcard =
+      lastDeny !== -1 && extRules.slice(lastDeny + 1).some((rule) => rule.pattern === "*" && rule.action !== "deny")
+    for (const [index, rule] of extRules.entries()) {
+      if (rule.action === "deny") {
+        if (liftedByWildcard && index <= lastDeny) continue
+        externalDirLayer.push(rule)
+      } else if (rule.action === "ask" && Wildcard.match(Truncate.GLOB, rule.pattern)) {
+        externalDirLayer.push({ permission: "external_directory", pattern: Truncate.GLOB, action: "ask" })
+      }
+    }
+  }
+
+  // Re-apply MCP `ask` ceilings so per-agent `"*": "allow"` cannot auto-approve
+  // MCP servers, while still honoring explicit non-wildcard per-agent MCP tool
+  // rules (e.g. `context7_query-docs`) and user/per-agent MCP denies.
+  const mcpLayer: Permission.Rule[] = [...guard.filter((rule) => Object.hasOwn(kilo.mcpRules, rule.permission))]
+  for (const rule of perAgent) {
+    if (rule.action === "deny") {
+      for (const mcpKey of mcpKeys) {
+        if (Wildcard.match(mcpKey, rule.permission)) {
+          mcpLayer.push({ ...rule, permission: mcpKey })
+        }
+      }
+      if (
+        !rule.permission.includes("*") &&
+        !rule.permission.includes("?") &&
+        mcpKeys.some((mcpKey) => Wildcard.match(rule.permission, mcpKey))
+      ) {
+        mcpLayer.push(rule)
+      }
+      continue
+    }
+    if (
+      !rule.permission.includes("*") &&
+      !rule.permission.includes("?") &&
+      !guarded.includes(rule.permission) &&
+      rule.permission !== "edit" &&
+      mcpKeys.some((mcpKey) => Wildcard.match(rule.permission, mcpKey))
+    ) {
+      mcpLayer.push(rule)
+    }
+  }
+
+  // Global user denies on MCP tools remain a hard ceiling even if per-agent
+  // config tries to widen them (preserving allowlist baselines inside `user`).
+  const userMcpDenies: Permission.Rule[] = []
+  for (const mcpKey of mcpKeys) {
+    const userForMcp = user
+      .filter((rule) => Wildcard.match(mcpKey, rule.permission))
+      .map((rule) => ({ ...rule, permission: mcpKey }))
+    const firstDeny = userForMcp.findIndex((rule) => rule.action === "deny")
+    if (firstDeny === -1) continue
+    const lastDeny = userForMcp.findLastIndex((rule) => rule.action === "deny")
+    const liftedByWildcard = userForMcp
+      .slice(lastDeny + 1)
+      .some((rule) => rule.pattern === "*" && rule.action !== "deny")
+    if (liftedByWildcard) continue
+    for (const rule of userForMcp.slice(firstDeny)) {
+      if (rule.action === "deny") {
+        userMcpDenies.push(rule)
+      }
+    }
+  }
+  for (const [index, rule] of user.entries()) {
+    if (rule.action !== "deny") continue
+    if (rule.permission === "*" || Wildcard.match("bash", rule.permission)) continue
+    if (
+      !rule.permission.includes("*") &&
+      !rule.permission.includes("?") &&
+      mcpKeys.some((mcpKey) => Wildcard.match(rule.permission, mcpKey))
+    ) {
+      const lifted = user
+        .slice(index + 1)
+        .some((next) => next.permission === rule.permission && next.pattern === "*" && next.action !== "deny")
+      if (!lifted) {
+        userMcpDenies.push(rule)
+      }
+    }
+  }
+
+  item.permission = Permission.merge(
+    item.permission,
+    safeLayer,
+    userKnownDenies,
+    readEnvCeiling,
+    externalDirLayer,
+    mcpLayer,
+    userMcpDenies,
+    hardenAskBash(user, perAgent),
+    askEditGuard(),
+    Permission.fromConfig({
+      ...guardedDenies,
+      task: "deny",
+    }),
   )
 }
 

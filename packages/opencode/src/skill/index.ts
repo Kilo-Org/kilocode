@@ -403,8 +403,10 @@ export function fmt(list: Info[], opts: { verbose: boolean }) {
         .toSorted((a, b) => a.name.localeCompare(b.name))
         .flatMap((skill) => [
           "  <skill>",
-          `    <name>${skill.name}</name>`,
-          `    <description>${skill.description}</description>`,
+          // kilocode_change start - escape XML metadata fields alongside location
+          `    <name>${escapeHtml(skill.name)}</name>`,
+          `    <description>${escapeHtml(skill.description ?? "")}</description>`,
+          // kilocode_change end
           `    <location>${escapeHtml(skill.location)}</location>`,
           "  </skill>",
         ]),
