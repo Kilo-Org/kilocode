@@ -339,7 +339,7 @@ describe("managed shell policy authorization", () => {
     },
   )
 
-  test.each(["sh", "dash", "ksh"])(
+  test.each(["bash", "sh", "dash", "ksh"])(
     "%s prompts for raw quoted arguments and preserves known deny targets",
     async (shell) => {
       const layer = allow([{ pattern: "git diff --output=*", action: "deny" }], "allow", [shell])
@@ -365,6 +365,10 @@ describe("managed shell policy authorization", () => {
       "time -po out.log git diff --stat",
       "time --output=out.log git diff --stat",
       "time --output out.log git diff --stat",
+      "time --out out.log git diff --stat",
+      "time --out=out.log git diff --stat",
+      "time --fo %e git diff --stat",
+      "time -o /dev/null git diff --stat",
     ]) {
       const { managedShell } = await scan(command, shell)
       expect(managedShell).toMatchObject({ kind: shell, uncertain: true })
@@ -386,10 +390,16 @@ describe("managed shell policy authorization", () => {
     ).toMatchObject({ ask: true })
   })
 
-  test.each(["sh", "dash", "ksh"])(
-    "%s resolves env -C operands into an explicit external-directory denial",
-    async (shell) => {
-      const command = "env -C ../outside cat notes.txt"
+  test.each([
+    ["sh", "env -C ../outside cat notes.txt"],
+    ["dash", "env --chdir ../outside cat notes.txt"],
+    ["ksh", "env --chdir=../outside cat notes.txt"],
+    ["sh", "env --chd=../outside cat notes.txt"],
+    ["dash", "env --chd ../outside cat notes.txt"],
+    ["ksh", "env --c ../outside cat notes.txt"],
+  ] as const)(
+    "%s resolves env -C operands into an explicit external-directory denial: %s",
+    async (shell, command) => {
       const { managedShell, paths } = await scan(command, shell)
       expect(managedShell).toMatchObject({ kind: shell, uncertain: true })
       expect([...paths]).toEqual(["../outside/notes.txt"])
@@ -413,16 +423,48 @@ describe("managed shell policy authorization", () => {
     },
   )
 
-  test("keeps quoted argument policy behavior for bash, zsh and PowerShell", async () => {
+  test.each([
+    ["sh", `env -C "$(pwd)" cat ../outside/notes.txt`, "../outside/notes.txt"],
+    ["dash", `env -C "$DIR" cat ../outside/notes.txt`, "../outside/notes.txt"],
+    ["ksh", "env -S '-C ${PWD} cat ../outside/notes.txt'", "../outside/notes.txt"],
+    ["sh", `env -C "$DIR" -C /tmp cat notes.txt`, "/tmp/notes.txt"],
+    ["sh", `env -C ../outside cat '~/notes.txt'`, "../outside/~/notes.txt"],
+  ] as const)(
+    "%s keeps env -C path candidates for external-directory denial: %s",
+    async (shell, command, file) => {
+      const { managedShell, paths } = await scan(command, shell)
+      expect(managedShell).toMatchObject({ kind: shell, uncertain: true })
+      expect([...paths]).toEqual([file])
+      const root = path.resolve(path.sep, "workspace", "project")
+      const outside = path.join(path.dirname(path.resolve(root, file)), "*")
+      const layer = {
+        schema_version: 2,
+        tools: {
+          external_directory: {
+            rules: [{ pattern: outside, action: "deny" }],
+            fallback: "allow",
+          },
+        },
+        shell: { allowed_shells: [shell], fallback: "allow", rules: [] },
+      }
+      const patterns = [...paths].map((value) => path.join(path.dirname(path.resolve(root, value)), "*"))
+      expect(await authorize({ permission: "external_directory", patterns }, [layer])).toMatchObject({
+        refused: "denied",
+        metadata: { managedPermission: { denial: { reason: "rule", subject: "tool" } } },
+      })
+    },
+  )
+
+  test("covers quoted argument policy behavior for bash, zsh and PowerShell", async () => {
     const command = 'git diff "--output=a b"'
     const rules = [{ pattern: "git diff --output=*", action: "deny" }]
     const bash = await scan(command, "bash")
-    expect(bash.managedShell).toMatchObject({ kind: "bash", commands: [command], uncertain: false })
+    expect(bash.managedShell).toMatchObject({ kind: "bash", commands: [command], uncertain: true })
     expect(
       await authorize({ permission: "bash", patterns: [command], managedShell: bash.managedShell }, [
         allow(rules, "allow", ["bash"]),
       ]),
-    ).toMatchObject({ ask: false, enforced: true })
+    ).toMatchObject({ ask: true })
     const zsh = await scan(command, "zsh")
     expect(zsh.managedShell).toMatchObject({ kind: "zsh", commands: [command], uncertain: true })
     expect(

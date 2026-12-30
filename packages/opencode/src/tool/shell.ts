@@ -462,6 +462,32 @@ export const ShellPermission = Effect.gen(function* () {
   const dirGlob = (dir: string) =>
     process.platform === "win32" ? FSUtil.normalizePathPattern(path.join(dir, "*")) : path.join(dir, "*")
 
+  // kilocode_change start
+  const joined = Effect.fn("ShellTool.joinedPath")(function* (
+    entry: { dirs: string[]; file: string },
+    cwd: string,
+    shell: string,
+  ) {
+    let base = yield* fs.resolve(cwd)
+    for (const step of [...entry.dirs, entry.file]) {
+      if (process.platform === "win32") {
+        base = yield* fs.resolve(yield* resolve(step, base, shell))
+        continue
+      }
+      if (step.startsWith("/")) base = "/"
+      for (const part of step.split("/")) {
+        if (!part || part === ".") continue
+        if (part === "..") {
+          base = path.dirname(base)
+          continue
+        }
+        base = yield* fs.resolve(path.join(base, part))
+      }
+    }
+    return base
+  })
+  // kilocode_change end
+
   const managed = Effect.fn("ShellTool.managed")(function* (
     root: Node,
     input: PermissionInput,
@@ -470,7 +496,7 @@ export const ShellPermission = Effect.gen(function* () {
   ) {
     // kilocode_change start - check file aliases without changing local permission patterns
     const args = new Set<string>()
-    const { managedShell, paths } = classify(root, input.shell, input.command, FILES, (node, name, cmdlet) => {
+    const { managedShell, paths, joins } = classify(root, input.shell, input.command, FILES, (node, name, cmdlet) => {
       if (FILES.has(name) || !FILES.has(cmdlet)) return
       for (const arg of pathArgs(parts(node), true)) args.add(arg)
     })
@@ -479,14 +505,22 @@ export const ShellPermission = Effect.gen(function* () {
       if (file) paths.add(file)
     }
     // kilocode_change end
+    // kilocode_change start - append env chdir joins and resolve their physical working directories
     const dirs = new Set<string>()
-    for (const file of paths) {
-      const resolved = yield* resolve(file, input.cwd, input.shell)
-      if (containsPath(resolved, instance)) continue
+    const mark = Effect.fn("ShellTool.managedDir")(function* (resolved: string) {
+      if (containsPath(resolved, instance)) return
       const dir = (yield* fs.isDir(resolved)) ? resolved : path.dirname(resolved)
       if (!scanned.has(dir)) dirs.add(dirGlob(dir))
+    })
+    for (const file of paths) {
+      const resolved = yield* resolve(file, input.cwd, input.shell)
+      yield* mark(resolved)
+    }
+    for (const entry of joins) {
+      yield* mark(yield* joined(entry, input.cwd, input.shell))
     }
     return { managedShell, managedDirs: [...dirs] }
+    // kilocode_change end
   })
 
   const check = Effect.fn("ShellTool.permission")(function* (ctx: Tool.Context, input: PermissionInput) {
