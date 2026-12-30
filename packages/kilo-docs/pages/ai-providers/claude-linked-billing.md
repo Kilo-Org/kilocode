@@ -15,6 +15,12 @@ Kilo offers two separate Claude options:
 Linked billing works with **Claude API organizations** only, billed per token at API pricing. Claude Pro and Max subscriptions do not qualify.
 {% /callout %}
 
+{% callout type="info" title="Your Anthropic account's settings are not applied" %}
+The only thing that changes is billing. Your requests still run in Kilo's Anthropic organization, under Kilo's settings.
+
+For example, if your Anthropic account has zero data retention (ZDR), a HIPAA agreement, or customer-managed encryption keys, those do not apply to requests billed through the link. If you need any of these, or have FERPA requirements, [use your own Anthropic API key](/docs/ai-providers/anthropic) instead.
+{% /callout %}
+
 ## Link Claude billing
 
 To approve the link, you need the **Owner**, **Admin**, or **Billing** role in your Claude organization's [Console](https://platform.claude.com).
@@ -41,7 +47,6 @@ An organization has one link for all its members, and organization requests use 
 - Set or change the spend limit under [Linked platforms in Claude Console](https://platform.claude.com/linked-platforms).
 - If Anthropic declines billing, the request fails unless the optional **Fall back to Kilo credits** setting is enabled.
 - **Fall back to Kilo credits** is off by default and can be enabled on personal and organization BYOK pages. Organization owners and admins control the organization setting. When enabled, requests the link cannot serve continue through your saved BYOK routes and then Kilo credits.
-- Requests still run in Kilo's Anthropic organization, so your own organization's settings, such as data retention and encryption keys, do not apply.
 
 To stop using the link, choose **Remove from Kilo** on the card.
 
