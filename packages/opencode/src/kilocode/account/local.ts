@@ -1,8 +1,8 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
 import { lstat, rm } from "node:fs/promises"
-import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { homeDir } from "@opencode-ai/core/kilocode/global"
 import { defaultOrganizationId, type ClientContextResult } from "@kilocode/kilo-gateway"
 import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import { AccountContextError } from "../permission/account-context-wire"
@@ -28,6 +28,7 @@ import {
   type PolicyRevocations,
 } from "./store"
 import { keyringFor } from "./keyring"
+import { windowsLocalAppData } from "./windows-shell"
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
 export type LogoutOutcome = "signed_out" | "local_reset"
@@ -35,8 +36,7 @@ export type LogoutOutcome = "signed_out" | "local_reset"
 export function accountLocation(
   platform: NodeJS.Platform = process.platform,
   source: Readonly<Record<string, string | undefined>> = process.env,
-  home: string =
-    (platform === "win32" ? source.USERPROFILE || source.HOME : source.HOME || source.USERPROFILE) || homedir(),
+  home: string = homeDir(source, platform),
 ) {
   const env = environment(source.KILO_CLI_UTS_ENVIRONMENT)
   if (platform === "linux") {
@@ -47,7 +47,9 @@ export function accountLocation(
     return { dir: join(home, "Library", "Application Support", "kilo-uts"), env }
   }
   if (platform === "win32") {
-    return { dir: win32.join(home, "AppData", "Local", "kilo-uts"), env }
+    const xdg = source.XDG_DATA_HOME
+    const data = xdg && win32.isAbsolute(xdg) ? xdg : windowsLocalAppData()
+    return { dir: win32.join(data, "kilo-uts"), env }
   }
   throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")
 }

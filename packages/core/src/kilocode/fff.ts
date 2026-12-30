@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs"
-import os from "os"
 import path from "path"
+import { homeDir } from "./global"
 
 export const message =
   "Automatic indexing is disabled in home and filesystem root directories. Open a project folder to enable indexing. File tools remain available."
@@ -16,14 +16,6 @@ function real(directory: string) {
   } catch {
     return path.resolve(directory)
   }
-}
-
-function homeDir() {
-  const home =
-    process.platform === "win32"
-      ? process.env["USERPROFILE"] || process.env["HOME"]
-      : process.env["HOME"] || process.env["USERPROFILE"]
-  return (home || os.homedir()).trim()
 }
 
 export function allowed(directory: string, home = homeDir()) {

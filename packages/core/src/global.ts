@@ -5,7 +5,7 @@ import os from "os"
 import { Context, Effect, Layer } from "effect"
 import { Flock } from "./util/flock"
 import { markNoIndex } from "./kilocode/spotlight" // kilocode_change
-import { ensureRealDir, resolveState } from "./kilocode/global" // kilocode_change
+import { ensureRealDir, homeDir, resolveState } from "./kilocode/global" // kilocode_change
 import { Flag } from "./flag/flag"
 import { makeGlobalNode } from "./effect/app-node"
 
@@ -29,11 +29,7 @@ const tmp = path.join(os.tmpdir(), app)
 
 const paths = {
   get home() {
-    const home =
-      process.platform === "win32"
-        ? process.env["USERPROFILE"] || process.env["HOME"]
-        : process.env["HOME"] || process.env["USERPROFILE"]
-    return (home || os.homedir()).trim() // kilocode_change — defensive trim, see above
+    return homeDir() // kilocode_change — defensive trim, see above
   },
   data,
   bin: path.join(cache, "bin"),

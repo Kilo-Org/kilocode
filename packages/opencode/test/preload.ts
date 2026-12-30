@@ -8,8 +8,11 @@ import { afterAll } from "bun:test"
 import { remove as cleanup } from "./kilocode/cleanup" // kilocode_change
 
 // Set XDG env vars FIRST, before any src/ imports
-const dir = path.join(os.tmpdir(), "opencode-test-data-" + process.pid)
-await fs.mkdir(dir, { recursive: true })
+// kilocode_change start - canonicalize Windows 8.3 temp paths before exposing HOME
+const raw = path.join(os.tmpdir(), "opencode-test-data-" + process.pid)
+await fs.mkdir(raw, { recursive: true })
+const dir = process.platform === "win32" ? await fs.realpath(raw) : raw
+// kilocode_change end
 afterAll(async () => {
   const { AppRuntime } = await import("../src/effect/app-runtime")
   await AppRuntime.dispose()

@@ -68,6 +68,7 @@ function forkStderrDrain(stream: ReadableStream<Uint8Array>, into: string[]) {
 function isolatedEnv(home: string, configJson: string): Record<string, string> {
   return {
     HOME: home,
+    USERPROFILE: home, // kilocode_change
     XDG_CONFIG_HOME: path.join(home, ".config"),
     XDG_DATA_HOME: path.join(home, ".local/share"),
     XDG_STATE_HOME: path.join(home, ".local/state"),
