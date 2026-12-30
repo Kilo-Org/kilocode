@@ -1,6 +1,7 @@
 import { Duration, Effect, Schema } from "effect"
 import { assertNetwork } from "@kilocode/sandbox"
 import { serveAccount } from "@/kilocode/account/serve"
+import { resolveKey } from "@/kilocode/provider/static-key"
 
 export const MAX_KILO_EXA_RESULTS = 10
 
@@ -44,6 +45,16 @@ export const callKiloExa = Effect.fn("WebSearchKiloExa.call")(function* (
   const network = yield* Effect.result(assertNetwork("tool:websearch", "executeTool"))
   if (network._tag === "Failure") {
     if (required) return yield* Effect.fail(network.failure)
+    return undefined
+  }
+  // Kilo search accepts only a signed-in session, never KILO_API_KEY, and a key run never spends the saved login (D17).
+  if (resolveKey().kind !== "none") {
+    if (required)
+      return yield* Effect.die(
+        new Error(
+          "Kilo web search needs a signed-in Kilo account. Unset KILO_API_KEY and run kilo account login, or set KILO_WEBSEARCH_PROVIDER=exa to use MCP.",
+        ),
+      )
     return undefined
   }
   const body = JSON.stringify({

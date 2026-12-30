@@ -1253,6 +1253,8 @@ export function managedAccount(
   }
 
   async function sessionIngestCredential(expectedOwner: string) {
+    // No upload into the saved login's history while KILO_API_KEY is set, even for a session it already owns (D15).
+    if (resolveKey().kind !== "none") return
     const snapshot = ingestAccountSnapshot()
     if (!snapshot) return
     const { state: status } = await read()

@@ -43,9 +43,14 @@ it.instance("uses managed Exa only after permission and keeps MCP fallback, over
     const requests: string[] = []
     const http = HttpClient.make((request) => {
       requests.push(request.url)
-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({
-        result: { content: [{ type: "text", text: "MCP answer" }] },
-      })))
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            result: { content: [{ type: "text", text: "MCP answer" }] },
+          }),
+        ),
+      )
     })
     let allowed = false
     let granted = false
@@ -62,7 +67,10 @@ it.instance("uses managed Exa only after permission and keeps MCP fallback, over
       abort: AbortSignal.any([]),
       messages: [],
       metadata: () => Effect.void,
-      ask: () => Effect.sync(() => { allowed = true }),
+      ask: () =>
+        Effect.sync(() => {
+          allowed = true
+        }),
     }
     const search = tool.execute({ query: "drone" }, ctx)
     const fallback = yield* search
@@ -204,5 +212,26 @@ describe("callKiloExa error handling", () => {
   test("dies when response body is not valid ExaResponse shape", async () => {
     const exit = await runCall({ query: "x" }, () => okJson({ nope: true }))
     expect(Exit.isFailure(exit)).toBe(true)
+  })
+})
+
+describe("Kilo Exa on a KILO_API_KEY run", () => {
+  test("never uses the saved login and says why", async () => {
+    const prior = process.env.KILO_API_KEY
+    process.env.KILO_API_KEY = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+    const exa = spyOn(serveAccount, "exa")
+    try {
+      const optional = await Effect.runPromiseExit(callKiloExa({ query: "q" }, AbortSignal.any([]), false))
+      expect(Exit.isSuccess(optional) && optional.value).toBeUndefined()
+      const required = await Effect.runPromiseExit(callKiloExa({ query: "q" }, AbortSignal.any([]), true))
+      expect(Exit.isFailure(required) ? Cause.pretty(required.cause) : "").toContain(
+        "Kilo web search needs a signed-in Kilo account. Unset KILO_API_KEY",
+      )
+      expect(exa).not.toHaveBeenCalled()
+    } finally {
+      exa.mockRestore()
+      if (prior === undefined) delete process.env.KILO_API_KEY
+      else process.env.KILO_API_KEY = prior
+    }
   })
 })
