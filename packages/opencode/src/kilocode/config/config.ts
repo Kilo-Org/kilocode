@@ -349,6 +349,8 @@ export namespace KilocodeConfig {
    */
   export async function loadLegacyConfigs(input: {
     projectDir: string
+    /** Where the project .kilocodeignore lives: the worktree root, whose relative paths permissions match. Defaults to projectDir. */
+    ignoreDir?: string
     merge: MergeFn
   }): Promise<{ config: Config.Info; warnings: Config.Warning[] }> {
     const warnings: Config.Warning[] = []
@@ -428,7 +430,7 @@ export namespace KilocodeConfig {
 
     // Load .kilocodeignore patterns
     try {
-      const permission = await IgnoreMigrator.loadIgnoreConfig(input.projectDir)
+      const permission = await IgnoreMigrator.loadIgnoreConfig(input.ignoreDir ?? input.projectDir)
       if (Object.keys(permission).length > 0) {
         result = input.merge(result, { permission })
         log.debug("loaded kilocode ignore patterns", {

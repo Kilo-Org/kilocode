@@ -590,6 +590,7 @@ const layer = Layer.effect(
         const legacy = yield* Effect.promise(() =>
           KilocodeConfig.loadLegacyConfigs({
             projectDir: ctx.directory,
+            ignoreDir: projectRoot,
             merge: mergeConfigConcatArrays,
           }),
         )
