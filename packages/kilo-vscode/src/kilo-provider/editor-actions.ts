@@ -1,6 +1,7 @@
+import { homedir } from "node:os"
 import * as vscode from "vscode"
 import { buildPreviewPath, getPreviewCommand, getPreviewDir, parseImage, trimEntries } from "../image-preview"
-import { escapeGlob, isAbsolutePath } from "../path-utils"
+import { escapeGlob, expandHome, isAbsolutePath } from "../path-utils"
 import { validateFiles } from "./file-links"
 import type { DiffVirtualFile, DiffVirtualProvider } from "../DiffVirtualProvider"
 import { isPRReviewComment, parseReview, type PRReviewCommentData } from "../shared/review-comments"
@@ -220,7 +221,11 @@ function findFallback(dir: string, filePath: string, line?: number, column?: num
 }
 
 function openFile(dir: string, filePath: string, line?: number, column?: number): void {
-  const uri = isAbsolutePath(filePath) ? vscode.Uri.file(filePath) : vscode.Uri.joinPath(vscode.Uri.file(dir), filePath)
+  // Expand `~` first so home references outside the workspace open the real
+  // file instead of failing the stat under the session directory and ending
+  // in a misleading "File not found" warning.
+  const file = expandHome(filePath, homedir())
+  const uri = isAbsolutePath(file) ? vscode.Uri.file(file) : vscode.Uri.joinPath(vscode.Uri.file(dir), file)
   vscode.workspace.fs.stat(uri).then(
     (stat) => {
       if (stat.type & vscode.FileType.Directory) {
@@ -229,6 +234,6 @@ function openFile(dir: string, filePath: string, line?: number, column?: number)
       }
       show(uri, line, column)
     },
-    () => findFallback(dir, filePath, line, column),
+    () => findFallback(dir, file, line, column),
   )
 }

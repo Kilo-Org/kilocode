@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { contains, escapeGlob, isAbsolutePath } from "../../src/path-utils"
+import { contains, escapeGlob, expandHome, isAbsolutePath } from "../../src/path-utils"
 
 describe("isAbsolutePath", () => {
   // ── Unix absolute paths ──────────────────────────────────────────────
@@ -161,6 +161,27 @@ describe("isAbsolutePath", () => {
     it("rejects path starting with single dot", () => {
       expect(isAbsolutePath(".")).toBe(false)
     })
+  })
+})
+
+describe("expandHome", () => {
+  it("expands a home reference outside the workspace", () => {
+    expect(expandHome("~/.config/foo", "/Users/x")).toBe("/Users/x/.config/foo")
+  })
+
+  it("expands bare tilde to the home directory", () => {
+    expect(expandHome("~", "/Users/x")).toBe("/Users/x")
+  })
+
+  it("expands a Windows-style home reference", () => {
+    expect(expandHome("~\\.config\\foo", "/Users/x")).toContain("foo")
+    expect(expandHome("~\\.config\\foo", "/Users/x")).not.toStartWith("~")
+  })
+
+  it("leaves other paths unchanged", () => {
+    expect(expandHome("/Users/x/.config/foo", "/Users/x")).toBe("/Users/x/.config/foo")
+    expect(expandHome("src/index.ts", "/Users/x")).toBe("src/index.ts")
+    expect(expandHome("~other/file.ts", "/Users/x")).toBe("~other/file.ts")
   })
 })
 

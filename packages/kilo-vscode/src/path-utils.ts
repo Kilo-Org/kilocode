@@ -29,6 +29,21 @@ export function isAbsolutePath(filePath: string): boolean {
 }
 
 /**
+ * Expand a leading `~` home reference to the user's home directory.
+ *
+ * Chat file references often use `~/.config/...` for paths outside the
+ * workspace. Without expansion that is treated as a relative path under the
+ * session directory, the file is never found there, and the user is told
+ * "File not found" for a file that exists. Only `~` alone or `~/` / `~\`
+ * expand; `~user` forms are left unchanged.
+ */
+export function expandHome(filePath: string, home: string): string {
+  if (filePath === "~") return home
+  if (filePath.startsWith("~/") || filePath.startsWith("~\\")) return path.join(home, filePath.slice(2))
+  return filePath
+}
+
+/**
  * Whether `candidate` resolves to a location inside `root`.
  *
  * Rejects UNC candidates, absolute paths outside the root, and `../` traversal
