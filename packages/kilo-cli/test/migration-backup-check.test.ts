@@ -7,6 +7,7 @@ import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
 import { MigrationBackup } from "../src/migration/backup"
+import { mapFiles } from "../src/migration/files"
 import { MigrationRecord } from "../src/migration/record"
 import { cleanup, closeAll, day, now, v1Profile } from "./lib/v1-machine"
 
@@ -15,6 +16,20 @@ import { cleanup, closeAll, day, now, v1Profile } from "./lib/v1-machine"
 // opens the store, the user chooses what happens, and no backup is ever deleted.
 
 afterEach(cleanup)
+
+test("large inventories keep order without opening a file per session at once", async () => {
+  let active = 0
+  let peak = 0
+  const ids = Array.from({ length: 4097 }, (_, i) => `ses_${i}`)
+  const result = await mapFiles(ids, async (id) => {
+    peak = Math.max(peak, ++active)
+    await Promise.resolve()
+    active--
+    return id
+  })
+  expect(peak).toBeLessThanOrEqual(32)
+  expect(result).toEqual(ids)
+})
 
 const shared = { KILO_DISABLE_CHANNEL_DB: "1" }
 const since = new Date(now - 15 * day).toISOString()

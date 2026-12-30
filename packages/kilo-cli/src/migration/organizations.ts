@@ -27,6 +27,7 @@ import { Effect, Layer, References } from "effect"
 import { createHash } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
+import { mapFiles } from "./files"
 import { MigrationConvert } from "./convert"
 import type { MigrationExtras } from "./extras"
 
@@ -69,13 +70,11 @@ export async function copy(input: Input): Promise<Copied> {
     Object.values(folders).map((folder) => readdir(path.join(input.data, "storage", folder)).catch(() => [])),
   )
   const moved = new Map(input.sessions.map((id) => [sha256(id), id]))
-  const texts = await Promise.all(
-    input.sessions.map(async (id) => ({
+  const texts = await mapFiles(input.sessions, async (id) => ({
       id,
       visibility: await read(input.data, folders.visibility, id),
       ingestOwner: await read(input.data, folders.ingestOwner, id),
-    })),
-  )
+    }))
   return withStore(input, write(texts, files.flat(), moved))
 }
 

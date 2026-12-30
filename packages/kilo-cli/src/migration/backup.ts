@@ -28,6 +28,7 @@ import { Schema } from "effect"
 import { KiloApp } from "../app"
 import { KiloDatabase } from "../database"
 import { MigrationFailure } from "./failure"
+import { mapFiles } from "./files"
 import { MigrationHolders } from "./holders"
 import { MigrationInventory } from "./inventory"
 import { MigrationTar } from "./tar"
@@ -530,21 +531,20 @@ export async function copyPath(root: string, relative: string, link = false) {
 
 /** The copies and links that are missing or don't match `backup.json`. */
 async function copyDamage(target: string, found: Manifest) {
-  const files = await Promise.all(
-    found.files.map(async (file) => {
+  const files = await mapFiles(found.files, async (file) => {
       const hash = await copyPath(target, file.path).then(sha256).catch((error: NodeJS.ErrnoException) => {
         if (transient.has(error.code ?? "")) throw error
         return undefined
       })
       return hash === file.sha256 ? [] : [file.path]
-    }),
-  )
-  const links = await Promise.all(
-    found.links.map(async (link) => {
-      const pointed = await copyPath(target, link.path, true).then((file) => readlink(file)).catch(() => undefined)
+    })
+  const links = await mapFiles(found.links, async (link) => {
+      const pointed = await copyPath(target, link.path, true).then((file) => readlink(file)).catch((error: NodeJS.ErrnoException) => {
+        if (transient.has(error.code ?? "")) throw error
+        return undefined
+      })
       return pointed === link.target ? [] : [link.path]
-    }),
-  )
+    })
   return [...files.flat(), ...links.flat()]
 }
 
