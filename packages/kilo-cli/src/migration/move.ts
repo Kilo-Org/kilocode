@@ -179,7 +179,11 @@ export function make(ctx: Context) {
    */
   async function chosen(migration: Migration, choice: KiloMigrationRpc.BackupChoice | undefined) {
     const backup = migration.backup
-    if (choice === undefined) return backup?.state === "failed" ? { ...backup, state: "pending" as const } : backup
+    if (choice === undefined) {
+      // A failed check still identifies a published backup, even if its manifest is gone.
+      if (migration.error?.backup) return backup
+      return backup?.state === "failed" ? { ...backup, state: "pending" as const } : backup
+    }
     const found = migration.error?.backup?.case
     const allowed = found === "damaged" ? ["new", "none"] : found === "outdated" ? ["new", "keep"] : []
     if (!backup || !allowed.includes(choice))
@@ -250,9 +254,12 @@ export function make(ctx: Context) {
     const backup = migration.backup
     // A backup this pass makes is checked as it is made. One made before (the record says it passed, or a run stopped
     // after the folder got its name and before it recorded that) is checked again, before anything opens the store.
-    if (backup && !backup.declined && (backup.state === "passed" || existsSync(backup.path)))
-      await checkBackup(backup.path, backup.outdated === true)
-    if (backup !== undefined && !backup.declined && backup.state !== "passed") await ctx.backup()
+    if (backup && !backup.declined) {
+      const published = backup.state === "running" ? existsSync(backup.path) : MigrationBackup.complete(backup.path)
+      if (backup.state === "passed" || backup.state === "failed" || published)
+        await checkBackup(backup.path, backup.outdated === true)
+      if (backup.state !== "passed") await ctx.backup()
+    }
     // The restart opens `kilo.db`: a Kilo v1 app that started during the backup must quit first.
     await MigrationBackup.refuseHolders(ctx.store)
     await keepHistory()
