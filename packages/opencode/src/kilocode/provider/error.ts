@@ -12,7 +12,12 @@ export type Frame = {
 const payload = z.looseObject({
   code: z.union([z.string(), z.number()]).nullish(),
   message: z.string().nullish(),
+  type: z.string().nullish(),
 })
+
+// Provider-native error types such as `new_api_error` arrive instead of
+// the `error` envelope type. Accept those, but not unrelated frame types.
+const errorType = z.union([z.undefined(), z.string().regex(/error$/i)]).optional()
 
 // OpenAI Responses API terminal frame forwarded by @ai-sdk/openai >= 3.0.82
 const terminal = z.looseObject({
@@ -24,13 +29,13 @@ const terminal = z.looseObject({
 // nested `error` record wins over bare top-level fields and gateway
 // wrappers keep the specific inner code
 const wrapper = z.looseObject({
-  type: z.undefined().optional(),
+  type: errorType,
   error: payload,
 })
 
 // Bare error object
 const bare = z.looseObject({
-  type: z.undefined().optional(),
+  type: errorType,
   code: z.union([z.string(), z.number(), z.null()]),
   message: z.string(),
 })
@@ -50,12 +55,13 @@ export function frame(body: unknown): Frame {
   return { ...body, error: isRecord(body.error) ? body.error : undefined }
 }
 
-const RETRYABLE = /rate.?limit|too.?many.?requests|rate increased too quickly|exhausted|overload|server|unavailable|timeout/i
+const RETRYABLE =
+  /rate.?limit|too.?many.?requests|rate increased too quickly|exhausted|overload|server|unavailable|timeout|get_channel_failed/i
 // Keep free-form message matching narrow: Session.retryable only applied
 // rate-limit phrases to prose; the wider pattern above is for structured
 // code/type fields only
 const RETRYABLE_TEXT =
-  /rate increased too quickly|rate.?limit|too.?many.?requests|try again (?:later|in\b)|(?:currently|temporarily) at capacity|temporarily unavailable/i
+  /rate increased too quickly|rate.?limit|too.?many.?requests|try again (?:later|in\b)|(?:currently|temporarily) at capacity|temporarily unavailable|no available channel/i
 
 // Must stay at least as permissive as the Session.retryable heuristics that
 // applied when these frames still surfaced as NamedError.Unknown, or
