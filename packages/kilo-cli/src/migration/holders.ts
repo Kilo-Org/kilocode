@@ -3,7 +3,7 @@
 // confirmed doesn't stop by itself.
 export * as MigrationHolders from "./holders"
 
-import { readdir, readFile, readlink } from "node:fs/promises"
+import { readdir, readFile, readlink, realpath } from "node:fs/promises"
 
 /** A process holding one of the files: its command name and PID. */
 export type Holder = { readonly pid: number; readonly command: string }
@@ -48,15 +48,16 @@ export function parse(output: string): Holder[] {
 }
 
 /** The processes whose open file descriptors point at `files`, read from `/proc`. */
-async function proc(files: readonly string[]) {
-  const wanted = new Set(files)
-  const pids = (await readdir("/proc").catch(() => [])).filter((name) => /^\d+$/.test(name))
+export async function proc(files: readonly string[], root = "/proc") {
+  // Linux reports the resolved path, even if the profile was opened through a symlink.
+  const wanted = new Set(await Promise.all(files.map((file) => realpath(file).catch(() => file))))
+  const pids = (await readdir(root).catch(() => [])).filter((name) => /^\d+$/.test(name))
   const found = await Promise.all(
     pids.map(async (pid) => {
-      const fds = await readdir(`/proc/${pid}/fd`).catch(() => [])
-      const targets = await Promise.all(fds.map((fd) => readlink(`/proc/${pid}/fd/${fd}`).catch(() => "")))
+      const fds = await readdir(`${root}/${pid}/fd`).catch(() => [])
+      const targets = await Promise.all(fds.map((fd) => readlink(`${root}/${pid}/fd/${fd}`).catch(() => "")))
       if (!targets.some((target) => wanted.has(target))) return []
-      const command = (await readFile(`/proc/${pid}/comm`, "utf8").catch(() => "")).trim()
+      const command = (await readFile(`${root}/${pid}/comm`, "utf8").catch(() => "")).trim()
       return [{ pid: Number(pid), command }]
     }),
   )

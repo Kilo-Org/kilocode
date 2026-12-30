@@ -8,6 +8,7 @@ import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
 import { MigrationBackup } from "../src/migration/backup"
+import { MigrationHolders } from "../src/migration/holders"
 import { MigrationBind } from "../src/migration/bind"
 import { MigrationFailure } from "../src/migration/failure"
 import { MigrationTar } from "../src/migration/tar"
@@ -359,6 +360,18 @@ test("a source that cannot be inspected is not a missing optional file", async (
   const paths = { ...box.paths, config: path.join(box.store, "not-a-directory") }
   await expect(MigrationBackup.run({ ...box, paths, target, env: shared })).rejects.toMatchObject({ code: "ENOTDIR" })
   expect(existsSync(target)).toBe(false)
+})
+
+test.skipIf(process.platform === "win32")("proc sees a resolved descriptor for a symlinked data directory", async () => {
+  const box = await filled()
+  const proc = path.join(box.root, "proc")
+  const alias = path.join(box.root, "alias")
+  await symlink(box.paths.data, alias)
+  await mkdir(path.join(proc, "123", "fd"), { recursive: true })
+  await symlink(box.store, path.join(proc, "123", "fd", "4"))
+  await writeFile(path.join(proc, "123", "comm"), "fixture\n")
+  expect(await MigrationHolders.proc([path.join(alias, "kilo.db")], proc)).toEqual([{ pid: 123, command: "fixture" }])
+  expect(await MigrationHolders.proc([path.join(alias, "other.db")], proc)).toEqual([])
 })
 
 test("another process holding the store is named, and the backup doesn't start", async () => {
