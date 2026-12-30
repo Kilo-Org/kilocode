@@ -26,7 +26,7 @@ Seat limits depend on the member's role:
 
 ## Adding Team Members
 
-1. **Navigate to Organization Tab** in your profile page and click on the team you want to manage
+1. **Navigate to your profile page**, open **Your Organizations**, and select **View details** next to the team you want to manage to open its Organization page
 2. **Click "Invite Member"** button
 3. **Enter the team member's email address**
 4. **Select an initial role** from the available options
@@ -50,18 +50,18 @@ When an organization requires [Single Sign-On (SSO)](/docs/collaborate/enterpris
 
 When team members leave:
 
-1. **Navigate to Organization tab**
+1. **Navigate to the team's Organization page** (profile page → **Your Organizations** → **View details**)
 2. **Find the departing member**
-3. **Click "Remove" button**
-4. **Confirm removal**
+3. **Select Edit member** next to the member
+4. **Click Delete**, then **Confirm**
 5. **Seat becomes available** immediately
 
 ## Changing Team Member Roles
 
 Promote or demote team members as needed:
 
-1. **Locate team member** in the Organization tab
-2. **Open edit mode** for the active member
+1. **Locate the team member** on the team's Organization page
+2. **Select Edit member** for the active member
 3. **Select a new role** from the role dropdown
 
 The change applies immediately. There is no confirmation dialog and no email notification.
@@ -74,7 +74,7 @@ Role changes have these constraints:
 
 ### Viewing Team Status
 
-The Organization tab shows:
+The team's Organization page shows:
 
 - **Active members**
 - **Pending invitations** awaiting acceptance

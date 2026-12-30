@@ -44,6 +44,17 @@ describe("team management documentation", () => {
     )
   })
 
+  it("documents the current profile navigation and member removal flow", () => {
+    expect(teamManagement).toContain(
+      "**Your Organizations**, and select **View details**",
+    )
+    expect(teamManagement).toContain("**Select Edit member** next to the member")
+    expect(teamManagement).toContain("**Click Delete**, then **Confirm**")
+    expect(teamManagement).not.toContain("**Navigate to Organization Tab**")
+    expect(teamManagement).not.toContain("Click \"Remove\" button")
+    expect(teamManagement).not.toContain("Organization tab")
+  })
+
   it("keeps the sub-organization invite rule out of the SSO-enforced section", () => {
     const ssoStart = teamManagement.indexOf("### SSO-Enforced Organizations")
     const removingStart = teamManagement.indexOf("## Removing Team Members")

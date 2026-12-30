@@ -71,6 +71,23 @@ describe("dashboard organization overview documentation", () => {
     expect(overview).not.toContain("Quick actions")
   })
 
+  it("documents the Integrations sidebar summary", () => {
+    const page = read()
+
+    expect(page).toContain(
+      "- **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, Slack, Linear, and DoltHub for organization workflows, plus Discord when installed.",
+    )
+  })
+
+  it("documents the Providers tab filters", () => {
+    const page = read()
+
+    expect(page).toContain(
+      "- Filter the **Providers** tab further by **No training**, **ZDR**, **Requires**, and **Headquarters**",
+    )
+    expect(page).not.toContain("**No training**, **ZDR**, **Region**, and **Headquarters**")
+  })
+
   it("documents plan and role visibility for overview cards", () => {
     const page = read()
     const start = page.indexOf("### Organization overview cards")
@@ -173,9 +190,9 @@ describe("dashboard usage documentation", () => {
     expect(usage).not.toContain("By Model & Day")
 
     expect(usage).toContain(
-      "Owners, Admins, and Billing Managers can view organization-wide usage",
+      "Owners and Billing Managers can view organization-wide usage",
     )
-    expect(usage).toContain("Members only see their own usage")
+    expect(usage).toContain("Admins and Members only see their own usage")
     expect(usage).not.toContain("Members can view team usage data")
   })
 })
@@ -229,9 +246,9 @@ describe("team analytics usage documentation", () => {
     expect(analytics).not.toContain("By Model & Day View")
 
     expect(analytics).toContain(
-      "Owners, Admins, and Billing Managers can view organization-wide usage",
+      "Owners and Billing Managers can view organization-wide usage",
     )
-    expect(analytics).toContain("Members only see their own usage")
+    expect(analytics).toContain("Admins and Members only see their own usage")
   })
 
   it("keeps cost-controls usage documentation aligned with current controls and roles", () => {

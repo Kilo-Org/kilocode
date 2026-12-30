@@ -111,7 +111,7 @@ Cloud Agent compute usage appears in the separate **Compute charges** tab, kept 
 
 ## Role Access
 
-Owners, Admins, and Billing Managers can view organization-wide usage, including child organizations and **All Organizations** for parent organizations. Members only see their own usage. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
+Owners and Billing Managers can view organization-wide usage, including child organizations and **All Organizations** for parent organizations. Admins and Members only see their own usage. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
 
 ## Understanding the Data
 
