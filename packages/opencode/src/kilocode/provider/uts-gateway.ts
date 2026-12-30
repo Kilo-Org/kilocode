@@ -419,14 +419,17 @@ function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
   const entryKey = stamp
   if (catalog?.key === entryKey && catalog.expires > Date.now()) return catalog.pending
   const entry: Entry = { key: entryKey, expires: Date.now() + CATALOG_TTL_MS, pending: Promise.resolve(undefined) }
-  const refused = { reason: undefined as string | undefined }
+  const refused = { reason: undefined as string | undefined, status: undefined as number | undefined }
   const pending = fetchKiloModels({
     managed: {
       baseURL: key.base,
       fetch: async (url, init) => {
         const res = await fetch(url, { ...init, headers: keyHeaders(key, init.headers), redirect: "error" })
         const body = await res.text()
-        if (res.status === 401 || res.status === 403) refused.reason = parsed(body)
+        if (res.status === 401 || res.status === 403) {
+          refused.reason = parsed(body)
+          refused.status = res.status
+        }
         return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
       },
     },
@@ -439,7 +442,7 @@ function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
         status: "unavailable",
         message:
           result.error.kind === "unauthorized"
-            ? keyMessages.rejected(key.value, refused.reason)
+            ? keyMessages.rejected(key.value, refused.reason, refused.status)
             : "The Kilo model catalog is unavailable.",
         failure:
           result.error.kind === "unauthorized"
@@ -652,7 +655,7 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
           if (response.status === 401 || response.status === 403) {
             // Still under the request deadline and cancellation: a stalled error body must not hang the turn.
             const reason = parsed(await response.text())
-            throw fail(keyMessages.rejected(keyed.value, reason), response.status)
+            throw fail(keyMessages.rejected(keyed.value, reason, response.status), response.status)
           }
           timeout.clear()
           const remaining = deadline === undefined ? undefined : deadline - Date.now()

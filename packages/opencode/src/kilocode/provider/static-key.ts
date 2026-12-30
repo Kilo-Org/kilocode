@@ -1,18 +1,18 @@
 import { ENV_KILO_AI_GATEWAY_URL, ENV_KILO_API_URL, resolveKiloAiGatewayBase } from "@kilocode/kilo-gateway"
 import { isRecord } from "@/util/record"
-import { environment, managedApiBase, managedGatewayBase } from "../account/uts"
+import { environment, managedApiBase, managedGatewayBase, managedProfileBase } from "../account/uts"
 
 /**
  * A static Kilo key from `KILO_API_KEY`. When set, it is the only credential the `kilo` provider uses in this
  * process: the managed login is never consulted, and a rejected key never falls back to it.
  *
- * - `key`: a personal access token or bot key, sent to an official Kilo gateway.
+ * - `key`: a personal access token, bot key or UTS access token (`at+jwt`), sent to an official Kilo gateway.
  * - `proxy`: any value, sent unchanged to a gateway URL that is not Kilo's (a credential proxy decides).
  * - `legacy`, `invalid`: refused locally before any request.
  */
 export type Resolved =
   | { kind: "none" }
-  | { kind: "key"; value: string; type: "personal access token" | "bot key"; base: string }
+  | { kind: "key"; value: string; type: "personal access token" | "bot key" | "UTS access token"; base: string }
   | { kind: "proxy"; value: string; base: string }
   | { kind: "legacy"; value: string }
   | { kind: "invalid"; value: string }
@@ -22,14 +22,38 @@ const PREFIXES = [
   ["kilo_bot_", "bot key"],
 ] as const
 const JWT = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/
+// A bearer is one printable ASCII token: no whitespace, control or non-ASCII characters.
+const TOKEN = /^[\x21-\x7e]+$/
+// The UTS access token header check, as in cloud's `classifyBearerFamily` (packages/verify/src/bearer-family.ts).
+const ACCESS_TOKEN_ALGORITHMS = ["EdDSA", "ML-DSA-87"]
+
+function accessToken(value: string) {
+  const header = value.slice(0, value.indexOf("."))
+  const decoded: unknown = (() => {
+    try {
+      return JSON.parse(Buffer.from(header, "base64url").toString("utf8"))
+    } catch {
+      return undefined
+    }
+  })()
+  if (!isRecord(decoded) || typeof decoded.alg !== "string" || typeof decoded.typ !== "string") return false
+  return (
+    ACCESS_TOKEN_ALGORITHMS.includes(decoded.alg) &&
+    decoded.typ.toLowerCase().replace(/^application\//, "") === "at+jwt"
+  )
+}
 
 export const PROFILE_URL = "https://app.kilo.ai/profile"
 
 export const messages = {
   legacy: `KILO_API_KEY holds a legacy Kilo API key, which this version of Kilo no longer accepts. Create a personal access token at ${PROFILE_URL} and set KILO_API_KEY to it.`,
   invalid: `KILO_API_KEY is not a Kilo personal access token (kilo_pat_...) or bot key (kilo_bot_...). Create one at ${PROFILE_URL}.`,
-  rejected: (value: string, reason?: string) =>
-    `Kilo API key from KILO_API_KEY (${mask(value)}) was rejected${display(value, reason)}. Create a new token at ${PROFILE_URL} and set KILO_API_KEY, or unset KILO_API_KEY to use your signed-in Kilo account (kilo account login).`,
+  rejected: (value: string, reason?: string, status?: number) =>
+    `Kilo API key from KILO_API_KEY (${mask(value)}) was rejected${display(value, reason)}. ${
+      status === 403 && process.env.KILO_ORG_ID?.trim()
+        ? "Check that KILO_ORG_ID names an organization this key may use, or unset KILO_ORG_ID."
+        : `Create a new token at ${PROFILE_URL} and set KILO_API_KEY, or unset KILO_API_KEY to use your signed-in Kilo account (kilo account login).`
+    }`,
 }
 
 const MAX_REASON = 200
@@ -40,7 +64,7 @@ function display(value: string, reason?: string) {
   const text = (reason ?? "")
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
-    .replaceAll(value, mask(value))
+    .replaceAll(value, () => mask(value))
     .replace(/\s+/g, " ")
     .trim()
     .replace(/\.+$/, "")
@@ -56,11 +80,11 @@ function trim(url: string) {
  * Whether a gateway base is on a Kilo host: the production or staging gateway or API origin. Decided by host only,
  * so a Kilo URL with an unusual path, query or userinfo still gets the key check.
  */
-function kiloHost(base: string) {
-  const url = URL.parse(base)
-  if (!url) return true
-  return (["production", "staging"] as const).some(
-    (env) => url.host === new URL(managedGatewayBase(env)).host || url.host === new URL(managedApiBase(env)).host,
+function kiloHost(url: URL) {
+  return (["production", "staging"] as const).some((env) =>
+    [managedGatewayBase(env), managedApiBase(env), managedProfileBase(env)].some(
+      (origin) => url.host === new URL(origin).host,
+    ),
   )
 }
 
@@ -72,10 +96,16 @@ export function resolveKey(): Resolved {
   const overridden =
     stage !== "development" && (!!env[ENV_KILO_AI_GATEWAY_URL]?.trim() || !!env[ENV_KILO_API_URL]?.trim())
   const base = trim(overridden ? resolveKiloAiGatewayBase(env) : managedGatewayBase(stage))
-  if (overridden && !kiloHost(base)) return { kind: "proxy", value, base }
+  const url = URL.parse(base)
+  // An override that is not an http(s) URL cannot be a proxy; refuse it instead of failing later as a network error.
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return { kind: "invalid", value }
+  if (overridden && !kiloHost(url)) return { kind: "proxy", value, base }
+  if (!TOKEN.test(value)) return { kind: "invalid", value }
   const prefix = PREFIXES.find((item) => value.startsWith(item[0]))
-  if (prefix) return { kind: "key", value, type: prefix[1], base }
-  if (JWT.test(value)) return { kind: "legacy", value }
+  if (prefix)
+    return value.length > prefix[0].length ? { kind: "key", value, type: prefix[1], base } : { kind: "invalid", value }
+  if (JWT.test(value))
+    return accessToken(value) ? { kind: "key", value, type: "UTS access token", base } : { kind: "legacy", value }
   return { kind: "invalid", value }
 }
 
@@ -83,7 +113,7 @@ export function resolveKey(): Resolved {
 export function refusal(body: string) {
   const parsed: unknown = JSON.parse(body.trim() || "null")
   if (!isRecord(parsed)) return undefined
-  if (typeof parsed.error === "string") return parsed.error
+  if (typeof parsed.error === "string") return typeof parsed.message === "string" ? parsed.message : parsed.error
   if (isRecord(parsed.error)) {
     if (typeof parsed.error.message === "string") return parsed.error.message
     if (typeof parsed.error.code === "string") return parsed.error.code

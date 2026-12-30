@@ -534,3 +534,20 @@ it.instance(
     }),
   cfg,
 )
+
+it.instance(
+  "a 403 org mismatch with KILO_ORG_ID set points at the organization, not a new token",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const server = yield* gateway(hits, () =>
+        Response.json({ success: false, error: "org_mismatch" }, { status: 403 }),
+      )
+      yield* official(server.url.href, PAT, { KILO_ORG_ID: crypto.randomUUID() })
+      const err = yield* Provider.use.getModel(ProviderV2.ID.kilo, ModelV2.ID.make("kilo-auto/free")).pipe(Effect.flip)
+      expect(err.message).toContain("was rejected: org_mismatch.")
+      expect(err.message).toContain("KILO_ORG_ID")
+      expect(err.message).not.toContain("Create a new token")
+    }),
+  cfg,
+)
