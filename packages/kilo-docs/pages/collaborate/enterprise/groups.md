@@ -64,15 +64,17 @@ Policy changes are enforced everywhere members use models, including the extensi
 ## Managed permission policies
 
 {% callout type="info" %}
-Your Enterprise organization must have managed permission policies enabled.
+Organization permission policies are available to **all Enterprise organizations**. Supported client minimums: **Kilo Code for VS Code 7.11.3+**, **Kilo CLI/TUI 7.11.3+**, and **Kilo for JetBrains 7.2.1-rc.27+** (bundled Core 7.11.3). **Cloud Agents are not supported yet.**
 {% /callout %}
 
-Managed permission policies are supported in the **VS Code extension**, **Kilo CLI/TUI**, and **JetBrains plugin**. Clients enforce policies client-side, and **Cloud Agents** are not covered by managed permission policies. A client that encounters an unsupported policy schema version fails closed and must be updated to a newer version of Kilo before managed operations resume.
+Clients enforce policies client-side. A client that encounters an unsupported policy schema version fails closed and must be updated to a newer version of Kilo before managed operations resume.
 
 1. As an Owner or Admin, open **Groups / Policies** > **Policies** > **Create policy**.
 2. Choose **Agent permissions** for tool access or [Client configuration](#client-configuration) for client settings.
 3. Name the policy, configure it, and save it.
 4. Attach it under **Defaults** for all direct members or **Groups** for specific groups.
+
+{% image src="/docs/img/enterprise/policy-authoring.webp" alt="Create policy drawer for a synthetic example policy showing the Supported clients notice with Kilo Code for VS Code 7.11.3+, Kilo CLI/TUI 7.11.3+, Kilo for JetBrains 7.2.1-rc.27+ bundled Core 7.11.3, and Cloud Agents are not supported yet." width="100%" caption="Create a named policy, then attach it to the defaults or a group. This synthetic example shows the final supported-client notice at the top of the editor." /%}
 
 ### Agent permissions
 
@@ -87,6 +89,7 @@ Start with the required **All OS** baseline. Use the editor tabs below or edit t
 - **Rule order:** The last matching rule wins. Put exceptions last.
 - **Fallback:** Applies when no rule matches. Without one, the list adds no restriction.
 - **Unrestricted mode** (`unrestricted_mode`): Choose **Allow** or **Deny** only.
+- **Approval provenance:** clients label organization-policy asks as organization-policy requests, separate from local asks. Local asks under an organization allow keep their normal local wording and choices, while local auto-approve and saved rules cannot answer organization-policy asks.
 
 #### JSON format and built-in tools
 
@@ -119,7 +122,7 @@ The `tools` map configures built-in tools by name. Each entry is either a shorth
 - **Layer size:** Up to 32 KiB of JSON per permission layer.
 - **Envelope size:** Up to 256 KiB of JSON per delivered policy envelope.
 - **Layers:** 1–202 permission layers per policy.
-- **Shell allowlist:** `allowed_shells` holds up to 16 unique lowercase shell IDs matching `^[a-z][a-z0-9-]{0,31}$`.
+- **Allowed shells:** `allowed_shells` holds up to 16 unique lowercase shell IDs matching `^[a-z][a-z0-9-]{0,31}$`.
 - **Cache lifetime:** `max_age_seconds` must be a positive integer up to 300 seconds.
 
 #### File permissions
@@ -200,19 +203,20 @@ The permission flags are independent. An enabled flag anywhere in the applicable
 
 ### Composition and enforcement
 
-Cloud resolves the input policy for the selected member and execution OS: it selects the organization-default and group policies that apply, includes each applicable policy's All OS baseline and matching OS addition as resolved layers, and delivers the resulting anonymous permission layers, effective Client Configuration, revision, and cache lifetime to Core. Cloud does not evaluate commands or tool calls, predict the final runtime decision, or replace Core rule evaluation. Core evaluates rules within each layer and composes the managed layers with local, agent, MDM, sandbox, and hard-agent restrictions using strictest wins.
-
-Enforcement is **fail-closed**. If the client cannot retrieve or validate the active policy, its cached policy expires, it gets an unauthorized or invalid response, or it sees an unsupported policy schema version, new managed operations pause with an organization policy error instead of continuing unrestricted. Restarting the client does not renew an expired cache. Changes to managed permission policies take effect on the member's next policy fetch; pending approvals are rechecked before execution, and a stale approval from an older policy revision is refused so the action must be retried for a new authorization. Commands already started are not terminated.
+- **Cloud resolution:** Cloud selects the applicable organization-default and group policies, includes each applicable policy's All OS baseline and matching OS addition as resolved layers, and delivers anonymous permission layers, effective Client Configuration, revision, and cache lifetime to Core. Cloud does not evaluate commands or tool calls, predict the final runtime decision, or replace Core rule evaluation.
+- **Core evaluation:** Core evaluates rules within each layer and composes the managed layers with local, agent, MDM, sandbox, and hard-agent restrictions using strictest wins.
+- **Fail-closed:** If the client cannot retrieve or validate the active policy, its cached policy expires, it gets an unauthorized or invalid response, or it sees an unsupported policy schema version, new managed operations pause with an organization policy error instead of continuing unrestricted. Restarting the client does not renew an expired cache.
+- **Changes:** Managed permission policy changes take effect on the member's next policy fetch. Pending approvals are rechecked before execution, and a stale approval from an older policy revision is refused so the action must be retried for a new authorization. Commands already started are not terminated.
 
 ### Inspect member policy
 
-Use **Inspect member policy** to select a direct member and execution OS and inspect the **Cloud-resolved input to Core**: the applicable organization-default and group policy source names and kinds, the anonymous resolved permission layers, the effective Client Configuration flags, and the policy revision. Diagnostics also shows model access decisions for the current catalog. It is explicitly not a final runtime command decision: local, MDM, sandbox, and hard-agent restrictions are not represented and can still ask or deny.
+Use **Inspect member policy** to select a direct member and execution OS and inspect the **Cloud-resolved input to Core**: the organization-default and group policy source names and kinds, the anonymous resolved permission layers, the effective Client Configuration flags, the policy revision, and model access decisions for the current catalog. It is explicitly not a final runtime command decision: local, MDM, sandbox, and hard-agent restrictions are not represented and can still ask or deny. The diagnostic is available read-only to Owners, Admins, and Billing managers.
 
-This diagnostic is available read-only to Owners, Admins, and Billing managers.
+{% image src="/docs/img/enterprise/member-policy-diagnostics.webp" alt="Effective member policy drawer for synthetic example data showing the Supported clients notice, the selected Example member placeholder (member@example.com) with Windows execution OS, Example model access, group policy sources, and agent permission layers with a revision." width="100%" caption="Inspect member policy shows the Cloud-resolved input to Core for a selected placeholder synthetic member and execution OS." /%}
 
-### Pilot test matrix
+### Behavior matrix
 
-Use this matrix to validate member behavior during the limited pilot. The examples are illustrative, not an organization's real configuration.
+Use this matrix to understand member behavior in supported clients. The examples are illustrative, not an organization's real configuration.
 
 | Area | Scenario | Expected decision |
 |---|---|---|
@@ -227,4 +231,4 @@ Use this matrix to validate member behavior during the limited pilot. The exampl
 | MCP | `mcp_tools` allows a tool but local config asks or denies it | Local approval or denial still applies; organization `allow` does not bypass it. |
 | MCP | `mcp_tools` denies a tool or sets fallback `deny` | Direct MCP tool calls and code-mode MCP calls are denied; MCP resource tools follow the server-scoped fallback. |
 | MCP | `mcp_tools` has a URL-constrained allow rule and the member uses a local stdio server | The URL constraint never matches a local server; the server's tools use name rules and the fallback. |
-| Shell startup | Member defines an alias or function in a shell startup profile | Outside the pilot guarantee; evaluated command text may differ from executed behavior. Use endpoint, MDM, or sandbox controls for stronger assurance. |
+| Shell startup | Member defines an alias or function in a shell startup profile | Outside the cooperative boundary; evaluated command text may differ from executed behavior. Use endpoint, MDM, or sandbox controls for stronger assurance. |
