@@ -11,9 +11,16 @@ import { Migration } from "../src/migration"
 import { MigrationGate } from "../src/migration/gate"
 import { MigrationRecord } from "../src/migration/record"
 import { cleanup, closeAll, machine, v1Store } from "./lib/v1-machine"
-import { serveStdio } from "./lib/serve"
+import { inheritedEnv, serveStdio } from "./lib/serve"
 
 afterEach(cleanup)
+
+test("fixture servers do not inherit Kilo credentials or profile overrides", () => {
+  expect(inheritedEnv({
+    PATH: "fixture", KILOCODE_TOKEN: "synthetic", kilocode_api_key: "synthetic", KILO_API_KEY: "synthetic",
+    KILO2_DB: "synthetic", OPENCODE_SERVER_PASSWORD: "synthetic", XDG_CONFIG_HOME: "synthetic",
+  })).toEqual({ PATH: "fixture" })
+})
 
 const password = "secret"
 const authorization = `Basic ${btoa(`opencode:${password}`)}`

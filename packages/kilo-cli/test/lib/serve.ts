@@ -12,19 +12,20 @@ type Box = {
 
 const password = "secret"
 
+export function inheritedEnv(env: NodeJS.ProcessEnv) {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^(XDG|OPENCODE|KILO2?|KILOCODE)_/i.test(key)))
+}
+
 /**
  * The environment of a Kilo process on `box`: its XDG folders and home, a fixture Kilo backend, the server password, and
  * none of this process's Kilo, OpenCode or XDG variables. Dispose the backend when done.
  */
 export async function machineEnv(box: Box, extra: Record<string, string> = {}) {
   const backend = fixture()
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("XDG_") && !/^(OPENCODE|KILO2?)_/.test(key)),
-  )
   const tmp = path.join(box.root, "tmp")
   await mkdir(tmp, { recursive: true })
   const env = {
-    ...inherited,
+    ...inheritedEnv(process.env),
     HOME: box.home,
     USERPROFILE: box.home,
     TMPDIR: tmp,
