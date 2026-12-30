@@ -63,14 +63,22 @@ export function create(options: Options) {
   const [error, setError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
   const abort = new AbortController()
+  const questions = new AbortController()
   const held = { release: undefined as (() => Promise<void>) | undefined, asking: false }
+  function leave() {
+    questions.abort()
+    void held.release?.().catch(() => {})
+    held.release = undefined
+  }
   onCleanup(() => {
     abort.abort()
-    void held.release?.()
+    leave()
   })
 
   /** Moves to the phase `status` calls for. Questions already open stay as they are while the move is pending. */
   async function apply(status: Status) {
+    if (abort.signal.aborted) return
+    if (status.state !== "pending" || status.elsewhere) leave()
     if (status.elsewhere) return setPhase({ kind: "elsewhere" })
     if (status.state === "no_v1_data") return options.onMoved()
     if (status.state === "done") {
@@ -83,13 +91,14 @@ export function create(options: Options) {
   }
 
   async function pending() {
-    if (phase().kind === "ask") return
+    if (questions.signal.aborted || phase().kind === "ask") return
     if (held.release) return ask()
     if (held.asking) return
     held.asking = true
     options
-      .lease({ signal: abort.signal, onWait: () => setPhase({ kind: "waiting" }) })
+      .lease({ signal: questions.signal, onWait: () => !questions.signal.aborted && setPhase({ kind: "waiting" }) })
       .then((release) => {
+        if (questions.signal.aborted) return release()
         held.release = release
         return ask()
       })
@@ -100,7 +109,7 @@ export function create(options: Options) {
   async function ask() {
     const window = (days: number) => options.api.inspect({ since: new Date(now() - days * DAY).toISOString() })
     const [inventory, twoWeeks, month] = await Promise.all([options.api.inspect({}), window(14), window(30)])
-    if (abort.signal.aborted || inventory.state !== "pending") return
+    if (questions.signal.aborted || inventory.state !== "pending") return
     const left = (found: KiloMigrationRpc.Inventory): Left => ({
       sessions: inventory.sessions.count - (found.selected?.count ?? 0),
       worktrees: found.agentManager?.outside ?? 0,

@@ -34,14 +34,16 @@ type Theme = Omit<ComponentProps<typeof ThemeProvider>, "children">
  * user continues from the report.
  */
 export function KiloMigrationWelcome(
-  props: Theme & { startup: { migration: Accessor<boolean>; directory: Accessor<string> }; children: JSX.Element },
+  props: Theme & { startup: { confirmed?: Accessor<boolean>; migration: Accessor<boolean>; directory: Accessor<string> }; children: JSX.Element },
 ) {
   const [moved, setMoved] = createSignal(false)
   return (
-    <Show when={props.startup.migration() && !moved()} fallback={props.children}>
-      <ThemeProvider mode={props.mode} detecting={props.detecting} source={props.source}>
-        <Connected directory={props.startup.directory()} onMoved={() => setMoved(true)} />
-      </ThemeProvider>
+    <Show when={props.startup.confirmed?.() ?? true}>
+      <Show when={props.startup.migration() && !moved()} fallback={props.children}>
+        <ThemeProvider mode={props.mode} detecting={props.detecting} source={props.source}>
+          <Connected directory={props.startup.directory()} onMoved={() => setMoved(true)} />
+        </ThemeProvider>
+      </Show>
     </Show>
   )
 }

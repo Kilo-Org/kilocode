@@ -26,6 +26,7 @@ import {
   warnings,
 } from "../../src/kilocode/migration/welcome"
 import { PromptHistoryProvider } from "../../src/prompt/history"
+import { FrecencyProvider } from "../../src/prompt/frecency"
 import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { createApi, createEventStream, createFetch, json } from "../fixture/tui-client"
 import { TestTuiContexts } from "../fixture/tui-environment"
@@ -135,6 +136,26 @@ test("the window that holds the lease asks the questions with each window's coun
   expect(phase.step).toBe("sessions")
   expect(phase.counts).toEqual({ twoWeeks: 3, month: 7 })
   expect(phase.left).toEqual({ twoWeeks: { sessions: 9, worktrees: 2 }, month: { sessions: 5, worktrees: 1 } })
+  dispose()
+  expect(queue.held.released).toBe(1)
+})
+
+test("another window starting cancels a waiter and releases a late lease", async () => {
+  const fake = server({ state: "pending" })
+  const free = Promise.withResolvers<void>()
+  const queue = lease(free.promise)
+  const cancelled = Promise.withResolvers<void>()
+  const { flow, dispose } = flowOf(fake.api, (input) => {
+    input.signal.addEventListener("abort", () => cancelled.resolve())
+    return queue.take(input)
+  })
+  await until(() => flow.phase().kind === "waiting")
+  fake.state.status = { state: "converting" }
+  await cancelled.promise
+  free.resolve()
+  await until(() => queue.held.released === 1)
+  expect(flow.phase().kind).toBe("running")
+  expect(fake.state.calls.map((call) => call.method)).not.toContain("inspect")
   dispose()
   expect(queue.held.released).toBe(1)
 })
@@ -389,7 +410,10 @@ test("the app, its prompt and its prompt history mount only once the move is don
     onMount(() => mounted.app++)
     return <text>the app</text>
   }
-  const [migration] = createSignal(true)
+  const frecency = path.join(state, "frecency.jsonl")
+  await Bun.write(frecency, v1)
+  const [confirmed, confirm] = createSignal(false)
+  const [migration, requireMove] = createSignal(false)
   const app = await testRender(
     () => (
       <TestTuiContexts paths={{ state }}>
@@ -398,13 +422,13 @@ test("the app, its prompt and its prompt history mount only once the move is don
             <ConfigProvider config={createTuiResolvedConfig()}>
               <Keymap.Provider>
                 <KiloMigrationWelcome
-                  startup={{ migration, directory: () => temporary.path }}
+                  startup={{ confirmed, migration, directory: () => temporary.path }}
                   mode="dark"
                   source={emptyThemeSource}
                 >
                   <ThemeProvider mode="dark" source={emptyThemeSource}>
                     <PromptHistoryProvider>
-                      <AppProbe />
+                      <FrecencyProvider><AppProbe /></FrecencyProvider>
                     </PromptHistoryProvider>
                   </ThemeProvider>
                 </KiloMigrationWelcome>
@@ -417,10 +441,16 @@ test("the app, its prompt and its prompt history mount only once the move is don
     { width: 100, height: 40, kittyKeyboard: true },
   )
   app.renderer.start()
+  await app.renderOnce()
+  expect(mounted.app).toBe(0)
+  expect(await Bun.file(frecency).text()).toBe(v1)
+  requireMove(true)
+  confirm(true)
   await app.waitForFrame((frame) => frame.includes(MigrationCopy.text("tui.migration.waiting")))
   const stale = new Date(Date.now() - 660_000)
   await utimes(heartbeat, stale, stale)
   await app.waitForFrame((frame) => frame.includes(MigrationCopy.text("cli.migrate.ask.sessions")))
+  expect(await Bun.file(frecency).text()).toBe(v1)
   expect(mounted.app).toBe(0)
   expect(await Bun.file(history).text()).toBe(v1)
 
