@@ -621,3 +621,22 @@ describe("linkChoice", () => {
     expect(linkChoice({ ...base, yes: true, suggestion: null })).toEqual({ kind: "skip" })
   })
 })
+
+describe("KiloCustomRouter on a KILO_API_KEY run", () => {
+  test("refuses custom routers while a key is set, and allows them without one", () => {
+    const prior = process.env.KILO_API_KEY
+    try {
+      process.env.KILO_API_KEY = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+      expect(KiloCustomRouter.keyRefusal()).toBe(
+        "Custom auto routers need a signed-in Kilo account. Unset KILO_API_KEY and run kilo account login to use them.",
+      )
+      process.env.KILO_API_KEY = "sk-not-a-kilo-key-1234"
+      expect(KiloCustomRouter.keyRefusal()).toContain("Unset KILO_API_KEY")
+      delete process.env.KILO_API_KEY
+      expect(KiloCustomRouter.keyRefusal()).toBeUndefined()
+    } finally {
+      if (prior === undefined) delete process.env.KILO_API_KEY
+      else process.env.KILO_API_KEY = prior
+    }
+  })
+})

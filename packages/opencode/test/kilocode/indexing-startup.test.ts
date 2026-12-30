@@ -1152,6 +1152,63 @@ describe("indexing startup degradation", () => {
     }
   }, 15_000)
 
+  test("a KILO_API_KEY run indexes with the key, never the saved login", async () => {
+    const key = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+    const model = "mistralai/mistral-embed-2312"
+    const hits: { path: string; auth: string | null; catalogAuth?: boolean }[] = []
+    using peer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url)
+        hits.push({ path: url.pathname, auth: request.headers.get("Authorization") })
+        if (url.pathname === "/api/v1/embedding-models")
+          return Response.json({ defaultModel: model, models: [{ id: model, name: "Mistral", dimension: 2, scoreThreshold: 0 }], aliases: {} })
+        if (request.method === "POST" && url.pathname === "/api/v1/embeddings") {
+          if (request.headers.get("Authorization") !== `Bearer ${key}`) return new Response(null, { status: 401 })
+          const body: { input: string[] } = await request.json()
+          return Response.json({ data: body.input.map(() => ({ embedding: [0.25, 0.25] })) })
+        }
+        return new Response(null, { status: 404 })
+      },
+    })
+    const env = {
+      KILO_API_KEY: key,
+      KILO_CLI_UTS_ENVIRONMENT: "development",
+      KILO_CLI_UTS_DEV_GATEWAY: peer.url.origin + "/api/v1",
+      KILO_LANCEDB_PATH: Bun.resolveSync("@lancedb/lancedb", fileURLToPath(new URL("../../../kilo-indexing/package.json", import.meta.url))),
+    }
+    const previous = Object.entries(env).map(([name]) => [name, process.env[name]] as const)
+    Object.assign(process.env, env)
+    // Call-through spies: the saved login must not be read or spent while the key is set.
+    const read = spyOn(serveAccount, "read")
+    const gateway = spyOn(serveAccount, "gateway")
+    IndexingWorker.override()
+    try {
+      await using tmp = await tmpdir({ git: true, config: { ...kilo, indexing: { ...kilo.indexing, vectorStore: "lancedb", embeddingBatchSize: 1 } } })
+      await Bun.write(path.join(tmp.path, "sample.ts"), "export function sample() {\n  return 'hello'\n}\n")
+      process.env.KILO_CONFIG_DIR = tmp.path
+      await provideTestInstance({
+        directory: tmp.path,
+        fn: async () => {
+          await wait(() => KiloIndexing.current(), "Complete", 12_000)
+          const embeddings = hits.filter((hit) => hit.path === "/api/v1/embeddings")
+          expect(embeddings.length).toBeGreaterThan(0)
+          for (const hit of embeddings) expect(hit.auth).toBe(`Bearer ${key}`)
+          expect(read).not.toHaveBeenCalled()
+          expect(gateway).not.toHaveBeenCalled()
+        },
+      })
+    } finally {
+      read.mockRestore()
+      gateway.mockRestore()
+      for (const [name, value] of previous) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  }, 20_000)
+
   test("asks an inactive managed account to log out before logging in", async () => {
     const read = spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "failed", reason: "inactive" } })
     const gateway = spyOn(serveAccount, "gateway")

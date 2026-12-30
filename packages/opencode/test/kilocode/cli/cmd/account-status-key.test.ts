@@ -26,3 +26,15 @@ cliIt.concurrent(
     }),
   60_000,
 )
+
+cliIt.concurrent(
+  "kilo auto router list refuses with KILO_API_KEY set instead of asking to sign in",
+  ({ opencode }) =>
+    Effect.gen(function* () {
+      const result = yield* opencode.spawn(["auto", "router", "list"], { env: { KILO_API_KEY: PAT } })
+      expect(result.exitCode).not.toBe(0)
+      expect(result.stdout + result.stderr).toContain("Custom auto routers need a signed-in Kilo account")
+      expect(result.stdout + result.stderr).not.toContain(PAT)
+    }),
+  60_000,
+)

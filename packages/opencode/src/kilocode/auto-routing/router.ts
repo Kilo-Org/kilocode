@@ -14,6 +14,7 @@ import { Log } from "@opencode-ai/core/util/log"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import type { Provider } from "@/provider/provider"
+import { resolveKey } from "@/kilocode/provider/static-key"
 
 const log = Log.create({ service: "kilo.auto-router" })
 const LIST_TTL_MS = 30_000
@@ -62,6 +63,15 @@ function routers(input: ResolveInput): Promise<CustomRouterListResponse> {
 // router has a client entry this machine can serve. Otherwise the custom model
 // id goes to the gateway unchanged.
 export namespace KiloCustomRouter {
+  /**
+   * Why custom routers cannot run on a KILO_API_KEY run (D13): the routing worker and router list accept only a
+   * session-bound login token, never a PAT or bot key. Undefined when no key is set.
+   */
+  export function keyRefusal(): string | undefined {
+    if (resolveKey().kind === "none") return undefined
+    return "Custom auto routers need a signed-in Kilo account. Unset KILO_API_KEY and run kilo account login to use them."
+  }
+
   export function isCustomRouter(input: { providerID: string; modelID: string | undefined }): boolean {
     return (
       input.providerID === ProviderV2.ID.kilo &&

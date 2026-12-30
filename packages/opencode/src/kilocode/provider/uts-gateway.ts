@@ -414,6 +414,34 @@ function keyHeaders(key: Keyed, input?: HeadersInit) {
   return headers
 }
 
+export type KeyGateway =
+  | { kind: "key"; base: string; fetch: (url: string, init?: RequestInit) => Promise<Response> }
+  | { kind: "refused"; message: string }
+
+/**
+ * The Kilo Gateway transport for a KILO_API_KEY run, for features beyond chat (images, transcription, embeddings).
+ * Undefined when no key is set, so callers fall back to the saved login. A 401/403 throws the key's rejection message.
+ */
+export function keyGateway(): KeyGateway | undefined {
+  const env = resolveKey()
+  if (env.kind === "none") return undefined
+  if (env.kind === "legacy" || env.kind === "invalid") return { kind: "refused", message: keyMessages[env.kind] }
+  const key = env
+  return {
+    kind: "key",
+    base: key.base,
+    fetch: async (url, init) => {
+      if (!pinned(url, key.base)) throw new Error("Kilo Gateway request targeted an unexpected endpoint.")
+      const response = await fetch(url, { ...init, headers: keyHeaders(key, init?.headers), redirect: "error" })
+      if (response.status !== 401 && response.status !== 403) return response
+      throw new KeyRejected(keyMessages.rejected(key.value, parsed(await response.text()), response.status))
+    },
+  }
+}
+
+/** A gateway refusal of KILO_API_KEY. Signing in cannot fix it while the key is set. */
+export class KeyRejected extends Error {}
+
 /**
  * The catalog for a run authenticated by KILO_API_KEY. No managed account state is read, and nothing falls back to the
  * managed login. A transient refresh failure serves the last catalog this same key fetched, marked stale.

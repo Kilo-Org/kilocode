@@ -11,7 +11,7 @@ import * as Log from "@opencode-ai/core/util/log"
 import { assertExternalDirectoryEffect } from "../../tool/external-directory"
 import { Config } from "@/config/config"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
-import { gatewayBase } from "@/kilocode/provider/uts-gateway"
+import { gatewayBase, KeyRejected, keyGateway } from "@/kilocode/provider/uts-gateway"
 import { serveAccount } from "@/kilocode/account/serve"
 import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
 import DESCRIPTION from "./generate-image.txt"
@@ -155,9 +155,19 @@ export const GenerateImageTool = Tool.define(
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
-          const account = yield* Effect.promise(() => serveAccount.read())
-          const resolved: ResolvedProvider | null =
-            account.state.state === "signed_in" && account.state.version !== undefined
+          // KILO_API_KEY, when set, is the only Kilo credential: the saved login is neither read nor spent (D14).
+          const key = keyGateway()
+          if (key?.kind === "refused") {
+            return {
+              title: "Kilo API key not accepted",
+              output: key.message,
+              metadata: { provider: "kilo", error: "reauth" } as Meta,
+            }
+          }
+          const account = key ? undefined : yield* Effect.promise(() => serveAccount.read())
+          const resolved: ResolvedProvider | null = key
+            ? { url: `${key.base}/chat/completions`, provider: "kilo", version: "static" }
+            : account?.state.state === "signed_in" && account.state.version !== undefined
               ? { url: `${gatewayBase()}/chat/completions`, provider: "kilo", version: account.state.version }
               : resolveProvider(process.env["OPENROUTER_API_KEY"])
           if (!resolved) {
@@ -199,18 +209,27 @@ export const GenerateImageTool = Tool.define(
           if (resolved.provider === "kilo") {
             const outcome = yield* Effect.result(
               Effect.tryPromise({
-                try: () =>
-                  serveAccount.gateway(resolved.version, req.url, {
+                try: () => {
+                  const init = {
                     method: "POST",
                     headers: req.headers,
                     body: req.body,
                     signal: AbortSignal.any([ctx.abort, AbortSignal.timeout(300_000)]),
-                  }),
+                  }
+                  return key ? key.fetch(req.url, init) : serveAccount.gateway(resolved.version, req.url, init)
+                },
                 catch: (error) => error,
               }),
             )
             if (outcome._tag === "Failure") {
               const failure = outcome.failure
+              if (failure instanceof KeyRejected) {
+                return {
+                  title: "Kilo API key not accepted",
+                  output: failure.message,
+                  metadata: { provider: "kilo", error: "reauth" } as Meta,
+                }
+              }
               const credential =
                 failure instanceof GatewayReauthorizationRequired ||
                 (failure instanceof AccountError &&

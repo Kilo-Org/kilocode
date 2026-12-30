@@ -118,6 +118,8 @@ const live: Layer.Layer<
       if (!KiloCustomRouter.isCustomRouter({ providerID: input.model.providerID, modelID: input.model.id })) {
         return undefined
       }
+      const refusal = KiloCustomRouter.keyRefusal()
+      if (refusal) throw new Error(refusal)
       const item = yield* provider.getProvider(input.model.providerID)
       const info = yield* auth.get(input.model.providerID)
       const key = token(item?.options, info)
