@@ -162,6 +162,11 @@ const layer = Layer.effect(
       let aborted = false
       const ac = new AbortController() // kilocode_change — abort controller for offline handler
       let attempt = KiloSessionProcessor.attempt() // kilocode_change
+      // kilocode_change start - steps the provider already billed but that the incomplete-response
+      // retry discards. Their parts are removed before the replay, so each one is captured here and
+      // settled in `cleanup`; without this a retried turn loses the failed attempt's spend.
+      const abandoned: SessionV1.StepFinishPart[] = []
+      // kilocode_change end
 
       // kilocode_change start
       const parse = (e: unknown) =>
@@ -611,6 +616,56 @@ const layer = Layer.effect(
             return
 
           case "step-finish": {
+            // kilocode_change start - billed usage is read before the retry decision, and the
+            // step-finish part is built here, so an attempt the provider already charged for keeps
+            // its spend and tokens after `discard()` removes the parts it wrote.
+            const usage = Session.getUsage({
+              model: ctx.model,
+              usage: value.usage ?? new Usage({}),
+              metadata: value.providerMetadata,
+            })
+            // guard against finish-step without start-step:
+            // ctx.stepStart is 0 until `start-step` fires, which would feed a
+            // huge bogus `elapsed` into telemetry. Fall back to now().
+            const endDate = Date.now()
+            const elapsedMs = Math.round(performance.now() - (ctx.stepStart || performance.now()))
+            const startDate = ctx.stepStartDate ?? (Number.isFinite(elapsedMs) ? endDate - elapsedMs : endDate)
+            const model = KiloRoutedModel.readAuto(value.providerMetadata, {
+              providerID: ctx.model.providerID,
+              modelID: ctx.model.id,
+              selected: ctx.assistantMessage.modelID,
+            })
+            const generationID = KiloSessionProcessor.generationID(value.providerMetadata)
+            const vercelID = KiloResponseMetadata.read(value.providerMetadata)
+            // An abandoned step omits `metrics`, which only keeps it out of the snapshot helpers
+            // (`latestMetrics`/`messageMetrics`). The per-message badge aggregates `time.elapsed`
+            // and `tokens` across every step-finish part, so the abandoned step is folded into the
+            // turn's rate — those tokens were generated, so counting them is correct.
+            const stepFinish = (snapshot: string | undefined, withMetrics: boolean): SessionV1.StepFinishPart => {
+              const metrics = withMetrics
+                ? KiloSessionProcessor.computeMetrics({
+                    providerMetadata: value.providerMetadata,
+                    tokens: usage.tokens,
+                    elapsedMs,
+                  })
+                : undefined
+              return {
+                id: PartID.ascending(),
+                reason: value.reason,
+                ...(snapshot ? { snapshot } : {}),
+                messageID: ctx.assistantMessage.id,
+                sessionID: ctx.assistantMessage.sessionID,
+                type: "step-finish",
+                time: { start: startDate, end: endDate, elapsed: elapsedMs }, // kilocode_change
+                ...(model ? { model } : {}), // kilocode_change
+                ...(generationID ? { generationID } : {}), // kilocode_change
+                ...(vercelID ? { vercelID } : {}), // kilocode_change
+                ...(metrics ? { metrics } : {}), // kilocode_change
+                tokens: usage.tokens,
+                cost: usage.cost,
+              }
+            }
+            // kilocode_change end
             // kilocode_change start - retry only terminally incomplete attempts before settlement
             if (
               KiloSessionProcessor.replayable({
@@ -619,11 +674,16 @@ const layer = Layer.effect(
                 reasoning: attempt.reasoning,
                 tool: attempt.tool,
                 usage: attempt.usage,
+                framed: attempt.framed,
               })
-            )
+            ) {
+              // `discard()` deletes every part this attempt wrote, so hold the already-billed step
+              // and flush it from `cleanup`. A step with no reported usage has nothing to settle.
+              if (attempt.usage) abandoned.push(stepFinish(undefined, false))
               return yield* Effect.fail(
                 new KiloSessionProcessor.IncompleteResponseError(KiloResponseMetadata.read(value.providerMetadata)),
               )
+            }
             // kilocode_change end
             // kilocode_change start - pass turn context for slow-snapshot UI/policy handling
             const completedSnapshot = yield* snapshot.track({
@@ -680,31 +740,10 @@ const layer = Layer.effect(
                 transformations: JSON.stringify(dropped),
               })
             }
-            const usage = Session.getUsage({
-              model: ctx.model,
-              usage: value.usage ?? new Usage({}),
-              metadata: value.providerMetadata,
-            })
-            // kilocode_change start
-            const model = KiloRoutedModel.readAuto(value.providerMetadata, {
-              providerID: ctx.model.providerID,
-              modelID: ctx.model.id,
-              selected: ctx.assistantMessage.modelID,
-            })
-            const generationID = KiloSessionProcessor.generationID(value.providerMetadata)
-            const vercelID = KiloResponseMetadata.read(value.providerMetadata)
+            ctx.assistantMessage.finish = value.reason
+            // kilocode_change start - capture any subagent cost propagated by tool calls during this step (#6321)
+            yield* reconcile()
             // kilocode_change end
-            // kilocode_change start - guard against finish-step without start-step:
-            // ctx.stepStart is 0 until `start-step` fires, which would feed a
-            // huge bogus `elapsed` into telemetry. Fall back to now().
-            const endDate = Date.now()
-            const elapsedMs = Math.round(performance.now() - (ctx.stepStart || performance.now()))
-            const startDate = ctx.stepStartDate ?? (Number.isFinite(elapsedMs) ? endDate - elapsedMs : endDate)
-            const metrics = KiloSessionProcessor.computeMetrics({
-              providerMetadata: value.providerMetadata,
-              tokens: usage.tokens,
-              elapsedMs,
-            })
             KiloSessionProcessor.trackStep({
               sessionID: ctx.sessionID,
               messageID: ctx.assistantMessage.id,
@@ -714,28 +753,9 @@ const layer = Layer.effect(
               elapsed: elapsedMs,
               telemetry: ctx.telemetry,
             })
-            // kilocode_change end
-            ctx.assistantMessage.finish = value.reason
-            // kilocode_change start - capture any subagent cost propagated by tool calls during this step (#6321)
-            yield* reconcile()
-            // kilocode_change end
             ctx.assistantMessage.cost += usage.cost
             ctx.assistantMessage.tokens = usage.tokens
-            yield* session.updatePart({
-              id: PartID.ascending(),
-              reason: value.reason,
-              snapshot: completedSnapshot,
-              messageID: ctx.assistantMessage.id,
-              sessionID: ctx.assistantMessage.sessionID,
-              type: "step-finish",
-              time: { start: startDate, end: endDate, elapsed: elapsedMs }, // kilocode_change
-              ...(model ? { model } : {}), // kilocode_change
-              ...(generationID ? { generationID } : {}), // kilocode_change
-              ...(vercelID ? { vercelID } : {}), // kilocode_change
-              ...(metrics ? { metrics } : {}), // kilocode_change
-              tokens: usage.tokens,
-              cost: usage.cost,
-            })
+            yield* session.updatePart(stepFinish(completedSnapshot, true))
             // kilocode_change start - surface output limit stops, with a stronger message for reasoning-only stops
             const warn = KiloSessionProcessor.lengthWarning({ msg: ctx.assistantMessage, step: ctx.step })
             if (warn) {
@@ -921,6 +941,13 @@ const layer = Layer.effect(
         )
         // kilocode_change end
         ctx.assistantMessage.time.completed = Date.now()
+        // kilocode_change start - settle steps whose parts `discard()` removed before the replay.
+        // Their cost lands on the message here and their parts feed part-derived spend queries.
+        for (const part of abandoned) {
+          yield* session.updatePart(part)
+          ctx.assistantMessage.cost += part.cost
+        }
+        // kilocode_change end
         // kilocode_change start - reconcile cost with any subagent propagation written during tool calls (#6321)
         yield* reconcile()
         // kilocode_change end
@@ -1114,6 +1141,7 @@ const layer = Layer.effect(
                   reasoning: attempt.reasoning,
                   tool: attempt.tool,
                   usage: attempt.usage,
+                  framed: attempt.framed,
                 }),
               discard: () => discard(baseline),
               set: setRetry,
