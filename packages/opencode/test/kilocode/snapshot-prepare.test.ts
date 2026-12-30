@@ -393,3 +393,45 @@ test("does not prepare disabled snapshots or directories outside git", async () 
     expect(existsSync(path.join(Global.Path.data, "snapshot", ctx.project.id, Hash.fast(ctx.worktree)))).toBe(false)
   }
 }, 30_000)
+
+test("snapshot pin reuses a recent pin and drops older pins for the same hash", async () => {
+  const hash = "a".repeat(40)
+  const now = Date.now()
+  const recent = `refs/kilo/snapshots/${now - 60_000}/${hash}`
+  const older = `refs/kilo/snapshots/${now - 2 * 24 * 60 * 60 * 1000}/${hash}`
+  const calls: { cmd: string[]; stdin?: string }[] = []
+  const git = (cmd: string[], opts?: { stdin?: string }) =>
+    Effect.sync(() => {
+      calls.push({ cmd, stdin: opts?.stdin })
+      return { code: 0, stderr: "", text: cmd.includes("for-each-ref") ? `${recent}\n${older}\n` : "" }
+    })
+
+  const ok = await Effect.runPromise(
+    KiloSnapshotMaterialize.pin({ gitdir: "/tmp/snapshot", git, fs: undefined as never }, hash),
+  )
+
+  expect(ok).toBe(true)
+  expect(calls.some((call) => call.cmd.includes("update-ref") && !call.cmd.includes("--stdin"))).toBe(false)
+  expect(calls.find((call) => call.cmd.includes("--stdin"))?.stdin).toBe(`delete ${older}\n`)
+})
+
+test("snapshot pin refreshes a stale pin and drops the old one", async () => {
+  const hash = "b".repeat(40)
+  const stale = `refs/kilo/snapshots/${Date.now() - 2 * 24 * 60 * 60 * 1000}/${hash}`
+  const calls: { cmd: string[]; stdin?: string }[] = []
+  const git = (cmd: string[], opts?: { stdin?: string }) =>
+    Effect.sync(() => {
+      calls.push({ cmd, stdin: opts?.stdin })
+      return { code: 0, stderr: "", text: cmd.includes("for-each-ref") ? `${stale}\n` : "" }
+    })
+
+  const ok = await Effect.runPromise(
+    KiloSnapshotMaterialize.pin({ gitdir: "/tmp/snapshot", git, fs: undefined as never }, hash),
+  )
+
+  expect(ok).toBe(true)
+  const created = calls.find((call) => call.cmd.includes("update-ref") && !call.cmd.includes("--stdin"))
+  expect(created?.cmd.at(-1)).toBe(hash)
+  expect(created?.cmd.at(-2)).toMatch(new RegExp(`^refs/kilo/snapshots/\\d+/${hash}$`))
+  expect(calls.find((call) => call.cmd.includes("--stdin"))?.stdin).toBe(`delete ${stale}\n`)
+})

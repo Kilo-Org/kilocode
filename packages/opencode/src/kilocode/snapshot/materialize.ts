@@ -50,9 +50,11 @@ export namespace KiloSnapshotMaterialize {
   export const pin = Effect.fnUntraced(function* (input: Input, hash: string) {
     // Tracking fires per message part, so an unchanged tree would mint a
     // fresh ref every time and thousands of identical refs accumulate.
-    // Reuse a recent pin for the same hash instead; only re-pin when the
-    // newest one is old enough that retention pruning could remove it
-    // while a message part still references the hash.
+    // Reuse the newest pin for the same hash for a day instead: retention
+    // keeps pins for a week, so a daily refresh still leaves a wide margin
+    // before pruning could remove the only ref for a referenced hash.
+    // Older pins for the same hash are deleted either way, so at most one
+    // pin per hash survives.
     const listed = yield* input.git([
       "--git-dir",
       input.gitdir,
@@ -60,17 +62,37 @@ export namespace KiloSnapshotMaterialize {
       "--format=%(refname)",
       `refs/kilo/snapshots/*/${hash}`,
     ])
-    if (listed.code === 0) {
-      const times = listed.text
-        .split("\n")
-        .map((item) => item.trim().match(/^refs\/kilo\/snapshots\/(\d+)\/[0-9a-f]+$/)?.[1])
-        .filter((item): item is string => item !== undefined)
-        .map(Number)
-        .filter(Number.isSafeInteger)
-      if (times.length && Date.now() - times.reduce((a, b) => Math.max(a, b), 0) < 60 * 60 * 1000) return true
+    const pins =
+      listed.code === 0
+        ? listed.text
+            .split("\n")
+            .flatMap((item) => {
+              const ref = item.trim()
+              const match = ref.match(/^refs\/kilo\/snapshots\/(\d+)\/[0-9a-f]+$/)
+              if (!match) return []
+              const time = Number(match[1])
+              return Number.isSafeInteger(time) ? [{ ref, time }] : []
+            })
+        : []
+    const newest = pins.reduce<(typeof pins)[number] | undefined>(
+      (best, pin) => (best === undefined || pin.time > best.time ? pin : best),
+      undefined,
+    )
+    const drop = (refs: string[]) =>
+      refs.length
+        ? input.git(["--git-dir", input.gitdir, "update-ref", "--stdin"], {
+            stdin: refs.map((ref) => `delete ${ref}`).join("\n") + "\n",
+          })
+        : Effect.succeed({ code: 0, text: "", stderr: "" })
+    if (newest && Date.now() - newest.time < 24 * 60 * 60 * 1000) {
+      yield* drop(pins.filter((pin) => pin !== newest).map((pin) => pin.ref))
+      return true
     }
     const result = yield* input.git(["--git-dir", input.gitdir, "update-ref", snapshotRef(hash), hash])
-    if (result.code === 0) return true
+    if (result.code === 0) {
+      yield* drop(pins.map((pin) => pin.ref))
+      return true
+    }
     log.warn("failed to pin snapshot", { hash, stderr: result.stderr })
     return false
   })
