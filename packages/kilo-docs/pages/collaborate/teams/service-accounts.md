@@ -82,7 +82,7 @@ Configure trust policies on the Service Account card:
 | Google Cloud / GKE | `https://accounts.google.com` | Pre-fills an optional starter `email` row; backend pinning does not require `extra_claims`. |
 | AWS EKS / Kubernetes | Your cluster's OIDC issuer URL | Enter your EKS or Kubernetes service account issuer. |
 | CircleCI | `https://oidc.circleci.com/org/<org-id>` | Set `audience` to your CircleCI organization ID or the audience configured for the job. |
-| Bitbucket Pipelines | `https://api.bitbucket.org/2.0/workspaces/<workspace>/pipelines/oidc` | Set `audience` to the workspace ARI (`ari:cloud:bitbucket::workspace/<workspace-id>`) or your configured audience. |
+| Bitbucket Pipelines | `https://api.bitbucket.org/2.0/workspaces/<workspace>/pipelines-config/identity/oidc` | Set `audience` to the workspace ARI (`ari:cloud:bitbucket::workspace/<workspace-id>`) or your configured audience. |
 | Azure / Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | Starter `tid` row; set `audience` to your app's client ID or `api://` URI. |
 | Vercel | `https://oidc.vercel.com/<team-slug>` | Enter your Vercel team's issuer and audience. |
 | Terraform Cloud | `https://app.terraform.io` | Starter `terraform_organization_id` row. |
@@ -115,7 +115,7 @@ Org Owners and Admins can mint long-lived `kilo_bot_...` keys directly inside a 
 
 - An organization can have up to 100 active bot keys.
 - Multiple keys can be active per Service Account for zero-downtime rotation, and each is individually revocable.
-- Keys belong to the Service Account, so they keep working if the Admin who created them leaves the organization.
+- If the creator of a bot key leaves the organization, the key is flagged and stops after a 7-day grace window unless an organization Owner or Admin keeps it.
 - Send `Authorization: Bearer kilo_bot_...` to `https://ai-gateway.kilo.ai/api/v1/...`.
 - Bot keys are limited to `kilo-gateway:inference` and cannot request MCP scopes.
 
