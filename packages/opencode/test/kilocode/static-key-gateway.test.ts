@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn } from "bun:test"
+import { afterEach, expect, setSystemTime, spyOn } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Database } from "@opencode-ai/core/database/database"
 import { Flag } from "@opencode-ai/core/flag/flag"
@@ -9,7 +9,12 @@ import { z } from "zod"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { serveAccount } from "../../src/kilocode/account/serve"
-import { invalidateCatalog, languageModel } from "../../src/kilocode/provider/uts-gateway"
+import {
+  invalidateCatalog,
+  languageModel,
+  readCatalog,
+  readManagedCatalog,
+} from "../../src/kilocode/provider/uts-gateway"
 import * as Log from "@opencode-ai/core/util/log"
 import { Provider } from "../../src/provider/provider"
 import { Server } from "../../src/server/server"
@@ -548,6 +553,55 @@ it.instance(
       expect(err.message).toContain("was rejected: org_mismatch.")
       expect(err.message).toContain("KILO_ORG_ID")
       expect(err.message).not.toContain("Create a new token")
+    }),
+  cfg,
+)
+
+it.instance(
+  "a transient catalog failure keeps the last valid key catalog; a rejection does not",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const mode = { status: 200 }
+      const server = yield* gateway(hits, (path) =>
+        path.endsWith("/models") && mode.status !== 200
+          ? Response.json({ error: "x" }, { status: mode.status })
+          : undefined,
+      )
+      yield* official(server.url.href, PAT)
+      const first = yield* Effect.promise(() => readCatalog())
+      expect(first?.status).toBe("managed")
+
+      // Past the 60 s catalog TTL: the next read refreshes from the gateway.
+      const start = Date.now()
+      yield* Effect.acquireRelease(
+        Effect.sync(() => setSystemTime(new Date(start + 61_000))),
+        () => Effect.sync(() => setSystemTime()),
+      )
+      mode.status = 503
+      const kept = yield* Effect.promise(() => readCatalog())
+      expect(kept?.status).toBe("managed")
+      expect(kept?.status === "managed" ? Object.keys(kept.models) : []).toEqual(["kilo-auto/free"])
+
+      setSystemTime(new Date(start + 400_000))
+      mode.status = 401
+      const refused = yield* Effect.promise(() => readCatalog())
+      expect(refused?.status).toBe("unavailable")
+    }),
+  cfg,
+)
+
+it.instance(
+  "the managed-only catalog read used by Cloud Agents ignores KILO_API_KEY",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const server = yield* gateway(hits)
+      yield* official(server.url.href, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl")
+      const managed = yield* Effect.promise(() => readManagedCatalog())
+      // Signed out with no key involvement: the managed path's own answer, never the key's refusal.
+      expect(managed?.status === "unavailable" ? managed.message : "").not.toContain("KILO_API_KEY")
+      expect(hits.every((hit) => hit.auth !== "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl")).toBe(true)
     }),
   cfg,
 )

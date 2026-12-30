@@ -78,6 +78,8 @@ let timer: NodeJS.Timeout | undefined
 let previous: { scope: string; catalog: ManagedCatalog } | undefined
 // The last valid public catalog fetched while signed out.
 let anon: { base: string; catalog: AnonymousCatalog } | undefined
+// The last catalog KILO_API_KEY served, by key stamp: kept through transient refresh failures, never through a refusal.
+let keyed: { stamp: string; catalog: ManagedCatalog } | undefined
 const stale = new WeakSet<ManagedCatalog | AnonymousCatalog>()
 const provenance = new WeakMap<object, Provenance>()
 // Snapshot keys whose on-disk file may still hold pre-refusal models, keyed by monotonic refusal generation.
@@ -110,6 +112,7 @@ export function invalidateCatalog() {
   catalog = undefined
   previous = undefined
   anon = undefined
+  keyed = undefined
 }
 
 function snapshotKey(identity: Identity) {
@@ -411,11 +414,20 @@ function keyHeaders(key: Keyed, input?: HeadersInit) {
   return headers
 }
 
-/** The catalog for a run authenticated by KILO_API_KEY. No managed account state is read, and nothing falls back. */
+/**
+ * The catalog for a run authenticated by KILO_API_KEY. No managed account state is read, and nothing falls back to the
+ * managed login. A transient refresh failure serves the last catalog this same key fetched, marked stale.
+ */
 function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
   previous = undefined
   anon = undefined
   const stamp = keyStamp(key)
+  if (keyed && keyed.stamp !== stamp) keyed = undefined
+  const known = () => {
+    if (!keyed) return undefined
+    stale.add(keyed.catalog)
+    return keyed.catalog
+  }
   const entryKey = stamp
   if (catalog?.key === entryKey && catalog.expires > Date.now()) return catalog.pending
   const entry: Entry = { key: entryKey, expires: Date.now() + CATALOG_TTL_MS, pending: Promise.resolve(undefined) }
@@ -436,8 +448,19 @@ function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
   }).then(
     (result): CatalogResult | undefined => {
       if (catalog !== entry) return undefined
-      if (!result.error) return { status: "managed", stamp, models: result.models }
+      if (!result.error) {
+        if (keyed && isDeepStrictEqual(keyed.catalog.models, result.models)) {
+          stale.delete(keyed.catalog)
+          return keyed.catalog
+        }
+        const next: ManagedCatalog = { status: "managed", stamp, models: result.models }
+        keyed = { stamp, catalog: next }
+        return next
+      }
       entry.retry = result.error.retryAfter
+      if (result.error.kind === "unauthorized") keyed = undefined
+      const fallback = retryable(result) ? known() : undefined
+      if (fallback) return fallback
       return {
         status: "unavailable",
         message:
@@ -452,6 +475,8 @@ function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
     },
     (error: unknown): CatalogResult | undefined => {
       if (catalog !== entry) return undefined
+      const fallback = transient(error) ? known() : undefined
+      if (fallback) return fallback
       return { status: "unavailable", message: "The Kilo model catalog is unavailable.", failure: reason(error) }
     },
   )
@@ -474,6 +499,16 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
     }
   }
   if (env.kind !== "none") return keyCatalog(env)
+  return readManagedCatalog(provider)
+}
+
+/**
+ * The signed-in account's catalog, ignoring KILO_API_KEY. For features that always run as the saved login, such as
+ * Cloud Agents.
+ */
+export async function readManagedCatalog(provider?: ScopeProvider): Promise<CatalogResult | undefined> {
+  // A key catalog cached in this process is not the account's; never serve it here.
+  if (catalog?.key.startsWith("static:")) invalidateCatalog()
   const { state } = await serveAccount.read()
   if (state.state === "signed_out") {
     const restricted = orgRequired(provider)
