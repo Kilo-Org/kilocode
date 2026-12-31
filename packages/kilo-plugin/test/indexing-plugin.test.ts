@@ -473,7 +473,7 @@ function policyServer(hits: string[], forbid: (hits: string[]) => boolean) {
       const forbidNow = forbid(hits)
       return Response.json(
         {
-          schema_version: 1,
+          schema_version: 2,
           organization_id: policyOrganization,
           revision: 0,
           max_age_seconds: 1,
@@ -555,7 +555,7 @@ test("a guarded worker authorizes against the live policy, not a config that swi
     fetch() {
       return Response.json(
         {
-          schema_version: 1,
+          schema_version: 2,
           organization_id: policyOrganization,
           revision: 0,
           max_age_seconds: 300,
@@ -646,7 +646,7 @@ test("closing the Location during an expiry refresh neither rearms the timer nor
       hits.push("policy")
       const body = Response.json(
         {
-          schema_version: 1,
+          schema_version: 2,
           organization_id: policyOrganization,
           revision: 0,
           max_age_seconds: 1,
@@ -713,7 +713,7 @@ test("retries a transient policy failure at expiry and resumes indexing once the
       if (hits.length === 2) return new Response(null, { status: 503 })
       return Response.json(
         {
-          schema_version: 1,
+          schema_version: 2,
           organization_id: policyOrganization,
           revision: 0,
           // The recovered policy stays valid long enough that a slow teardown cannot expire it again and restart

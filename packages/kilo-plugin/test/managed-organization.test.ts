@@ -854,14 +854,14 @@ describe("managed organizations", () => {
 })
 
 const policyDocument = (organizationID: string) => ({
-  schema_version: 1,
+  schema_version: 2,
   organization_id: organizationID,
   revision: 1,
   max_age_seconds: 300,
   managed: true,
   policy: {
     agent_permissions: {
-      layers: [{ schema_version: 1, tools: { bash: "deny", webfetch: { rules: [{ pattern: "*", action: "ask" }] } } }],
+      layers: [{ schema_version: 2, tools: { bash: "deny", webfetch: { rules: [{ pattern: "*", action: "ask" }] } } }],
     },
     client_configuration: { disable_auto_approve: true, disable_telemetry: true },
   },
@@ -1805,7 +1805,7 @@ describe("organization permission policy", () => {
                 ...policyDocument(orgB),
                 policy: {
                   ...policyDocument(orgB).policy,
-                  agent_permissions: { layers: [{ schema_version: 1, tools: { webfetch: "deny" } }] },
+                  agent_permissions: { layers: [{ schema_version: 2, tools: { webfetch: "deny" } }] },
                 },
               },
               { headers: { etag: '"policy-b"' } },
@@ -1906,7 +1906,7 @@ describe("organization permission policy", () => {
                 ...policyDocument(orgB),
                 policy: {
                   ...policyDocument(orgB).policy,
-                  agent_permissions: { layers: [{ schema_version: 1, tools: { webfetch: "deny" } }] },
+                  agent_permissions: { layers: [{ schema_version: 2, tools: { webfetch: "deny" } }] },
                 },
               },
               { headers: { etag: '"policy-always-b"' } },

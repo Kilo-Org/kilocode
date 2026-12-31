@@ -181,14 +181,12 @@ export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPol
         ...(rule.fallback === "deny" ? ["*"] : []),
       ])
     })
-    const shell = Object.values(layer.shell ?? {}).flatMap((profile) =>
-      profile
-        ? denies("bash", [
-            ...profile.rules.filter((item) => item.action === "deny").map((item) => item.pattern),
-            ...(profile.fallback === "deny" ? ["*"] : []),
-          ])
-        : [],
-    )
+    const shell = layer.shell
+      ? denies("bash", [
+          ...layer.shell.rules.filter((item) => item.action === "deny").map((item) => item.pattern),
+          ...(layer.shell.fallback === "deny" ? ["*"] : []),
+        ])
+      : []
     return [...tools, ...shell]
   })
 }
