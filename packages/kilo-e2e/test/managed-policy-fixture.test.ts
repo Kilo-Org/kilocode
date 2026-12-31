@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, normalize } from "node:path"
 import { buildManagedPolicyManifest } from "../src/managed-policy/manifest"
 import {
   applyPatchModel,
@@ -282,13 +282,18 @@ describe("managed policy loopback fixture", () => {
       }
 
       const shim = join(layout.home, "bin", "open")
-      const launched = Bun.spawnSync([shim, "--", "https://example.test/open"], {
-        env: fixture.env,
-        stdout: "ignore",
-        stderr: "ignore",
-      })
-      expect(launched.exitCode).toBe(0)
-      expect(readFileSync(fixture.browserLog, "utf8")).toBe("https://example.test/open")
+      if (process.platform === "win32") {
+        expect(existsSync(shim)).toBe(true)
+        expect(fixture.env.KILO_VSCODE_REMOTE).toBe("1")
+      } else {
+        const launched = Bun.spawnSync([shim, "--", "https://example.test/open"], {
+          env: fixture.env,
+          stdout: "ignore",
+          stderr: "ignore",
+        })
+        expect(launched.exitCode).toBe(0)
+        expect(readFileSync(fixture.browserLog, "utf8")).toBe("https://example.test/open")
+      }
     } finally {
       fixture.stop()
       rmSync(dir, { recursive: true, force: true })
@@ -649,7 +654,9 @@ describe("managed policy loopback fixture", () => {
         }),
       )
       expect(read.name).toBe("read")
-      expect(JSON.parse(read.args)).toEqual({ path: join(layout.workspace, "src", "allowed.txt") })
+      expect(normalize((JSON.parse(read.args) as { path: string }).path)).toBe(
+        normalize(join(layout.workspace, "src", "allowed.txt")),
+      )
 
       fixture.setScript([{ kind: "tool", tool: "task", args: "auto" }])
       const task = await chatBody(

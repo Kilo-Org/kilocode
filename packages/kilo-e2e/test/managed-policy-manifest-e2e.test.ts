@@ -76,6 +76,13 @@ function compilePattern(pattern: { source: string; flags: string }) {
   return new RegExp(pattern.source, pattern.flags)
 }
 
+function collectStrings(value: unknown): string[] {
+  if (typeof value === "string") return [value]
+  if (Array.isArray(value)) return value.flatMap((entry) => collectStrings(entry))
+  if (value && typeof value === "object") return Object.values(value).flatMap((entry) => collectStrings(entry))
+  return []
+}
+
 function offeredToolName(tool: string) {
   const names = v2ToolNames(tool)
   if (!names.length) throw new Error(`No v2 tool name for ${tool}`)
@@ -466,10 +473,16 @@ describe("portable manifest end-to-end fixture flow", () => {
       const rawText = JSON.stringify(raw)
       const resolved = resolveManagedPolicyContext(raw, context)
       assertNoTokens(resolved)
-      const resolvedText = JSON.stringify(resolved)
-      if (rawText.includes("$MCP_CATALOG_URL")) expect(resolvedText).toContain(context.catalogUrl)
-      if (rawText.includes("$BASE")) expect(resolvedText).toContain(context.base)
-      if (rawText.includes("$WS")) expect(resolvedText).toContain(workspace)
+      const resolvedStrings = collectStrings(resolved)
+      if (rawText.includes("$MCP_CATALOG_URL")) {
+        expect(resolvedStrings.some((value) => value.includes(context.catalogUrl))).toBe(true)
+      }
+      if (rawText.includes("$BASE")) {
+        expect(resolvedStrings.some((value) => value.includes(context.base))).toBe(true)
+      }
+      if (rawText.includes("$WS")) {
+        expect(resolvedStrings.some((value) => value.includes(workspace))).toBe(true)
+      }
       resolvedCases += 1
     }
     expect(resolvedCases).toBe(102)
