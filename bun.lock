@@ -339,6 +339,19 @@
         "solid-js": "catalog:",
       },
     },
+    "packages/kilo-e2e": {
+      "name": "@kilocode/kilo-e2e",
+      "version": "0.0.0",
+      "dependencies": {
+        "@modelcontextprotocol/server": "2.4.0",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native": "catalog:",
+      },
+    },
     "packages/kilo-gateway-core": {
       "name": "@kilocode/gateway-core",
       "version": "0.0.0",
@@ -1532,6 +1545,8 @@
     "@kilocode/gateway-core": ["@kilocode/gateway-core@workspace:packages/kilo-gateway-core"],
 
     "@kilocode/kilo-cli": ["@kilocode/kilo-cli@workspace:packages/kilo-cli"],
+
+    "@kilocode/kilo-e2e": ["@kilocode/kilo-e2e@workspace:packages/kilo-e2e"],
 
     "@kilocode/kilo-i18n": ["@kilocode/kilo-i18n@workspace:packages/kilo-i18n"],
 
