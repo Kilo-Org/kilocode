@@ -193,16 +193,15 @@ class KiloAgentManagerMcpService internal constructor(
             val deferred = CompletableDeferred<Unit>()
             lateinit var job: Job
             job = cs.launch(start = CoroutineStart.LAZY) {
-                try {
-                    registerCli(dir, server, gen)
-                } finally {
-                    deferred.complete(Unit)
-                    synchronized(lock) {
-                        if (inFlight[dir]?.deferred === deferred) inFlight.remove(dir)
-                    }
-                }
+                registerCli(dir, server, gen)
             }
             inFlight[dir] = PendingRegistration(gen, deferred, job)
+            job.invokeOnCompletion {
+                deferred.complete(Unit)
+                synchronized(lock) {
+                    if (inFlight[dir]?.deferred === deferred) inFlight.remove(dir)
+                }
+            }
             job.start()
             return deferred
         }
@@ -294,6 +293,7 @@ class KiloAgentManagerMcpService internal constructor(
                     watcher?.cancel()
                     watcher?.join()
                     pendingJobs.forEach { it.job.cancel() }
+                    pendingJobs.forEach { it.deferred.complete(Unit) }
                     pendingJobs.forEach { it.job.join() }
                     (dirs + pendingDirs).distinct().forEach { unregisterCli(it) }
                 }
