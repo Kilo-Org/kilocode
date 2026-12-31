@@ -563,6 +563,7 @@
       "devDependencies": {
         "@babel/core": "7.29.7",
         "@babel/preset-typescript": "7.27.1",
+        "@kilocode/kilo-e2e": "workspace:*",
         "@playwright/test": "catalog:",
         "@tsconfig/bun": "catalog:",
         "@types/babel__core": "7.20.5",
