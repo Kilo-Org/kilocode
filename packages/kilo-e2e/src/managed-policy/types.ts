@@ -26,6 +26,7 @@ export type FixtureOptions = {
   customTools?: boolean
   stdioMcp?: boolean
   applyPatch?: boolean
+  mcpCodeMode?: boolean
 }
 
 export type McpCall = { server: string; tool: string; arguments: unknown }

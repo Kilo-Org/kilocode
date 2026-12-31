@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { resolveManagedPolicyContext } from "../src/managed-policy/context"
 import { buildManagedPolicyManifest } from "../src/managed-policy/manifest"
 import {
   buildChatScenarios,
@@ -9,6 +10,13 @@ import {
   ZSH_SCENARIO_SELECTORS,
 } from "../src/managed-policy/scenarios"
 import { parseSelector, selectScenarios } from "../src/managed-policy/selector"
+import {
+  V2_TOOL_SUPPORT,
+  v2ArgumentAliases,
+  v2FixtureOptionsForCase,
+  v2ToolNames,
+  v2ToolSupportIssues,
+} from "../src/managed-policy/v2-compat"
 
 describe("managed policy catalog and selector", () => {
   test("preserves the 106-case Bash and 11-case zsh matrices", () => {
@@ -119,5 +127,56 @@ describe("managed policy catalog and selector", () => {
     expect(first.cases).toHaveLength(106)
     expect(first.history).toHaveLength(3)
     expect(first.cases.map((row) => row.id)).toEqual(managedPolicyCatalog().map((row) => row.id))
+  })
+
+  test("replaces context tokens in one pass without interpreting replacement patterns", () => {
+    const context = {
+      base: "http://127.0.0.1:4100/$&/$1",
+      catalogUrl: "http://127.0.0.1:4101/mcp/catalog/$$",
+      otherUrl: "http://127.0.0.1:4101/mcp/other/$'",
+      workspace: "/tmp/work/$`",
+      root: "/tmp/$0",
+    }
+    const value = resolveManagedPolicyContext(
+      {
+        policy: { url: "$MCP_CATALOG_URL", other: "$MCP_OTHER_URL", command: "cat $WS/file" },
+        steps: [{ args: { url: "$BASE/docs", filePath: "$ROOT/outside.txt", literal: "$UNKNOWN" } }],
+      },
+      context,
+    )
+    expect(value).toEqual({
+      policy: {
+        url: context.catalogUrl,
+        other: context.otherUrl,
+        command: `cat ${context.workspace}/file`,
+      },
+      steps: [{ args: { url: `${context.base}/docs`, filePath: `${context.root}/outside.txt`, literal: "$UNKNOWN" } }],
+    })
+  })
+
+  test("maps every catalog tool to v2 names, arguments, and fixture options", () => {
+    const manifest = buildManagedPolicyManifest()
+    expect(v2ToolSupportIssues(manifest.cases)).toEqual([])
+    expect(Object.values(V2_TOOL_SUPPORT).length).toBeGreaterThan(20)
+    expect(v2ToolNames("bash")).toEqual(["shell"])
+    expect(v2ToolNames("task")).toEqual(["subagent"])
+    expect(v2ToolNames("read")).toEqual(["read"])
+    expect(v2ToolNames("list_mcp_resources")).toEqual([
+      "kilo_list_mcp_resources",
+      "opencode_list_mcp_resources",
+    ])
+    expect(v2ToolNames("lsp")).toEqual([])
+    expect(v2ToolNames("mcp:catalog/search")).toEqual(["catalog_search"])
+    expect(v2ArgumentAliases("read")).toEqual({ filePath: "path" })
+    expect(v2ArgumentAliases("edit")).toEqual({ filePath: "path" })
+    expect(v2ArgumentAliases("write")).toEqual({ filePath: "path" })
+    expect(v2ArgumentAliases("skill")).toEqual({ name: "id" })
+    expect(v2FixtureOptionsForCase("MCP-20-stdio-url-rule-fallback")).toEqual({ stdioMcp: true })
+    expect(v2FixtureOptionsForCase("MCP-35-code-mode-nested")).toEqual({ mcpCodeMode: true })
+    expect(v2FixtureOptionsForCase("CUSTOM-01-plugin-allow", "custom-tools")).toEqual({ customTools: true })
+    expect(v2FixtureOptionsForCase("BIN-15-apply-patch-deny", "apply-patch")).toEqual({ applyPatch: true })
+    expect(v2FixtureOptionsForCase("BIN-03-local-ask-org-allow", "local-permissions")).toEqual({
+      localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } },
+    })
   })
 })

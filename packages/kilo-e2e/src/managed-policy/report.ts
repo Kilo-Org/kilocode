@@ -157,16 +157,26 @@ const secretKeys = new Set([
 ])
 
 const secretValues = [
-  /^\s*bearer\s+[a-z0-9._~+/-]{16,}/i,
-  /^\s*basic\s+[a-z0-9+/=]{8,}={0,2}\s*$/i,
-  /^gh[pousr]_[A-Za-z0-9]{8,}/,
-  /^sk-[A-Za-z0-9_-]{8,}/,
+  /\bbearer\s+[a-z0-9._~+/-]{16,}/i,
+  /\bbasic\s+[a-z0-9+/=]{8,}/i,
+  /gh[pousr]_[A-Za-z0-9]{8,}/,
+  /(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/,
+  /AKIA[0-9A-Z]{16}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./,
+  /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./,
+  /\b(?:token|access_token|refresh_token|api[_-]?key|secret|password)\b\s*[=:]\s*[^\s"']{8,}/i,
 ]
 
 function normalizedKey(key: string) {
   return key.toLowerCase().replaceAll(/[^a-z0-9]/g, "")
+}
+
+function isSecretKey(key: string) {
+  const normalized = normalizedKey(key)
+  if (secretKeys.has(normalized)) return true
+  return /(?:token|apikey|accesskey|secretkey|secret|passw(?:or)?d|credential|credentials|authorization|cookies?|privatekey|devvars|descriptor)$/.test(
+    normalized,
+  )
 }
 
 export function assertNoSecrets(value: unknown, path = "$"): void {
@@ -181,7 +191,7 @@ export function assertNoSecrets(value: unknown, path = "$"): void {
   if (!value || typeof value !== "object") return
   for (const [key, child] of Object.entries(value)) {
     const childPath = `${path}.${key}`
-    if (secretKeys.has(normalizedKey(key))) throw new SecretFieldError(childPath)
+    if (isSecretKey(key)) throw new SecretFieldError(childPath)
     assertNoSecrets(child, childPath)
   }
 }
@@ -283,8 +293,8 @@ export function createManagedPolicyReport(input: ManagedPolicyReportInput): Mana
     counts: countManagedPolicyCases(input.cases),
     cases: input.cases,
     artifacts: {
-      logs: [],
       ...input.artifacts,
+      logs: input.artifacts.logs ?? [],
       report: input.artifacts.report ?? join(input.artifacts.directory, "report.json"),
       screenshots,
     },

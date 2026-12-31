@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import type { ManagedPolicyContext } from "../context"
 import { resolveManagedPolicyContext } from "../context"
 import type { ModelStep } from "../types"
+import { v2ArgumentAliases, v2ToolNames } from "../v2-compat"
 import type { FixtureState } from "./state"
 
 const sseHeaders = { "content-type": "text/event-stream", "cache-control": "no-cache" }
@@ -15,6 +16,7 @@ export type ManagedPolicyModel = {
   supported_parameters: string[]
   pricing: { prompt: string; completion: string }
   isFree: boolean
+  architecture?: { input_modalities?: string[]; output_modalities?: string[] }
   opencode?: { family: string }
 }
 
@@ -37,6 +39,16 @@ const managedPolicyModels: ManagedPolicyModel[] = [
     pricing: { prompt: "0.001", completion: "0.002" },
     isFree: false,
     opencode: { family: "gpt" },
+  },
+  {
+    id: "kilo-image",
+    name: "Managed Policy Image Model",
+    context_length: 100_000,
+    max_completion_tokens: 10_000,
+    supported_parameters: [],
+    pricing: { prompt: "0.001", completion: "0.002" },
+    isFree: false,
+    architecture: { input_modalities: ["text", "image"], output_modalities: ["image"] },
   },
 ]
 
@@ -83,12 +95,6 @@ function toolDefinitions(body: unknown) {
   }) as Array<{ name: string; parameters: unknown }>
 }
 
-const toolAliases: Record<string, string[]> = {
-  bash: ["shell"],
-  task: ["subagent"],
-  apply_patch: ["patch"],
-}
-
 type ResolvedTool = { name: string | undefined; parameters: unknown; names?: string[] }
 
 function resolveAlias(
@@ -96,7 +102,8 @@ function resolveAlias(
   requested: string,
   names: string[],
 ): ResolvedTool | undefined {
-  for (const alias of toolAliases[requested] ?? []) {
+  for (const alias of v2ToolNames(requested)) {
+    if (alias === requested) continue
     const found = tools.find((entry) => entry.name === alias)
     if (found) return { name: found.name, parameters: found.parameters, names }
   }
@@ -143,6 +150,7 @@ function schemaKind(node: SchemaNode) {
 }
 
 function defaultScalar(key: string) {
+  if (key === "agent") return "general"
   return key === "description" || key === "prompt" ? "managed policy probe" : "probe"
 }
 
@@ -182,6 +190,7 @@ function stringValue(key: string, base: string, node: Record<string, unknown>): 
   const lower = key.toLowerCase()
   if (lower === "description") return "managed policy probe"
   if (lower === "prompt") return "Run the managed policy probe."
+  if (lower === "agent") return "general"
   if (lower === "command" || lower === "cmd") return "echo managed-policy"
   if (lower === "filepath" || lower === "file" || lower === "path") return "src/allowed.txt"
   if (lower === "url" || lower === "endpoint") return `${base}/webfetch/docs`
@@ -193,6 +202,18 @@ function stringValue(key: string, base: string, node: Record<string, unknown>): 
   return "probe"
 }
 
+function translateArgumentKeys(requestedTool: string, args: Record<string, unknown>) {
+  const aliases = v2ArgumentAliases(requestedTool)
+  if (!Object.keys(aliases).length) return args
+  const translated = { ...args }
+  for (const [from, to] of Object.entries(aliases)) {
+    if (!(from in translated)) continue
+    if (!(to in translated)) translated[to] = translated[from]
+    delete translated[from]
+  }
+  return translated
+}
+
 function toolArguments(
   name: string,
   parameters: unknown,
@@ -202,7 +223,7 @@ function toolArguments(
   if (requested.args && typeof requested.args === "object" && !Array.isArray(requested.args)) {
     const result = resolveManagedPolicyContext(requested.args, context) as Record<string, unknown>
     if (!Object.keys(result).length) return synthesize(parameters, name, context.base)
-    return result
+    return translateArgumentKeys(requested.tool, result)
   }
   return synthesize(parameters, name, context.base)
 }

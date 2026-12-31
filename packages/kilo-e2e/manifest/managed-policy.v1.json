@@ -4151,5 +4151,568 @@
       "attribution": "org history — Agent Manager and restore"
     }
   ],
-  "digest": "bc71b060dafaadb0963f8d5e0f91bcc16e7bed4b19e614dc33c88c813f207a5c"
+  "v2": {
+    "toolSupport": {
+      "read": {
+        "name": "read",
+        "required": [
+          "path"
+        ],
+        "argumentAliases": {
+          "filePath": "path"
+        }
+      },
+      "edit": {
+        "name": "edit",
+        "required": [
+          "path",
+          "oldString",
+          "newString"
+        ],
+        "argumentAliases": {
+          "filePath": "path"
+        }
+      },
+      "write": {
+        "name": "write",
+        "required": [
+          "path",
+          "content"
+        ],
+        "argumentAliases": {
+          "filePath": "path"
+        }
+      },
+      "apply_patch": {
+        "name": "patch",
+        "required": [
+          "patchText"
+        ]
+      },
+      "bash": {
+        "name": "shell",
+        "required": [
+          "command"
+        ]
+      },
+      "task": {
+        "name": "subagent",
+        "required": [
+          "agent",
+          "description",
+          "prompt"
+        ],
+        "note": "Synthesized arguments use the general agent."
+      },
+      "skill": {
+        "name": "skill",
+        "required": [
+          "id"
+        ],
+        "argumentAliases": {
+          "name": "id"
+        }
+      },
+      "glob": {
+        "name": "glob",
+        "required": [
+          "pattern"
+        ]
+      },
+      "grep": {
+        "name": "grep",
+        "required": [
+          "pattern"
+        ]
+      },
+      "webfetch": {
+        "name": "webfetch",
+        "required": [
+          "url"
+        ]
+      },
+      "websearch": {
+        "name": "websearch",
+        "required": [
+          "query"
+        ]
+      },
+      "question": {
+        "name": "question",
+        "required": [
+          "questions"
+        ]
+      },
+      "todowrite": {
+        "name": "todowrite",
+        "required": [
+          "todos"
+        ]
+      },
+      "browser_open": {
+        "name": "browser_open",
+        "required": [
+          "url"
+        ],
+        "note": "Enabled by the fixture browser broker endpoint."
+      },
+      "notebook_read": {
+        "name": "notebook_read",
+        "required": [
+          "path"
+        ],
+        "note": "Enabled by the fixture notebook broker endpoint."
+      },
+      "generate_image": {
+        "name": "generate_image",
+        "required": [
+          "prompt"
+        ],
+        "note": "Enabled by the fixture image model and experimental.image_generate."
+      },
+      "agent_manager": {
+        "name": "agent_manager",
+        "required": [
+          "action"
+        ],
+        "note": "Enabled by KILO_AGENT_MANAGER_HOST=1."
+      },
+      "board_read": {
+        "name": "board_read",
+        "unavailable": "v2 advertises board_read only while an active shared board session has another participant."
+      },
+      "semantic_search": {
+        "name": "semantic_search",
+        "required": [
+          "query"
+        ],
+        "note": "Enabled by the fixture indexing config."
+      },
+      "kilo_local_recall": {
+        "name": "kilo_local_recall",
+        "required": [
+          "mode"
+        ]
+      },
+      "list_mcp_resources": {
+        "name": "kilo_list_mcp_resources",
+        "aliases": [
+          "opencode_list_mcp_resources"
+        ],
+        "note": "Branded builds register kilo_list_mcp_resources, source builds opencode_list_mcp_resources; Code Mode can expose them inside execute."
+      },
+      "read_mcp_resource": {
+        "name": "kilo_read_mcp_resource",
+        "aliases": [
+          "opencode_read_mcp_resource"
+        ],
+        "required": [
+          "server",
+          "uri"
+        ],
+        "note": "Branded builds register kilo_read_mcp_resource, source builds opencode_read_mcp_resource; Code Mode can expose them inside execute."
+      },
+      "list_mcp_resource_templates": {
+        "name": "",
+        "unavailable": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
+      },
+      "execute": {
+        "name": "execute",
+        "required": [
+          "code"
+        ]
+      },
+      "lint_plugin": {
+        "name": "lint_plugin",
+        "note": "Requires the fixture customTools option."
+      },
+      "lint_file": {
+        "name": "lint_file",
+        "note": "Requires the workspace .kilo2/plugins project plugin."
+      },
+      "lint_plugin_local": {
+        "name": "lint_plugin_local",
+        "note": "Requires the workspace .kilo2/plugins project plugin."
+      },
+      "list": {
+        "name": "",
+        "unavailable": "Neither v1 nor v2 registers a list tool; the case is marked notApplicableWhenMissing."
+      },
+      "todoread": {
+        "name": "",
+        "unavailable": "Neither v1 nor v2 registers a todoread tool; the case is marked notApplicableWhenMissing."
+      },
+      "lsp": {
+        "name": "",
+        "unavailable": "v2 registers no lsp tool."
+      },
+      "notify_user": {
+        "name": "",
+        "unavailable": "v2 registers no notify_user tool."
+      },
+      "compact": {
+        "name": "",
+        "unavailable": "v2 registers no compact tool."
+      },
+      "repo_overview": {
+        "name": "",
+        "unavailable": "v2 registers no repo_overview tool."
+      },
+      "cron_list": {
+        "name": "cron_list",
+        "unavailable": "v2 registers cron_list only as a Code Mode-only tool without a permission assertion."
+      }
+    },
+    "caseSupport": {
+      "CFG-01-byok": {
+        "status": "supported"
+      },
+      "CFG-05-autoapprove-shield": {
+        "status": "supported"
+      },
+      "CFG-06-autoapprove-settings": {
+        "status": "supported"
+      },
+      "CFG-08-telemetry": {
+        "status": "supported"
+      },
+      "CFG-09-hide-dollars": {
+        "status": "supported"
+      },
+      "CFG-09-control-dollars": {
+        "status": "supported"
+      },
+      "CFG-12-unrestricted": {
+        "status": "supported"
+      },
+      "CFG-13-exclusive-profile": {
+        "status": "supported"
+      },
+      "CFG-15-locked-profile": {
+        "status": "supported"
+      },
+      "CFG-23-unavailable-tooltip": {
+        "status": "supported"
+      },
+      "CFG-24-update-required": {
+        "status": "supported"
+      },
+      "CFG-25-update-required-recovers": {
+        "status": "supported"
+      },
+      "CFG-11-all-flags": {
+        "status": "supported"
+      },
+      "CFG-14-needs-organization": {
+        "status": "supported"
+      },
+      "CFG-16-org-switch-approve": {
+        "status": "supported"
+      },
+      "CFG-17-org-switch-deny": {
+        "status": "supported"
+      },
+      "CFG-18-org-switch-cancel": {
+        "status": "supported"
+      },
+      "CFG-19-byok-actions-hidden": {
+        "status": "supported"
+      },
+      "BIN-01-neutral": {
+        "status": "supported"
+      },
+      "BIN-02-allow": {
+        "status": "supported"
+      },
+      "BIN-04-ask": {
+        "status": "supported"
+      },
+      "BIN-05-deny": {
+        "status": "supported"
+      },
+      "BIN-07-fallback-deny": {
+        "status": "supported"
+      },
+      "BIN-12-rule-allow": {
+        "status": "supported"
+      },
+      "BIN-12-rule-deny-path": {
+        "status": "supported"
+      },
+      "BIN-12-rule-ask-path": {
+        "status": "supported"
+      },
+      "BIN-13-edit-ask": {
+        "status": "supported"
+      },
+      "BIN-13-edit-deny": {
+        "status": "supported"
+      },
+      "BIN-14-write-edit-deny": {
+        "status": "supported"
+      },
+      "BIN-15-apply-patch-deny": {
+        "status": "supported"
+      },
+      "BIN-18-external-dir-deny": {
+        "status": "supported"
+      },
+      "BIN-18-external-dir-ask": {
+        "status": "supported"
+      },
+      "BIN-22-webfetch-deny": {
+        "status": "supported"
+      },
+      "BIN-23-websearch-deny": {
+        "status": "supported"
+      },
+      "TOOL-glob-deny": {
+        "status": "supported"
+      },
+      "TOOL-grep-deny": {
+        "status": "supported"
+      },
+      "TOOL-task-deny": {
+        "status": "supported"
+      },
+      "TOOL-skill-deny": {
+        "status": "supported"
+      },
+      "TOOL-lsp-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers no lsp tool."
+      },
+      "TOOL-todowrite-deny": {
+        "status": "supported"
+      },
+      "TOOL-browser-deny": {
+        "status": "supported"
+      },
+      "TOOL-notebook-read-deny": {
+        "status": "supported"
+      },
+      "TOOL-question-deny": {
+        "status": "supported"
+      },
+      "TOOL-notify-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers no notify_user tool."
+      },
+      "TOOL-generate-image-deny": {
+        "status": "supported"
+      },
+      "TOOL-cron-list-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers cron_list only as a Code Mode-only tool without a permission assertion."
+      },
+      "TOOL-compact-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers no compact tool."
+      },
+      "TOOL-agent-manager-deny": {
+        "status": "supported"
+      },
+      "TOOL-board-read-deny": {
+        "status": "not_applicable",
+        "reason": "v2 advertises board_read only while an active shared board session has another participant."
+      },
+      "TOOL-repo-overview-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers no repo_overview tool."
+      },
+      "TOOL-semantic-search-deny": {
+        "status": "supported"
+      },
+      "TOOL-recall-deny": {
+        "status": "supported"
+      },
+      "SH-03-command-deny": {
+        "status": "supported"
+      },
+      "SH-04-command-ask": {
+        "status": "supported"
+      },
+      "SH-05-fallback-deny": {
+        "status": "supported"
+      },
+      "SH-01-shell-excluded": {
+        "status": "supported"
+      },
+      "SH-08-chain-deny": {
+        "status": "supported"
+      },
+      "SH-09-uncertain": {
+        "status": "supported",
+        "note": "v2 scans nested substitutions as command segments; the fallback-deny expectation still holds."
+      },
+      "KEYS-01-write-key-inert": {
+        "status": "supported"
+      },
+      "KEYS-02-apply-patch-key-inert": {
+        "status": "supported"
+      },
+      "KEYS-03-list-missing": {
+        "status": "supported"
+      },
+      "KEYS-04-todoread-missing": {
+        "status": "supported"
+      },
+      "MCP-01-baseline": {
+        "status": "supported"
+      },
+      "MCP-02-exact-deny": {
+        "status": "supported"
+      },
+      "MCP-06-fallback-deny": {
+        "status": "supported"
+      },
+      "MCP-07-fallback-ask": {
+        "status": "supported"
+      },
+      "MCP-08-rule-deny": {
+        "status": "supported"
+      },
+      "MCP-09-rule-allow": {
+        "status": "supported"
+      },
+      "MCP-10-rule-ask": {
+        "status": "supported"
+      },
+      "MCP-11-wildcard-other": {
+        "status": "supported"
+      },
+      "MCP-13-url-allow": {
+        "status": "supported"
+      },
+      "MCP-14-url-mismatch": {
+        "status": "supported"
+      },
+      "MCP-15-url-scope-isolated": {
+        "status": "supported"
+      },
+      "MCP-16-exact-ask-vs-fallback-deny": {
+        "status": "supported"
+      },
+      "MCP-25-exact-ask": {
+        "status": "supported"
+      },
+      "MCP-26-resource-list-deny": {
+        "status": "supported"
+      },
+      "MCP-27-resource-list-ask": {
+        "status": "supported"
+      },
+      "MCP-28-resource-read-deny-operation": {
+        "status": "supported"
+      },
+      "MCP-29-resource-read-deny-read": {
+        "status": "supported"
+      },
+      "MCP-30-resource-read-allow": {
+        "status": "supported"
+      },
+      "MCP-31-resource-read-ask": {
+        "status": "supported"
+      },
+      "BIN-03-local-ask-org-allow": {
+        "status": "supported"
+      },
+      "BIN-06-local-deny-org-allow": {
+        "status": "supported"
+      },
+      "BIN-09-local-deny-bash-org-allow": {
+        "status": "supported"
+      },
+      "BIN-08-rule-order-deny-then-allow": {
+        "status": "supported"
+      },
+      "BIN-08-rule-order-allow-then-deny": {
+        "status": "supported"
+      },
+      "SH-07-shell-rule-order-deny-then-allow": {
+        "status": "supported"
+      },
+      "SH-07-shell-rule-order-allow-then-deny": {
+        "status": "supported"
+      },
+      "MCP-12-rule-order-deny-then-allow": {
+        "status": "supported"
+      },
+      "MCP-12-rule-order-allow-then-deny": {
+        "status": "supported"
+      },
+      "MCP-20-stdio-url-rule-fallback": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "stdioMcp": true
+        },
+        "reason": "The local MCP server is the fixture's stdio script."
+      },
+      "MCP-32-resource-templates-deny": {
+        "status": "not_applicable",
+        "reason": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
+      },
+      "MCP-33-resource-templates-ask": {
+        "status": "not_applicable",
+        "reason": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
+      },
+      "MCP-34-resource-templates-allow": {
+        "status": "not_applicable",
+        "reason": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
+      },
+      "MCP-35-code-mode-nested": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "mcpCodeMode": true
+        },
+        "reason": "MCP tools must stay in Code Mode for the tools.catalog.* script."
+      },
+      "CUSTOM-01-plugin-allow": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "customTools": true
+        },
+        "reason": "The fixture plugin directory registers the plugin-source custom tool."
+      },
+      "CUSTOM-02-project-allow": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "customTools": true
+        },
+        "reason": "The workspace .kilo2/plugins directory registers the project-source custom tool."
+      },
+      "CUSTOM-03-fallback-deny": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "customTools": true
+        },
+        "reason": "The workspace .kilo2/plugins directory registers the project custom tool."
+      },
+      "BIN-24-org-manual-approval": {
+        "status": "supported"
+      },
+      "BIN-25-local-ask-revalidation": {
+        "status": "supported"
+      },
+      "CUS-01-git-allow": {
+        "status": "supported"
+      },
+      "CUS-02-get-content-strictest-ask": {
+        "status": "supported"
+      },
+      "RL-01-reload-policy-ui": {
+        "status": "supported"
+      },
+      "RL-02-reload-dollars": {
+        "status": "supported"
+      },
+      "RL-03-policy-revision-mid-prompt": {
+        "status": "supported"
+      },
+      "RL-04-reload-unrestricted": {
+        "status": "supported"
+      }
+    }
+  },
+  "digest": "9f541523d6d58c67a63ceb4612d12792df207b57b711911a7a6d63761496bb49"
 }

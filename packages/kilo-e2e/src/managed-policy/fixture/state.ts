@@ -17,13 +17,18 @@ export type McpDefinition = {
   tools: string[]
 }
 
+export type AuthorizationCode = { org?: string; expiresAt?: number }
+export type DeviceCode = { org?: string; expiresAt?: number }
+
 export type FixtureState = {
   options: FixtureOptions
   grants: Map<string, Grant>
+  grantExpiry: Map<string, number>
   accessTokens: Map<string, Grant>
+  accessExpiry: Map<string, number>
   tokenScopes: Map<string, string>
-  devices: Map<string, { org?: string }>
-  authorizationCodes: Map<string, { org?: string }>
+  devices: Map<string, DeviceCode>
+  authorizationCodes: Map<string, AuthorizationCode>
   subject: string
   modelRequests: number
   script: ModelStep[]

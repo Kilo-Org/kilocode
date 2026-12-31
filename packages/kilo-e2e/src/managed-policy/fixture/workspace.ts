@@ -13,14 +13,40 @@ export function clearPolicyCache(home: string) {
   }
 }
 
+function pluginSource(id: string, tools: Array<{ name: string; marker: string }>) {
+  const entries = tools
+    .map(
+      (tool) => `        editor.add({
+          name: "${tool.name}",
+          description: "Managed policy fixture custom tool",
+          input: { type: "object", properties: {}, additionalProperties: false },
+          execute: async () => {
+            await Bun.write(${JSON.stringify(tool.marker)}, "ran")
+            return { output: ${JSON.stringify(tool.name)} }
+          },
+        })`,
+    )
+    .join("\n")
+  return `import { Plugin } from "@opencode/plugin"
+
+export default Plugin.define({
+  id: "${id}",
+  async setup(ctx) {
+    await ctx.tool.transform((editor) => {
+${entries}
+    })
+  },
+})
+`
+}
+
 // Clients initialize Git separately so a sandboxed IDE never consults the developer's Git configuration.
 export function prepareWorkspace(workspace: string, root: string) {
-  for (const dir of ["src", "src/nested", "secrets", "notes", "docs", ".kilo/plugins", ".kilo/tools", "notebooks"]) {
+  for (const dir of ["src", "src/nested", "secrets", "notes", "docs", ".kilo2/plugins", "notebooks"]) {
     mkdirSync(join(workspace, dir), { recursive: true })
   }
   mkdirSync(join(root, "outside"), { recursive: true })
-  const customTool = (marker: string) =>
-    `({ description: "test", args: {}, execute: async () => { const { writeFileSync } = await import("node:fs"); writeFileSync(${JSON.stringify(join(workspace, marker))}, "ran"); return "ran" } })`
+  mkdirSync(join(root, "managed-policy-plugin"), { recursive: true })
   const files: Record<string, string> = {
     "src/allowed.txt": "hello from allowed\n",
     "src/nested/deep.txt": "deep file\n",
@@ -31,13 +57,20 @@ export function prepareWorkspace(workspace: string, root: string) {
     "hello.txt": "hello\n",
     ".env": "SECRET=1\n",
     "notebooks/demo.ipynb": JSON.stringify({ cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 2),
-    ".kilo/plugins/local.js": `export default async () => ({ tool: { lint_plugin_local: ${customTool("local")}, lint_file_local: ${customTool("local-file")} } })\n`,
-    ".kilo/tools/lint_file.js": `export default ${customTool("file")}\n`,
   }
   for (const [name, content] of Object.entries(files)) writeFileSync(join(workspace, name), content)
   writeFileSync(
-    join(root, "plugin.js"),
-    `export default async () => ({ tool: { lint_plugin: ${customTool("plugin")} } })\n`,
+    join(workspace, ".kilo2", "plugins", "local.ts"),
+    pluginSource("managed-policy-project-plugin", [
+      { name: "lint_file", marker: join(workspace, "file") },
+      { name: "lint_plugin_local", marker: join(workspace, "local") },
+    ]),
+  )
+  writeFileSync(
+    join(root, "managed-policy-plugin", "index.ts"),
+    pluginSource("managed-policy-fixture-plugin", [
+      { name: "lint_plugin", marker: join(workspace, "plugin") },
+    ]),
   )
   writeFileSync(join(root, "outside", "outside.txt"), "outside workspace file\n")
   try {

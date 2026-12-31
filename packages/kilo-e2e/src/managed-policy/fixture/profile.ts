@@ -4,11 +4,22 @@ import { chatCompletion, managedPolicyModelCatalog } from "./model"
 import { knownOrganizations, organizationList } from "./organizations"
 import { activePolicyDoc } from "./policy"
 import type { FixtureState, Grant } from "./state"
+import { lookupAccessToken } from "./tokens"
 import { organizationID } from "./workspace"
 
 function bearerGrant(request: Request, state: FixtureState) {
   const bearer = (request.headers.get("Authorization") ?? "").replace(/^Bearer /, "")
-  return { bearer, grant: state.accessTokens.get(bearer) }
+  return { bearer, grant: lookupAccessToken(state, bearer) }
+}
+
+function catalogRoute(pathname: string) {
+  const matched = /^(?:\/api(?:\/v1)?)?(?:\/organizations\/([^/]+))?\/models$/.exec(pathname)
+  if (!matched) return undefined
+  return { organization: matched[1] }
+}
+
+function modelCatalog(state: FixtureState): Response {
+  return Response.json({ data: managedPolicyModelCatalog(state.options.applyPatch) })
 }
 
 function policyDocument(state: FixtureState, organization: string, context: ManagedPolicyContext) {
@@ -85,6 +96,42 @@ function handleAccount(url: URL, grant: Grant, state: FixtureState): Response {
   return Response.json(profilePayload(state, url, grant))
 }
 
+function organizationPayload(state: FixtureState, id: string) {
+  const known = organizationList(state).find((entry) => entry.id.toLowerCase() === id.toLowerCase())
+  if (!known) return undefined
+  return {
+    id: known.id,
+    name: known.name,
+    settings: { localSessionSync: "allow" as const },
+  }
+}
+
+function handleOrganizationMember(url: URL, grant: Grant, state: FixtureState): Response {
+  const input = url.searchParams.get("input")
+  let organizationId = ""
+  try {
+    const parsed = JSON.parse(input ?? "{}") as { json?: { organizationId?: unknown }; organizationId?: unknown }
+    const body = parsed.json ?? parsed
+    organizationId = typeof body.organizationId === "string" ? body.organizationId : ""
+  } catch {
+    organizationId = ""
+  }
+  const organization = organizationPayload(state, organizationId)
+  if (!organization) return Response.json({ error: "not_found" }, { status: 404 })
+  return Response.json({ result: { data: organization } })
+}
+
+function handleBoundOrganization(url: URL, grant: Grant, state: FixtureState): Response {
+  const matched = /^\/api\/organizations\/([^/]+)$/.exec(url.pathname)
+  const id = matched?.[1] ?? ""
+  if (!grant.org || grant.org.toLowerCase() !== id.toLowerCase()) {
+    return Response.json({ error: "forbidden" }, { status: 403 })
+  }
+  const organization = organizationPayload(state, id)
+  if (!organization) return Response.json({ error: "not_found" }, { status: 404 })
+  return Response.json(organization)
+}
+
 async function profileRequest(request: Request, state: FixtureState, context: () => ManagedPolicyContext) {
   const url = new URL(request.url)
   if (url.pathname === "/api.json") return Response.json({})
@@ -93,12 +140,20 @@ async function profileRequest(request: Request, state: FixtureState, context: ()
     return new Response("<h1>browser fixture</h1>", { headers: { "content-type": "text/html" } })
   }
   if (url.pathname === "/api/v1/chat/completions") state.modelRequests += 1
+  const catalog = catalogRoute(url.pathname)
+  if (catalog) {
+    if (catalog.organization && !knownOrganizations(state).has(catalog.organization.toLowerCase())) {
+      return Response.json({ error: "unknown_organization" }, { status: 404 })
+    }
+    return modelCatalog(state)
+  }
   const { bearer, grant } = bearerGrant(request, state)
   if (!grant) return Response.json({ error: "unauthorized" }, { status: 401 })
+  if (url.pathname === "/api/trpc/organizations.withMembers") return handleOrganizationMember(url, grant, state)
+  if (/^\/api\/organizations\/[^/]+$/.test(url.pathname)) return handleBoundOrganization(url, grant, state)
   if (/^\/api\/trpc\/cliSessionsV2\.[A-Za-z]+$/.test(url.pathname)) {
     return handleCloudRequest(url, grant, state.tokenScopes.get(bearer), state)
   }
-  if (url.pathname === "/api/v1/models") return Response.json({ data: managedPolicyModelCatalog(state.options.applyPatch) })
   if (url.pathname === "/api/v1/chat/completions") {
     const body = await request.json().catch(() => undefined)
     return chatCompletion(body, state, context())

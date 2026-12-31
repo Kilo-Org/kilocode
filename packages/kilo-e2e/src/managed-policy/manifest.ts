@@ -6,7 +6,12 @@ import { buildChatScenarios, reload, ZSH_SCENARIO_SELECTORS } from "./scenarios/
 import { cloudHistoryScenarios } from "./scenarios/history"
 import type { ChatScenario, CloudHistoryScenario, UiScenario } from "./scenarios/types"
 import { buildUiScenarios } from "./scenarios/ui"
-import { filterScenarios } from "./selector"
+import { selectScenarios } from "./selector"
+import {
+  V2_TOOL_SUPPORT,
+  v2AllCaseSupport,
+  v2ToolSupportIssues,
+} from "./v2-compat"
 
 export const MANAGED_POLICY_MANIFEST_VERSION = 1
 
@@ -15,7 +20,16 @@ export type Pattern = { source: string; flags: string }
 const sha40 = z.string().regex(/^[0-9a-f]{40}$/)
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/)
 
-export const PatternSchema = z.strictObject({ source: z.string(), flags: z.string() })
+export const PatternSchema = z
+  .strictObject({ source: z.string(), flags: z.string() })
+  .refine((pattern) => {
+    try {
+      new RegExp(pattern.source, pattern.flags)
+      return true
+    } catch {
+      return false
+    }
+  }, "Invalid regular expression pattern")
 
 export const PolicyModeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -56,6 +70,28 @@ const FixtureOptionsSchema = z.strictObject({
   customTools: z.boolean().optional(),
   stdioMcp: z.boolean().optional(),
   applyPatch: z.boolean().optional(),
+  mcpCodeMode: z.boolean().optional(),
+})
+
+const V2ToolSupportSchema = z.strictObject({
+  name: z.string(),
+  aliases: z.array(z.string().min(1)).optional(),
+  required: z.array(z.string().min(1)).optional(),
+  argumentAliases: z.record(z.string(), z.string().min(1)).optional(),
+  unavailable: z.string().min(1).optional(),
+  note: z.string().min(1).optional(),
+})
+
+const V2CaseSupportSchema = z.strictObject({
+  status: z.enum(["supported", "not_applicable", "requires_fixture_options"]),
+  reason: z.string().min(1).optional(),
+  fixtureOptions: FixtureOptionsSchema.optional(),
+  note: z.string().min(1).optional(),
+})
+
+export const V2CompatSchema = z.strictObject({
+  toolSupport: z.record(z.string(), V2ToolSupportSchema),
+  caseSupport: z.record(z.string(), V2CaseSupportSchema),
 })
 
 const ChatExpectSchema = z.strictObject({
@@ -192,6 +228,7 @@ export const ManagedPolicyManifestSchema = z.strictObject({
   zsh: ManifestZshSchema,
   cases: z.array(ManagedPolicyCaseSchema),
   history: z.array(HistoryCaseSchema),
+  v2: V2CompatSchema,
   digest: sha256,
 })
 
@@ -203,6 +240,7 @@ export type ManifestUiCase = z.infer<typeof UiCaseSchema>
 export type ManifestReloadCase = z.infer<typeof ReloadCaseSchema>
 export type ManifestHistoryCase = z.infer<typeof HistoryCaseSchema>
 export type ManifestGroups = z.infer<typeof ManifestGroupsSchema>
+export type ManifestV2Compat = z.infer<typeof V2CompatSchema>
 export type ManifestDiff = { missing: string[]; unexpected: string[]; changed: string[] }
 
 export type ManifestErrorCode = "invalid" | "duplicate" | "missing" | "unexpected" | "changed" | "stale" | "revision"
@@ -336,20 +374,27 @@ function canonicalJson(value: unknown): string {
   if (value && typeof value === "object") {
     const entries = Object.entries(value)
       .filter(([, entry]) => entry !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right))
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(",")}}`
   }
   return JSON.stringify(value) ?? "null"
 }
 
-export function manifestContentDigest(content: {
-  groups: ManifestGroups
-  matrix: { bash: number; zsh: number }
-  zsh: { selectors: string[]; ids: string[] }
-  cases: ManifestCase[]
-  history: ManifestHistoryCase[]
-}): string {
-  return createHash("sha256").update(canonicalJson(content)).digest("hex")
+type ManifestContent = Pick<ManagedPolicyManifest, "groups" | "matrix" | "zsh" | "cases" | "history" | "v2">
+
+function manifestContent(manifest: ManifestContent) {
+  return {
+    groups: manifest.groups,
+    matrix: manifest.matrix,
+    zsh: manifest.zsh,
+    cases: manifest.cases,
+    history: manifest.history,
+    v2: manifest.v2,
+  }
+}
+
+export function manifestContentDigest(content: ManifestContent): string {
+  return createHash("sha256").update(canonicalJson(manifestContent(content))).digest("hex")
 }
 
 export function buildManagedPolicyManifestDocument(input: {
@@ -367,14 +412,21 @@ export function buildManagedPolicyManifestDocument(input: {
   ])
   const history: ManifestHistoryCase[] = jsonClone(input.history.map(serializeHistoryScenario))
   assertUniqueManifestIds(cases, history)
+  const toolIssues = v2ToolSupportIssues(cases)
+  if (toolIssues.length) throw new ManifestError("invalid", `v2 tool compatibility issues: ${toolIssues.join("; ")}`)
   const groups = countManifestGroups(cases)
-  const zshIds = filterScenarios(cases, [...input.selectors]).map((row) => row.id)
-  const content = {
+  const zshIds = input.selectors.length ? selectScenarios(cases, [...input.selectors], cases).map((row) => row.id) : []
+  const v2: ManifestV2Compat = jsonClone({
+    toolSupport: V2_TOOL_SUPPORT,
+    caseSupport: v2AllCaseSupport(cases),
+  })
+  const content: ManifestContent = {
     groups,
     matrix: { bash: cases.length, zsh: zshIds.length },
     zsh: { selectors: [...input.selectors], ids: zshIds },
     cases,
     history,
+    v2,
   }
   const source = jsonClone((input.source ?? V1_SOURCE) as ManagedPolicySource)
 
@@ -411,6 +463,21 @@ export function validateManagedPolicyManifest(input: unknown): ManagedPolicyMani
     throw new ManifestError("invalid", `Invalid managed policy manifest: ${parseErrorMessage(parsed.error)}`)
   }
   assertUniqueManifestIds(parsed.data.cases, parsed.data.history)
+  const caseIds = parsed.data.cases.map((row) => row.id).sort()
+  const supportIds = Object.keys(parsed.data.v2.caseSupport).sort()
+  if (
+    caseIds.length !== supportIds.length ||
+    caseIds.some((id, index) => id !== supportIds[index])
+  ) {
+    throw new ManifestError("invalid", "v2 case support ids do not match the manifest cases")
+  }
+  const toolIssues = v2ToolSupportIssues(parsed.data.cases)
+  if (toolIssues.length) {
+    throw new ManifestError("invalid", `v2 tool compatibility issues: ${toolIssues.join("; ")}`)
+  }
+  if (manifestContentDigest(parsed.data) !== parsed.data.digest) {
+    throw new ManifestError("stale", "Manifest digest does not match its content")
+  }
   return parsed.data
 }
 
@@ -447,6 +514,7 @@ export function diffManagedPolicyManifest(
   if (canonicalJson(manifest.matrix) !== canonicalJson(expected.matrix)) changed.push("matrix")
   if (canonicalJson(manifest.zsh) !== canonicalJson(expected.zsh)) changed.push("zsh")
   if (canonicalJson(manifest.context) !== canonicalJson(expected.context)) changed.push("context")
+  if (canonicalJson(manifest.v2) !== canonicalJson(expected.v2)) changed.push("v2")
   return { missing, unexpected, changed }
 }
 
@@ -473,14 +541,11 @@ export function assertManagedPolicyBaseline(
   manifest: ManagedPolicyManifest,
   baseline: ManagedPolicyManifest,
 ) {
-  if (baseline.source.recordedRevision !== manifest.source.recordedRevision) {
-    throw new ManifestError(
-      "revision",
-      `Manifest records v1 revision ${manifest.source.recordedRevision} but the v1 baseline snapshot records ${baseline.source.recordedRevision}`,
-    )
-  }
+  assertManagedPolicySource(baseline, manifest.source)
   const diff = diffManagedPolicyManifest(manifest, baseline)
-  if (diff.missing.length) throw new ManifestError("missing", `v1 baseline cases missing from manifest: ${diff.missing.join(", ")}`)
+  if (diff.missing.length) {
+    throw new ManifestError("missing", `v1 baseline cases missing from manifest: ${diff.missing.join(", ")}`)
+  }
   if (diff.unexpected.length) {
     throw new ManifestError("unexpected", `Manifest cases missing from v1 baseline: ${diff.unexpected.join(", ")}`)
   }
@@ -493,10 +558,11 @@ export function assertManagedPolicyBaseline(
 }
 
 export function managedPolicyJsonSchema(): Record<string, unknown> {
-  return z.toJSONSchema(ManagedPolicyManifestSchema, { io: "input", target: "draft-2020-12" }) as Record<
-    string,
-    unknown
-  >
+  return z.toJSONSchema(ManagedPolicyManifestSchema, {
+    io: "input",
+    target: "draft-2020-12",
+    unrepresentable: "any",
+  }) as Record<string, unknown>
 }
 
 export function checkManagedPolicyManifest(input: {

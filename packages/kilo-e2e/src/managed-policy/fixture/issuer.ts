@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import { gatewayScope, policyScope, profileScope, sessionReadScope } from "./scopes"
 import type { FixtureState, Grant } from "./state"
+import { isExpired, lookupAccessToken, nowSeconds, revokeAccessToken, revokeGrant } from "./tokens"
 
 function audienceFor(scope: string | undefined) {
   if (scope?.startsWith("session-ingest:")) return "session-ingest"
@@ -8,11 +9,16 @@ function audienceFor(scope: string | undefined) {
   return "kilo-api"
 }
 
+const refreshLifetimeSeconds = 2_592_000
+const accessLifetimeSeconds = 600
+const deviceLifetimeSeconds = 60
+
 export function startIssuerServer(state: FixtureState) {
   let issuer = ""
 
   const access = (grant: Grant, scope = grant.org ? policyScope : profileScope) => {
     const audience = audienceFor(scope)
+    const issuedAt = nowSeconds()
     const token =
       "eyJ9." +
       Buffer.from(
@@ -25,13 +31,14 @@ export function startIssuerServer(state: FixtureState) {
           aud: audience,
           scope,
           ...(grant.org ? { org: grant.org } : {}),
-          exp: Math.floor(Date.now() / 1000) + 600,
+          exp: issuedAt + accessLifetimeSeconds,
         }),
       ).toString("base64url") +
       ".c2ln"
     state.accessTokens.set(token, grant)
+    state.accessExpiry.set(token, issuedAt + accessLifetimeSeconds)
     if (scope) state.tokenScopes.set(token, scope)
-    const result = { access_token: token, expires_in: 600, token_type: "Bearer", scope }
+    const result = { access_token: token, expires_in: accessLifetimeSeconds, token_type: "Bearer", scope }
     return { ...result, issued_tokens: [{ ...result, audience }] }
   }
 
@@ -43,51 +50,94 @@ export function startIssuerServer(state: FixtureState) {
       Buffer.from(grant.sid.replaceAll("-", ""), "hex").toString("base64url") +
       randomBytes(32).toString("base64url")
     state.grants.set(refresh, grant)
-    return Response.json({ ...access(grant), refresh_token: refresh, refresh_token_expires_in: 2_592_000 })
+    state.grantExpiry.set(refresh, nowSeconds() + refreshLifetimeSeconds)
+    return Response.json({
+      ...access(grant),
+      refresh_token: refresh,
+      refresh_token_expires_in: refreshLifetimeSeconds,
+    })
   }
 
   const deviceAuthorization = (form: URLSearchParams) => {
     const code = `device_${randomUUID()}`
-    state.devices.set(code, { org: form.get("org") ?? undefined })
+    const expiresAt = nowSeconds() + deviceLifetimeSeconds
+    state.devices.set(code, { org: form.get("org") ?? undefined, expiresAt })
     return Response.json({
       device_code: code,
       user_code: "BCDF-GHJK",
       verification_uri: `${issuer}/device`,
       interval: 1,
-      expires_in: 60,
+      expires_in: deviceLifetimeSeconds,
     })
   }
 
   const introspect = (form: URLSearchParams) => {
-    const grant = state.grants.get(form.get("token") ?? "")
-    if (!grant) return Response.json({ active: false })
+    const token = form.get("token") ?? ""
+    const grant = state.grants.get(token)
+    if (grant) {
+      const expiresAt = state.grantExpiry.get(token)
+      if (isExpired(expiresAt)) {
+        revokeGrant(state, token)
+        return Response.json({ active: false })
+      }
+      return Response.json({
+        active: true,
+        iss: issuer,
+        client_id: "kilo-cli",
+        token_type: "refresh_token",
+        scope: `${profileScope} ${gatewayScope} session-ingest:live.connect session-ingest:sessions.write ${sessionReadScope}`,
+        sub: grant.sub,
+        sid: grant.sid,
+        exp: expiresAt,
+      })
+    }
+    const accessGrant = lookupAccessToken(state, token)
+    if (!accessGrant) return Response.json({ active: false })
     return Response.json({
       active: true,
       iss: issuer,
       client_id: "kilo-cli",
-      token_type: "refresh_token",
-      scope: `${profileScope} ${gatewayScope} session-ingest:live.connect session-ingest:sessions.write ${sessionReadScope}`,
-      sub: grant.sub,
-      sid: grant.sid,
-      exp: Math.floor(Date.now() / 1000) + 600,
+      token_type: "Bearer",
+      scope: state.tokenScopes.get(token) ?? (accessGrant.org ? policyScope : profileScope),
+      sub: accessGrant.sub,
+      sid: accessGrant.sid,
+      exp: state.accessExpiry.get(token),
     })
+  }
+
+  const revoke = (form: URLSearchParams) => {
+    const token = form.get("token") ?? ""
+    if (state.grants.has(token)) revokeGrant(state, token)
+    else revokeAccessToken(state, token)
+    return new Response(null, { status: 200 })
   }
 
   const token = (form: URLSearchParams) => {
     const grantType = form.get("grant_type")
     if (grantType === "urn:ietf:params:oauth:grant-type:device_code") {
-      const pending = state.devices.get(form.get("device_code") ?? "")
-      if (!pending) return Response.json({ error: "invalid_grant" }, { status: 400 })
+      const code = form.get("device_code") ?? ""
+      const pending = state.devices.get(code)
+      state.devices.delete(code)
+      if (!pending || isExpired(pending.expiresAt)) {
+        return Response.json({ error: "invalid_grant" }, { status: 400 })
+      }
       return grantResponse(pending.org)
     }
     if (grantType === "authorization_code") {
-      const pending = state.authorizationCodes.get(form.get("code") ?? "")
-      if (!pending) return Response.json({ error: "invalid_grant" }, { status: 400 })
-      state.authorizationCodes.delete(form.get("code") ?? "")
+      const code = form.get("code") ?? ""
+      const pending = state.authorizationCodes.get(code)
+      state.authorizationCodes.delete(code)
+      if (!pending || isExpired(pending.expiresAt)) {
+        return Response.json({ error: "invalid_grant" }, { status: 400 })
+      }
       return grantResponse(pending.org)
     }
-    const grant = state.grants.get(form.get("refresh_token") ?? "")
-    if (!grant) return Response.json({ error: "invalid_grant" }, { status: 400 })
+    const refresh = form.get("refresh_token") ?? ""
+    const grant = state.grants.get(refresh)
+    if (!grant || isExpired(state.grantExpiry.get(refresh))) {
+      if (grant) revokeGrant(state, refresh)
+      return Response.json({ error: "invalid_grant" }, { status: 400 })
+    }
     const scope = form.get("scope") ?? undefined
     if (!grant.org && scope === policyScope) {
       return Response.json({ error: "invalid_scope" }, { status: 400 })
@@ -103,7 +153,7 @@ export function startIssuerServer(state: FixtureState) {
       const form = new URLSearchParams(await request.text())
       if (path === "/device_authorization") return deviceAuthorization(form)
       if (path === "/introspect") return introspect(form)
-      if (path === "/revoke") return new Response(null, { status: 200 })
+      if (path === "/revoke") return revoke(form)
       if (path !== "/token") return new Response("Not found", { status: 404 })
       return token(form)
     },

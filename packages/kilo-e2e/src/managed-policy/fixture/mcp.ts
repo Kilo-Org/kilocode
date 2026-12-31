@@ -5,6 +5,10 @@ export const mcpDefinitions: McpDefinition[] = [
   { name: "other", tools: ["search", "private"] },
 ]
 
+type McpResponse =
+  | { result: unknown }
+  | { error: { code: number; message: string } }
+
 function initialize(params: Record<string, unknown> | undefined, server: McpDefinition) {
   return {
     protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : "2025-03-26",
@@ -50,27 +54,39 @@ export function mcpResponse(
   method: string,
   params: Record<string, unknown> | undefined,
   calls: FixtureState["calls"],
-) {
-  if (method === "initialize") return initialize(params, server)
-  if (method === "tools/list") return toolList(server)
+): McpResponse {
+  if (method === "initialize") return { result: initialize(params, server) }
+  if (method === "tools/list") return { result: toolList(server) }
   if (method === "tools/call") {
-    const name = typeof params?.name === "string" ? params.name : "unknown"
+    const name = typeof params?.name === "string" ? params.name : ""
+    if (!server.tools.includes(name)) {
+      return { error: { code: -32602, message: `Unknown tool: ${name || "<missing>"}` } }
+    }
     calls.push({ server: server.name, tool: name, arguments: params?.arguments })
-    return { content: [{ type: "text", text: `mcp-ok:${server.name}:${name}` }], isError: false }
+    return {
+      result: { content: [{ type: "text", text: `mcp-ok:${server.name}:${name}` }], isError: false },
+    }
   }
-  if (method === "resources/list") return resourceList()
-  if (method === "resources/templates/list") return resourceTemplates()
+  if (method === "resources/list") return { result: resourceList() }
+  if (method === "resources/templates/list") return { result: resourceTemplates() }
   if (method === "resources/read") {
     const uri = typeof params?.uri === "string" ? params.uri : "unknown"
-    return { contents: [{ uri, mimeType: "text/plain", text: `mcp-resource:${server.name}:${uri}` }] }
+    return {
+      result: { contents: [{ uri, mimeType: "text/plain", text: `mcp-resource:${server.name}:${uri}` }] },
+    }
   }
-  if (method === "ping") return {}
-  return undefined
+  if (method === "ping") return { result: {} }
+  return { error: { code: -32601, message: `Method not found: ${method}` } }
 }
 
-function mcpMessage(value: unknown): { id?: string | number; method?: string; params?: Record<string, unknown> } | undefined {
-  if (!value || typeof value !== "object") return undefined
-  return value as { id?: string | number; method?: string; params?: Record<string, unknown> }
+function errorResponse(id: string | number | null, code: number, message: string, status = 200) {
+  return Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status })
+}
+
+function requestId(value: unknown): string | number | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null || typeof value === "string" || typeof value === "number") return value
+  return undefined
 }
 
 export function startMcpServer(state: FixtureState) {
@@ -85,23 +101,33 @@ export function startMcpServer(state: FixtureState) {
       if (!definition) return new Response("Unknown MCP server", { status: 404 })
       if (request.method === "DELETE") return new Response(null, { status: 200 })
       if (request.method !== "POST") return new Response("Method not allowed", { status: 405 })
-      const message = mcpMessage(await request.json().catch(() => undefined))
-      if (!message || typeof message.method !== "string") {
-        return Response.json(
-          { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
-          { status: 400 },
-        )
+      const text = await request.text()
+      let payload: unknown
+      try {
+        payload = JSON.parse(text)
+      } catch {
+        return errorResponse(null, -32700, "Parse error", 400)
       }
+      if (Array.isArray(payload)) return errorResponse(null, -32600, "Invalid Request")
+      if (!payload || typeof payload !== "object") return errorResponse(null, -32600, "Invalid Request")
+      const message = payload as { id?: unknown; method?: unknown; params?: unknown }
+      const id = requestId(message.id)
+      if (typeof message.method !== "string") {
+        return errorResponse(id ?? null, -32600, "Invalid Request")
+      }
+      if ("id" in message && id === undefined) return errorResponse(null, -32600, "Invalid Request")
       if (message.id === undefined) return new Response(null, { status: 202 })
-      if (message.method.startsWith("notifications/")) return new Response(null, { status: 202 })
-      const result = mcpResponse(definition, message.method, message.params, state.calls)
-      if (result === undefined) {
-        return Response.json(
-          { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } },
-          { status: 200 },
-        )
+      if (message.params !== undefined && (!message.params || typeof message.params !== "object" || Array.isArray(message.params))) {
+        return errorResponse(id ?? null, -32602, "Invalid params")
       }
-      return Response.json({ jsonrpc: "2.0", id: message.id, result })
+      const response = mcpResponse(
+        definition,
+        message.method,
+        message.params as Record<string, unknown> | undefined,
+        state.calls,
+      )
+      if ("error" in response) return errorResponse(id ?? null, response.error.code, response.error.message)
+      return Response.json({ jsonrpc: "2.0", id, result: response.result })
     },
   })
   return { server, base: () => `http://127.0.0.1:${server.port}` }

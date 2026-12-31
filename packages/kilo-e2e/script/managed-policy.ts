@@ -143,9 +143,11 @@ async function checkCommand() {
 }
 
 const [command, argument, ...extra] = process.argv.slice(2)
-if (extra.length) usage()
-if (!command || command === "--write") await writeCommand()
-else if (command === "--check") await checkCommand()
-else if (command === "--snapshot" && argument) await snapshotCommand(resolve(argument))
-else if (command === "--compare" && argument) await compareCommand(resolve(argument))
-else usage()
+if (!command || command === "--write" || command === "--check") {
+  if (argument !== undefined || extra.length) usage()
+  if (command === "--check") await checkCommand()
+  else await writeCommand()
+} else if ((command === "--snapshot" || command === "--compare") && argument && !extra.length) {
+  if (command === "--snapshot") await snapshotCommand(resolve(argument))
+  else await compareCommand(resolve(argument))
+} else usage()

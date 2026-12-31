@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 import type { ManagedPolicyContext } from "../context"
 import type {
   CloudSessionCall,
@@ -13,11 +12,13 @@ import type {
   PolicyMode,
   ProfileOptions,
 } from "../types"
+import { startBrokerServer } from "./brokers"
 import { startIssuerServer } from "./issuer"
 import { mcpDefinitions, startMcpServer } from "./mcp"
 import { applyPatchModel } from "./model"
 import { startProfileServer } from "./profile"
 import type { FixtureState } from "./state"
+import { expireCredentials as expireStateCredentials, nowSeconds } from "./tokens"
 
 export type ManagedPolicyFixture = {
   readonly env: Record<string, string>
@@ -38,6 +39,7 @@ export type ManagedPolicyFixture = {
   setScript: (script: ModelStep[]) => void
   setProfile: (profile: ProfileOptions) => void
   setCloudSessions: (sessions: CloudSessionFixture[]) => void
+  expireCredentials: () => void
   resetCounters: () => void
   stop: () => void
 }
@@ -46,7 +48,9 @@ function createState(options: FixtureOptions): FixtureState {
   return {
     options,
     grants: new Map(),
+    grantExpiry: new Map(),
     accessTokens: new Map(),
+    accessExpiry: new Map(),
     tokenScopes: new Map(),
     devices: new Map(),
     authorizationCodes: new Map(),
@@ -69,7 +73,20 @@ function createState(options: FixtureOptions): FixtureState {
 
 function writeBrowserShims(fakeBin: string) {
   mkdirSync(fakeBin, { recursive: true })
-  const browserShim = '#!/bin/sh\nprintf \'%s\' "$1" > "$KILO_FAKE_BROWSER_LOG"\nexit 0\n'
+  const browserShim = [
+    "#!/bin/sh",
+    "last=''",
+    'for arg in "$@"; do',
+    '  case "$arg" in',
+    "    --) ;;",
+    "    -*) ;;",
+    "    *) last=\"$arg\" ;;",
+    "  esac",
+    "done",
+    'printf \'%s\' "$last" > "$KILO_FAKE_BROWSER_LOG"',
+    "exit 0",
+    "",
+  ].join("\n")
   for (const name of ["open", "xdg-open"]) {
     const shim = join(fakeBin, name)
     writeFileSync(shim, browserShim)
@@ -86,8 +103,10 @@ function fixtureConfig(input: {
   return {
     formatter: false,
     ...(input.options.customTools
-      ? { plugin: [pathToFileURL(join(dirname(input.workspace), "plugin.js")).href] }
+      ? { plugins: [join(dirname(input.workspace), "managed-policy-plugin")] }
       : {}),
+    experimental: { full_codemode: false, image_generate: true },
+    indexing: { enabled: true },
     model: input.options.applyPatch ? applyPatchModel : "kilo/kilo-auto/free",
     permission: {
       bash: "allow",
@@ -138,6 +157,7 @@ export function startManagedPolicyFixture(input: {
   const issuer = startIssuerServer(state)
   const mcp = startMcpServer(state)
   const mcpBase = mcp.base()
+  const broker = startBrokerServer()
   let serverBase = ""
   const context = (): ManagedPolicyContext => ({
     base: serverBase,
@@ -152,14 +172,17 @@ export function startManagedPolicyFixture(input: {
 
   const stdioFixture =
     process.env.KILO_STDIO_MCP_FIXTURE ?? resolve(import.meta.dir, "mcp-lifecycle-stdio.ts")
+  const mcpCodeMode = options.mcpCodeMode === true
   const mcpConfig = {
     ...Object.fromEntries(
       mcpDefinitions.map((entry) => [
         entry.name,
-        { type: "remote", url: `${mcpBase}/mcp/${entry.name}`, oauth: false },
+        { type: "remote", url: `${mcpBase}/mcp/${entry.name}`, oauth: false, codemode: mcpCodeMode },
       ]),
     ),
-    ...(options.stdioMcp ? { local: { type: "local", command: [process.execPath, stdioFixture] } } : {}),
+    ...(options.stdioMcp
+      ? { local: { type: "local", command: [process.execPath, stdioFixture], codemode: mcpCodeMode } }
+      : {}),
   }
 
   const browserLog = join(input.home, "browser-open.txt")
@@ -170,6 +193,7 @@ export function startManagedPolicyFixture(input: {
     writeFileSync(join(configDir, "kilo2.json"), JSON.stringify({ model: applyPatchModel }, null, 2))
   }
   writeBrowserShims(fakeBin)
+  const brokerEndpoint = broker.endpoint()
 
   return {
     workspace: input.workspace,
@@ -186,7 +210,10 @@ export function startManagedPolicyFixture(input: {
       callback.searchParams.set("state", stateParam)
       if (outcome === "approve") {
         const code = `auth_${randomUUID().replaceAll("-", "")}`
-        state.authorizationCodes.set(code, { org: target.searchParams.get("org") ?? undefined })
+        state.authorizationCodes.set(code, {
+          org: target.searchParams.get("org") ?? undefined,
+          expiresAt: nowSeconds() + 60,
+        })
         callback.searchParams.set("code", code)
       } else {
         callback.searchParams.set("error", "access_denied")
@@ -214,11 +241,16 @@ export function startManagedPolicyFixture(input: {
       KILO_CONFIG_CONTENT: JSON.stringify(
         fixtureConfig({ options, workspace: input.workspace, serverBase, mcpConfig }),
       ),
-      KILO_DISABLE_PROJECT_CONFIG: "1",
+      KILO_AGENT_MANAGER_HOST: "1",
+      KILO_BROWSER_BROKER_URL: brokerEndpoint,
+      KILO_BROWSER_BROKER_TOKEN: broker.token,
+      KILO_NOTEBOOK_BROKER_URL: brokerEndpoint,
+      KILO_NOTEBOOK_BROKER_TOKEN: broker.token,
       KILO_FAKE_BROWSER_LOG: browserLog,
       SSH_CONNECTION: "",
       SSH_TTY: "",
       ...(process.platform === "linux" ? { DISPLAY: process.env.DISPLAY || ":0" } : {}),
+      ...(process.platform === "win32" ? { KILO_VSCODE_REMOTE: "1" } : {}),
       KILO_REMOTE: "1",
       KILO_TELEMETRY_LEVEL: "off",
       OPENCODE_DISABLE_AUTOUPDATE: "1",
@@ -246,6 +278,9 @@ export function startManagedPolicyFixture(input: {
     setCloudSessions(next) {
       state.cloudSessions = next
     },
+    expireCredentials() {
+      expireStateCredentials(state)
+    },
     resetCounters() {
       state.missing = []
       state.available = []
@@ -259,6 +294,7 @@ export function startManagedPolicyFixture(input: {
     stop() {
       profile.server.stop(true)
       mcp.server.stop(true)
+      broker.server.stop(true)
       issuer.server.stop(true)
     },
   }

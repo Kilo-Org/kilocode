@@ -230,10 +230,49 @@ describe("managed policy report contract", () => {
     expect(
       errorCode({
         ...report,
+        cases: [{ ...report.cases[0], detail: "request failed: Authorization: Bearer abcdefghijklmnop1234" }],
+      }),
+    ).toBe("secret")
+    expect(
+      errorCode({
+        ...report,
+        cases: [{ ...report.cases[0], detail: "upload failed with token=ghp_abcdefghijklmnop" }],
+      }),
+    ).toBe("secret")
+    expect(
+      errorCode({
+        ...report,
+        cases: [{ ...report.cases[0], detail: "leaked JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCl9.sig" }],
+      }),
+    ).toBe("secret")
+    expect(
+      errorCode({
+        ...report,
+        cases: [{ ...report.cases[0], "x-api-key": "live-value" }],
+      }),
+    ).toBe("secret")
+    expect(
+      errorCode({
+        ...report,
+        cases: [{ ...report.cases[0], GITHUB_TOKEN: "live-value" }],
+      }),
+    ).toBe("secret")
+    expect(
+      errorCode({
+        ...report,
         cases: [{ ...report.cases[0], accessToken: "value" }],
       }),
     ).toBe("secret")
     expect(errorCode({ ...report, credentials: { apiKey: "value" } })).toBe("secret")
+  })
+
+  test("defaults omitted artifact logs to an empty array", () => {
+    const report = createManagedPolicyReport(
+      input({
+        artifacts: { directory: "/tmp/out", logs: undefined },
+      }),
+    )
+    expect(report.artifacts.logs).toEqual([])
   })
 
   test("writes and reads reports from disk with validation", async () => {

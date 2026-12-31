@@ -22,4 +22,12 @@ server.setRequestHandler("tools/list", () =>
   }),
 )
 
+server.setRequestHandler("tools/call", (request) => {
+  const params = request.params as { name?: string }
+  if (params?.name !== "current_directory") {
+    return Promise.reject(new Error(`Unknown tool: ${params?.name ?? "<missing>"}`))
+  }
+  return Promise.resolve({ content: [{ type: "text", text: process.cwd() }] })
+})
+
 await server.connect(new StdioServerTransport())

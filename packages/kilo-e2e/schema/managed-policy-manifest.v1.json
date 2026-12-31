@@ -748,6 +748,9 @@
                   },
                   "applyPatch": {
                     "type": "boolean"
+                  },
+                  "mcpCodeMode": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -1047,6 +1050,143 @@
         "additionalProperties": false
       }
     },
+    "v2": {
+      "type": "object",
+      "properties": {
+        "toolSupport": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "aliases": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "argumentAliases": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "unavailable": {
+                "type": "string",
+                "minLength": 1
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "caseSupport": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "supported",
+                  "not_applicable",
+                  "requires_fixture_options"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fixtureOptions": {
+                "type": "object",
+                "properties": {
+                  "byok": {
+                    "type": "boolean"
+                  },
+                  "multiOrganization": {
+                    "type": "boolean"
+                  },
+                  "localPermission": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "customTools": {
+                    "type": "boolean"
+                  },
+                  "stdioMcp": {
+                    "type": "boolean"
+                  },
+                  "applyPatch": {
+                    "type": "boolean"
+                  },
+                  "mcpCodeMode": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "toolSupport",
+        "caseSupport"
+      ],
+      "additionalProperties": false
+    },
     "digest": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
@@ -1062,6 +1202,7 @@
     "zsh",
     "cases",
     "history",
+    "v2",
     "digest"
   ],
   "additionalProperties": false
