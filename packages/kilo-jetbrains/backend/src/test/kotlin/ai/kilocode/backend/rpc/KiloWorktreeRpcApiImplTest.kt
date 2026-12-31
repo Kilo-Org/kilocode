@@ -1785,6 +1785,22 @@ class KiloWorktreeRpcApiImplTest {
     }
 
     @Test
+    fun `list and stats tolerate malformed metadata field types`() = runBlocking {
+        initRepo()
+        val main = output(repo, "branch", "--show-current").trim()
+        val created = assertNotNull(api.create(repo.toString(), CreateWorktreeRequestDto("feature/base", main)).worktree)
+        val file = metadata(Path.of(created.path), "kilo-agent-manager-metadata.json")
+        Files.writeString(file, """{"parentBranch":{"bad":true},"remote":["origin"],"startRef":42}""")
+
+        val listed = api.list(repo.toString()).worktrees.first { it.path == created.path }
+        val item = api.stats(repo.toString()).items.first { it.path == created.path }
+
+        assertFalse(listed.parentBranchRecorded)
+        assertEquals(main, listed.parentBranch)
+        assertFalse(item.unavailable)
+    }
+
+    @Test
     fun `list splits a legacy remote-prefixed base only for a known remote`() = runBlocking {
         initRepo()
         git(repo, "remote", "add", "origin", remote.toString())

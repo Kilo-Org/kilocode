@@ -219,6 +219,75 @@ class BranchLocalDiffTest {
     }
 
     @Test
+    fun `subdirectory branch diff uses the worktree's recorded base`() = runBlocking {
+        init()
+        val main = git(repo, "branch", "--show-current").trim()
+        git(repo, "checkout", "-b", "base")
+        Files.createDirectories(repo.resolve("module"))
+        Files.writeString(repo.resolve("module/base.txt"), "base\n")
+        git(repo, "add", "module/base.txt")
+        git(repo, "commit", "-m", "base")
+        git(repo, "checkout", main)
+        val created = assertNotNull(trees.create(repo.toString(), CreateWorktreeRequestDto("feature", "base")).worktree)
+        val dir = Path.of(created.path)
+        Files.createDirectories(dir.resolve("module"))
+        Files.writeString(dir.resolve("module/feature.txt"), "feature\n")
+        commit(dir)
+
+        val files = api.branchDiff(dir.resolve("module").toString(), true)
+        val stats = trees.stats(repo.toString()).items.single { it.path == created.path }
+
+        assertEquals(listOf("feature.txt"), files.map { it.file })
+        assertEquals("base", stats.base)
+        assertEquals(1, stats.files)
+    }
+
+    @Test
+    fun `tracked local base uses its local tip rather than upstream for diff`() = runBlocking {
+        init()
+        val origin = Files.createDirectory(root.resolve("origin-tracked"))
+        git(origin, "init", "--bare", "--initial-branch=main")
+        git(repo, "remote", "add", "origin", origin.toString())
+        git(repo, "push", "-u", "origin", "main")
+        git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        git(repo, "checkout", "-b", "tracked")
+        git(repo, "push", "-u", "origin", "tracked")
+        Files.writeString(repo.resolve("local-base.txt"), "local base\n")
+        git(repo, "add", "local-base.txt")
+        git(repo, "commit", "-m", "local base")
+        git(repo, "checkout", "main")
+        val created = assertNotNull(
+            trees.create(repo.toString(), CreateWorktreeRequestDto("feature/local", "tracked", fetchBase = false)).worktree,
+        )
+        val dir = Path.of(created.path)
+        val stats = trees.stats(repo.toString()).items.single { it.path == created.path }
+
+        assertTrue(Files.exists(dir.resolve("local-base.txt")))
+        assertEquals("tracked", stats.base)
+        assertEquals(0, stats.files)
+        assertEquals(0, stats.ahead)
+        assertTrue(api.branchDiff(dir.toString(), true).isEmpty())
+    }
+
+    @Test
+    fun `malformed metadata field types fall back to the default base`() = runBlocking {
+        init()
+        val created = assertNotNull(trees.create(repo.toString(), CreateWorktreeRequestDto("feature", "main")).worktree)
+        val dir = Path.of(created.path)
+        Files.writeString(metadata(dir), """{"parentBranch":{"bad":true},"remote":["origin"],"startRef":42}""")
+        Files.writeString(dir.resolve("feature.txt"), "feature\n")
+        commit(dir)
+
+        val files = api.branchDiff(dir.toString(), true)
+        val stats = trees.stats(repo.toString()).items.single { it.path == created.path }
+
+        assertEquals(listOf("feature.txt"), files.map { it.file })
+        assertEquals("main", stats.base)
+        assertEquals(1, stats.files)
+        assertFalse(stats.unavailable)
+    }
+
+    @Test
     fun `default selection follows declared origin remote local and primary fallbacks without caching`() = runBlocking {
         init()
         git(repo, "branch", "-m", "trunk")
@@ -408,6 +477,11 @@ class BranchLocalDiffTest {
     private fun commit(dir: Path) {
         git(dir, "add", "-A")
         git(dir, "commit", "-m", "fixture")
+    }
+
+    private fun metadata(dir: Path): Path {
+        val raw = git(dir, "rev-parse", "--git-path", "kilo-agent-manager-metadata.json").trim()
+        return dir.resolve(raw).normalize()
     }
 
     private fun git(dir: Path, vararg args: String): String {

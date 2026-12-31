@@ -72,14 +72,19 @@ internal class GitComparison private constructor(
 
         private fun recorded(dir: Path): Pair<String, String>? {
             var known: Set<String>? = null
-            val meta = readWorktreeMeta(dir) {
+            val remotes = {
                 known ?: runGitCommand(dir, listOf("remote")).stdout.lines()
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
                     .toSet()
                     .also { known = it }
+            }
+            val meta = readWorktreeMeta(dir, remotes) ?: run {
+                val root = git(dir, "rev-parse", "--show-toplevel", optional = true).trim()
+                if (root.isEmpty()) null else readWorktreeMeta(Path.of(root), remotes)
             } ?: return null
             val refs = buildList {
+                meta.startRef?.let { add(it) }
                 meta.remote?.let { add("refs/remotes/$it/${meta.parentBranch}") }
                 add("refs/heads/${meta.parentBranch}")
             }

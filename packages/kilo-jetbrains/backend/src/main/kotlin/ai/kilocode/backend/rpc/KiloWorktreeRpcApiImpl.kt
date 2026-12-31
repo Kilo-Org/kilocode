@@ -756,15 +756,24 @@ class KiloWorktreeRpcApiImpl(
                         }
                     }
                     // Dereference so git does not configure the new branch to track the base.
-                    return@lock addWorktree(base, branch, false, "${source.ref}^{commit}", source.name, remote)
+                    return@lock addWorktree(
+                        base,
+                        branch,
+                        false,
+                        "${source.ref}^{commit}",
+                        source.name,
+                        remote,
+                        startRef = "refs/remotes/${source.ref}",
+                    )
                 }
                 var parent = target
                 var parentRemote: String? = null
+                var startRef = target?.let { "refs/heads/$it" }
                 val ref = if (request.fetchBase && target != null) {
                     val upstreamRemote = runGit(base, "config", "--get", "branch.$target.remote").stdout.trim()
                     val merge = runGit(base, "config", "--get", "branch.$target.merge").stdout.trim()
                     if (upstreamRemote.isEmpty() || upstreamRemote == "." || !merge.startsWith("refs/heads/")) {
-                        return@lock addWorktree(base, branch, false, target, target)
+                        return@lock addWorktree(base, branch, false, target, target, startRef = startRef)
                     }
                     val tracked = merge.removePrefix("refs/heads/")
                     val fetched = runGit(
@@ -778,11 +787,12 @@ class KiloWorktreeRpcApiImpl(
                     }
                     parent = tracked
                     parentRemote = upstreamRemote
+                    startRef = "refs/remotes/$upstreamRemote/$tracked"
                     "$upstreamRemote/$tracked"
                 } else {
                     target
                 }
-                addWorktree(base, branch, false, ref, parent, parentRemote)
+                addWorktree(base, branch, false, ref, parent, parentRemote, startRef)
             }
         }
 
@@ -856,6 +866,7 @@ class KiloWorktreeRpcApiImpl(
         baseRef: String?,
         parentBranch: String? = null,
         parentRemote: String? = null,
+        startRef: String? = null,
     ): CreateWorktreeResultDto {
         val root = mainWorktree(base)
         val storage = root.resolve(".kilo").resolve("worktrees").normalize()
@@ -897,7 +908,7 @@ class KiloWorktreeRpcApiImpl(
         val items = if (list.ok) managedWorktrees(parseWorktreeList(list.stdout)) else emptyList()
         val parent = parentBranch ?: baseBranch(items)
         val remote = if (existing) null else parentRemote ?: parent?.let { branchRemote(base, it) }
-        if (!existing && parent != null) writeWorktreeMeta(Path.of(path), parent, remote)
+        if (!existing && parent != null) writeWorktreeMeta(Path.of(path), parent, remote, startRef)
         val store = worktreeNameStore(items) ?: base.resolve(".kilo").resolve(WORKTREE_NAMES_FILE)
         val paths = worktreePaths(items).ifEmpty { listOf(path) }
         // A branch name can be reused after its worktree was deleted, which reuses this path. Drop any
