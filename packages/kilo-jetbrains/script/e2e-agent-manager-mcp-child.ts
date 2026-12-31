@@ -979,6 +979,15 @@ try {
     30_000,
     "Agent Manager MCP toggled off from Integrations and server stopped",
   )
+  let coreOff: Record<string, string> = {}
+  await waitLab(
+    async () => {
+      coreOff = await lab("coreMcpStatus", projectDir)
+      return !(coreOff.servers ?? "").includes("kilo-jetbrains-agent-manager|connected")
+    },
+    30_000,
+    "Kilo core drops the Agent Manager MCP server after toggle off",
+  )
   await sleep(400)
   const integrationOffShot = join(screenshotsDir, "agent-manager-mcp-integrations-off.png")
   await capture(integrationOffShot)
@@ -999,6 +1008,15 @@ try {
     },
     90_000,
     "Agent Manager MCP re-enabled from Integrations and registered with core",
+  )
+  let coreOn: Record<string, string> = {}
+  await waitLab(
+    async () => {
+      coreOn = await lab("coreMcpStatus", projectDir)
+      return (coreOn.servers ?? "").includes("kilo-jetbrains-agent-manager|connected")
+    },
+    30_000,
+    "Kilo core reconnects the Agent Manager MCP server after toggle on",
   )
   await lab("settingsOk")
   console.log(
@@ -1197,6 +1215,8 @@ try {
       integration.selected === "true" &&
       mcp.enabled === "true" &&
       mcp.running === "true",
+    coreUnregistersOnOff: !(coreOff.servers ?? "").includes("kilo-jetbrains-agent-manager|connected"),
+    coreReconnectsOnToggleOn: (coreOn.servers ?? "").includes("kilo-jetbrains-agent-manager|connected"),
     registeredWithCli: (mcp.registered ?? "").split("\n").includes(projectDir),
     mcpConfigSnippetAvailable: (defaultMcp.config ?? "").includes("Bearer "),
     mcpConfigCopied:
@@ -1308,6 +1328,8 @@ try {
     integrationDefault,
     integrationOff,
     offMcp,
+    coreOff,
+    coreOn,
     integrationsAfter: integration,
     screenshots: {
       integrationOn: integrationOnShot,

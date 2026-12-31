@@ -77,6 +77,8 @@ class KiloAgentManagerMcpService internal constructor(
     private val lock = Any()
     private val known = LinkedHashSet<String>()
     private val registered = LinkedHashSet<String>()
+    private val inFlight = HashSet<String>()
+    private val retries = ConcurrentHashMap<String, Retry>()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<AgentManagerMcpResponseDto>>()
     private val requestsFlow = MutableSharedFlow<AgentManagerMcpRequestDto>(extraBufferCapacity = 64)
     private val subscribers = AtomicInteger()
@@ -119,6 +121,42 @@ class KiloAgentManagerMcpService internal constructor(
             stopServer()
         }
         return status()
+    }
+
+    private data class Retry(val failures: Int, val nextAt: Long)
+
+    /** Ensures the CLI knows about [directory] without blocking session or prompt creation. */
+    fun ensureDirectory(directory: String) {
+        val dir = normalize(directory) ?: return
+        synchronized(lock) { known.add(dir) }
+        scheduleRegistration(dir)
+    }
+
+    private fun scheduleRegistration(dir: String) {
+        if (!store.enabled() || handle == null) return
+        val app = serviceApp() ?: return
+        if (app.appState.value !is KiloAppState.Ready) return
+        val retry = retries[dir]
+        if (retry != null && retry.nextAt > System.currentTimeMillis()) return
+        synchronized(lock) {
+            if (dir in registered || !inFlight.add(dir)) return
+        }
+        cs.launch {
+            try {
+                registerCli(dir)
+            } finally {
+                synchronized(lock) { inFlight.remove(dir) }
+            }
+        }
+    }
+
+    private fun markSuccess(directory: String) {
+        retries.remove(directory)
+    }
+
+    private fun markFailure(directory: String) {
+        val failures = (retries[directory]?.failures ?: 0) + 1
+        retries[directory] = Retry(failures, System.currentTimeMillis() + mcpRegistrationBackoff(failures))
     }
 
     suspend fun registerDirectory(directory: String): AgentManagerMcpStatusDto {
@@ -291,22 +329,26 @@ class KiloAgentManagerMcpService internal constructor(
             if (code !in 200..299) {
                 failure = "CLI MCP registration failed: HTTP $code"
                 log.warn("Agent Manager MCP CLI registration failed for $directory: HTTP $code")
+                markFailure(directory)
                 synchronized(lock) { registered.remove(directory) }
                 return false
             }
             if (failedStatus(text)) {
                 failure = "CLI could not connect to the Agent Manager MCP server"
                 log.warn("Agent Manager MCP CLI connection failed for $directory: $text")
+                markFailure(directory)
                 synchronized(lock) { registered.remove(directory) }
                 return false
             }
             synchronized(lock) { if (handle === server) registered.add(directory) }
+            markSuccess(directory)
             true
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
             failure = err.message
             log.warn("Agent Manager MCP CLI registration failed for $directory", err)
+            markFailure(directory)
             synchronized(lock) { registered.remove(directory) }
             false
         }
@@ -400,3 +442,6 @@ internal fun activeKnownDirectories(open: List<String>?, known: List<String>): L
     open.isEmpty() -> emptyList()
     else -> known.filter { it in open }
 }
+
+internal fun mcpRegistrationBackoff(failures: Int): Long =
+    if (failures <= 0) 0 else minOf(60_000L, 5_000L shl minOf(failures - 1, 5))

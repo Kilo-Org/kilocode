@@ -299,11 +299,13 @@ class FakeAppRpcApi : KiloAppRpcApi {
     var mcpSaveGate: CompletableDeferred<Unit>? = null
     var mcpSaveError: Exception? = null
     var mcpStatusGate: CompletableDeferred<Unit>? = null
+    var mcpStatusError: Exception? = null
 
     override suspend fun agentManagerMcpStatus(): AgentManagerMcpStatusDto {
         assertNotEdt("agentManagerMcpStatus")
         val snapshot = mcpStatus
         mcpStatusGate?.await()
+        mcpStatusError?.let { throw it }
         return snapshot
     }
 

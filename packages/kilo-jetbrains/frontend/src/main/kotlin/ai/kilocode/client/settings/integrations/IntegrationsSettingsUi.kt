@@ -36,9 +36,10 @@ internal class IntegrationsSettingsUi : SettingsPanel(), Disposable {
     private var mcpConfig: String? = null
     private var mcpBackend = true
     private var mcpGeneration = 0
-    private var mcpPendingFetch = 0
-    private var mcpDeferred: AgentManagerMcpStatusDto? = null
-    private var mcpReconcileGeneration: Int? = null
+    private val mcpInFlight = mutableSetOf<Int>()
+    private val mcpReconcile = mutableSetOf<Int>()
+    private var mcpPendingGenerations: Set<Int> = emptySet()
+    private var mcpDeferred: Pair<Int, AgentManagerMcpStatusDto>? = null
     private var disposed = false
 
     init {
@@ -92,27 +93,32 @@ internal class IntegrationsSettingsUi : SettingsPanel(), Disposable {
         }
     }
 
-    private fun beginMcpFetch(): Int = ++mcpGeneration
+    private fun beginMcpFetch(): Int {
+        val generation = ++mcpGeneration
+        mcpInFlight.add(generation)
+        return generation
+    }
 
     @RequiresEdt
     private fun refreshMcp(status: AgentManagerMcpStatusDto?, generation: Int = mcpGeneration) {
-        if (mcpPending) {
-            if (generation == mcpPendingFetch && status != null) mcpDeferred = status
+        mcpInFlight.remove(generation)
+        if (status == null) {
+            mcpReconcile.remove(generation)
             return
         }
-        if (generation != mcpGeneration) {
-            if (generation != mcpReconcileGeneration) return
-            mcpReconcileGeneration = null
-        } else {
-            mcpReconcileGeneration = null
+        if (mcpPending) {
+            if (generation in mcpPendingGenerations) mcpDeferred = generation to status
+            return
         }
+        val reconciled = mcpReconcile.remove(generation)
+        if (generation != mcpGeneration && !reconciled) return
         applyMcpStatus(status)
     }
 
-    private fun applyMcpStatus(status: AgentManagerMcpStatusDto?) {
-        val enabled = status?.enabled == true
-        mcpRunning = status?.running == true && enabled
-        mcpConfig = status?.config
+    private fun applyMcpStatus(status: AgentManagerMcpStatusDto) {
+        val enabled = status.enabled
+        mcpRunning = status.running && enabled
+        mcpConfig = status.config
         mcpBackend = enabled
         mcp.isSelected = enabled
         syncMcpLink()
@@ -125,10 +131,8 @@ internal class IntegrationsSettingsUi : SettingsPanel(), Disposable {
             return
         }
         val previous = mcpBackend
-        mcpPendingFetch = mcpGeneration
-        mcpGeneration++
+        mcpPendingGenerations = mcpInFlight + mcpReconcile
         mcpDeferred = null
-        mcpReconcileGeneration = null
         mcpPending = true
         mcp.isEnabled = false
         syncMcpLink()
@@ -151,8 +155,11 @@ internal class IntegrationsSettingsUi : SettingsPanel(), Disposable {
         mcpPending = false
         mcp.isEnabled = true
         if (status != null) {
+            mcpGeneration++
+            mcpInFlight.clear()
+            mcpReconcile.clear()
+            mcpPendingGenerations = emptySet()
             mcpDeferred = null
-            mcpReconcileGeneration = null
             mcpRunning = status.running && status.enabled
             mcpConfig = status.config
             mcpBackend = status.enabled
@@ -161,11 +168,14 @@ internal class IntegrationsSettingsUi : SettingsPanel(), Disposable {
             val deferred = mcpDeferred
             mcpDeferred = null
             if (deferred != null) {
-                mcpReconcileGeneration = null
-                applyMcpStatus(deferred)
+                val (generation, fetched) = deferred
+                mcpReconcile.remove(generation)
+                mcpPendingGenerations = emptySet()
+                applyMcpStatus(fetched)
                 return
             }
-            mcpReconcileGeneration = mcpPendingFetch
+            mcpReconcile.addAll(mcpPendingGenerations)
+            mcpPendingGenerations = emptySet()
             mcpBackend = previous
             mcp.isSelected = previous
         }

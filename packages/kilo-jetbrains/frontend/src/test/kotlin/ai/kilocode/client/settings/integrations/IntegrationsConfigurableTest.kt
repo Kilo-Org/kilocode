@@ -207,6 +207,67 @@ class IntegrationsConfigurableTest : BasePlatformTestCase() {
         edt { cfg.disposeUIResources() }
     }
 
+    fun `test failed initial mcp status fetch keeps the default-on toggle`() {
+        appRpc.mcpStatusError = IllegalStateException("status rpc failed")
+        val cfg = IntegrationsConfigurable()
+        val panel = edt { cfg.createComponent() }
+        ui.drain()
+
+        assertTrue(edt { mcpToggle(panel as Container).isSelected })
+        assertFalse(edt { mcpCopyLink(panel).isEnabled })
+        edt { cfg.disposeUIResources() }
+    }
+
+    fun `test late initial status after failed toggle reconciles state`() {
+        val gate = CompletableDeferred<Unit>()
+        appRpc.mcpStatusGate = gate
+        appRpc.mcpSaveError = IllegalStateException("write failed")
+        val cfg = IntegrationsConfigurable()
+        val panel = edt { cfg.createComponent() }
+
+        edt { mcpToggle(panel as Container).doClick() }
+        assertTrue(ui.pumpUntil {
+            edt { mcpToggle(panel).isSelected && mcpToggle(panel).isEnabled && !cfg.isModified }
+        })
+        assertFalse(edt { mcpCopyLink(panel).isEnabled })
+
+        gate.complete(Unit)
+        ui.drain()
+
+        assertTrue(ui.pumpUntil {
+            edt { mcpToggle(panel).isSelected && mcpCopyLink(panel).isEnabled && !cfg.isModified }
+        })
+        assertTrue(appRpc.mcpSaves.isEmpty())
+        edt { cfg.disposeUIResources() }
+    }
+
+    fun `test retried failed toggle preserves initial status reconciliation`() {
+        val gate = CompletableDeferred<Unit>()
+        appRpc.mcpStatusGate = gate
+        appRpc.mcpSaveError = IllegalStateException("write failed")
+        val cfg = IntegrationsConfigurable()
+        val panel = edt { cfg.createComponent() }
+
+        edt { mcpToggle(panel as Container).doClick() }
+        assertTrue(ui.pumpUntil {
+            edt { mcpToggle(panel).isSelected && mcpToggle(panel).isEnabled && !cfg.isModified }
+        })
+        edt { mcpToggle(panel as Container).doClick() }
+        assertTrue(ui.pumpUntil {
+            edt { mcpToggle(panel).isSelected && mcpToggle(panel).isEnabled && !cfg.isModified }
+        })
+        assertFalse(edt { mcpCopyLink(panel).isEnabled })
+
+        gate.complete(Unit)
+        ui.drain()
+
+        assertTrue(ui.pumpUntil {
+            edt { mcpToggle(panel).isSelected && mcpCopyLink(panel).isEnabled && !cfg.isModified }
+        })
+        assertTrue(appRpc.mcpSaves.isEmpty())
+        edt { cfg.disposeUIResources() }
+    }
+
     fun `test failed mcp toggle reconciles status that arrived while pending`() {
         val statusGate = CompletableDeferred<Unit>()
         val saveGate = CompletableDeferred<Unit>()

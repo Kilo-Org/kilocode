@@ -20,9 +20,12 @@ import kotlin.test.assertTrue
 
 class KiloAgentManagerMcpServiceTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val services = mutableListOf<KiloAgentManagerMcpService>()
 
     @AfterTest
     fun tearDown() {
+        services.forEach { it.dispose() }
+        services.clear()
         scope.cancel()
     }
 
@@ -39,7 +42,7 @@ class KiloAgentManagerMcpServiceTest {
         app = { null },
         createServer = { token, tools, invoke -> KiloAgentManagerMcpServer(token, tools, invoke) },
         log = TestLog(),
-    )
+    ).also { services += it }
 
     @Test
     fun `defaults to enabled and starts and stops the loopback server`() = runBlocking {
@@ -68,6 +71,16 @@ class KiloAgentManagerMcpServiceTest {
         assertTrue(store.value)
         assertTrue(enabled.enabled)
         assertTrue(enabled.running)
+    }
+
+    @Test
+    fun `registration backoff grows with consecutive failures and caps`() {
+        assertEquals(0L, mcpRegistrationBackoff(0))
+        assertEquals(5_000L, mcpRegistrationBackoff(1))
+        assertEquals(10_000L, mcpRegistrationBackoff(2))
+        assertEquals(40_000L, mcpRegistrationBackoff(4))
+        assertEquals(60_000L, mcpRegistrationBackoff(5))
+        assertEquals(60_000L, mcpRegistrationBackoff(10))
     }
 
     @Test
