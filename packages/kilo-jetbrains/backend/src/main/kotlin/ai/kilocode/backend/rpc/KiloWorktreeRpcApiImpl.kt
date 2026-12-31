@@ -395,14 +395,14 @@ class KiloWorktreeRpcApiImpl(
             .let { list -> list.filter { it == "origin" } + list.filter { it != "origin" } }
         for (remote in remotes) {
             if (runGit(root, "show-ref", "--verify", "--quiet", "refs/remotes/$remote/$branch").ok) {
-                return BranchRef(branch, "$remote/$branch", remote)
+                return BranchRef(branch, "refs/remotes/$remote/$branch", remote)
             }
         }
         for (remote in remotes) {
             if (!branch.startsWith("$remote/")) continue
             val name = branch.removePrefix("$remote/")
             if (name.isNotEmpty() && runGit(root, "show-ref", "--verify", "--quiet", "refs/remotes/$remote/$name").ok) {
-                return BranchRef(name, "$remote/$name", remote)
+                return BranchRef(name, "refs/remotes/$remote/$name", remote)
             }
         }
         return null
@@ -763,7 +763,7 @@ class KiloWorktreeRpcApiImpl(
                         "${source.ref}^{commit}",
                         source.name,
                         remote,
-                        startRef = "refs/remotes/${source.ref}",
+                        startRef = source.ref,
                     )
                 }
                 var parent = target

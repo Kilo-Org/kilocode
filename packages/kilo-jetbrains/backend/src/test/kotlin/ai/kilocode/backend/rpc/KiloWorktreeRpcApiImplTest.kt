@@ -1679,6 +1679,13 @@ class KiloWorktreeRpcApiImplTest {
         assertEquals(nested, head(Path.of(imported.path), "HEAD"))
         assertEquals("origin", config("branch.origin/foo.remote"))
         assertEquals("refs/heads/origin/foo", config("branch.origin/foo.merge"))
+
+        val flatBase = assertNotNull(
+            api.create(repo.toString(), CreateWorktreeRequestDto("feature/flat", "foo")).worktree,
+        )
+        assertEquals(flat, head(Path.of(flatBase.path), "HEAD"))
+        assertEquals("foo", flatBase.parentBranch)
+        assertEquals("origin", flatBase.remote)
     }
 
     @Test
