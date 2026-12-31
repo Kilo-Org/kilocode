@@ -29,7 +29,8 @@ function images(markdown: string) {
 }
 
 const supportedClientFacts = [
-  "all Enterprise organizations",
+  "Enterprise organizations on an allowlist",
+  "disabled by default",
   "Kilo Code for VS Code 7.11.3+",
   "Kilo CLI/TUI 7.11.3+",
   "Kilo for JetBrains 7.2.1-rc.27+",
@@ -86,13 +87,13 @@ describe("managed permission documentation", () => {
     }
   })
 
-  it("documents GA availability, supported clients, and the Cloud Agents limitation on every page", () => {
+  it("documents allowlist-gated availability, supported clients, and the Cloud Agents limitation on every page", () => {
     for (const page of [groups(), vscode(), jetbrains(), agent()]) {
       for (const fact of supportedClientFacts) {
         expect(page).toContain(fact)
       }
       expect(page).not.toMatch(/\bpilot\b/i)
-      expect(page).not.toMatch(/allowlist/i)
+      expect(page).not.toMatch(/all Enterprise organizations/i)
       expect(page).not.toMatch(/managed permission policies enabled/i)
       expect(page).not.toMatch(/Cloud Agents are covered by/i)
       expect(page).not.toMatch(/Cloud Agents are protected by/i)

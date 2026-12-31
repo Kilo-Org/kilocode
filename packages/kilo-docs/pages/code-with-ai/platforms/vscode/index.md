@@ -100,7 +100,7 @@ Settings apply across extension surfaces, including the sidebar and Agent Manage
 ## Organization-managed permissions
 
 {% callout type="info" %}
-Organization permission policies are available to **all Enterprise organizations**. Supported client minimums: **Kilo Code for VS Code 7.11.3+**, **Kilo CLI/TUI 7.11.3+**, and **Kilo for JetBrains 7.2.1-rc.27+** (bundled Core 7.11.3). **Cloud Agents are not supported yet.**
+Organization permission policies are available only to **Enterprise organizations on an allowlist**, and they are **disabled by default**. Supported client minimums: **Kilo Code for VS Code 7.11.3+**, **Kilo CLI/TUI 7.11.3+**, and **Kilo for JetBrains 7.2.1-rc.27+** (bundled Core 7.11.3). **Cloud Agents are not supported yet.**
 {% /callout %}
 
 VS Code applies [managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies) alongside your local rules. Enterprise Groups is the canonical reference for policy authoring, restrict-only composition, All OS and OS additions, Client Configuration, diagnostics, and MCP and shell boundaries; the rest of this section describes member-facing behavior in VS Code. You can tighten local rules to further restrict access, but local settings cannot relax or override organization restrictions. Organization **allow** means the organization does not restrict the action; it does not force execution or turn on auto-approval.

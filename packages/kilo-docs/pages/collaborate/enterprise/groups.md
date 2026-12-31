@@ -64,7 +64,7 @@ Policy changes are enforced everywhere members use models, including the extensi
 ## Managed permission policies
 
 {% callout type="info" %}
-Organization permission policies are available to **all Enterprise organizations**. Supported client minimums: **Kilo Code for VS Code 7.11.3+**, **Kilo CLI/TUI 7.11.3+**, and **Kilo for JetBrains 7.2.1-rc.27+** (bundled Core 7.11.3). **Cloud Agents are not supported yet.**
+Organization permission policies are available only to **Enterprise organizations on an allowlist**, and they are **disabled by default**. Supported client minimums: **Kilo Code for VS Code 7.11.3+**, **Kilo CLI/TUI 7.11.3+**, and **Kilo for JetBrains 7.2.1-rc.27+** (bundled Core 7.11.3). **Cloud Agents are not supported yet.**
 {% /callout %}
 
 Clients enforce policies client-side. A client that encounters an unsupported policy schema version fails closed and must be updated to a newer version of Kilo before managed operations resume.
