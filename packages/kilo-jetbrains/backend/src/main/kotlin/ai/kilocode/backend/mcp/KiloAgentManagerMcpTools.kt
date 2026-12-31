@@ -22,15 +22,16 @@ internal val agentManagerMcpTools: List<KiloMcpTool> = listOf(
         title = "Create Agent Manager worktree",
         description = """
             Create a git worktree in the JetBrains Agent Manager with every setting from the New Worktree
-            dialog: new branch (with optional base branch and fetch), importing an existing branch, or
-            importing a PR. Optionally starts the new session with a prompt or runs a workflow (for example
-            pr-address-reviews). Pass section to place the row in an Agent Manager section.
+            dialog: new branch (with optional local or origin-only base branch and fetch), importing an
+            existing local or origin-only branch, or importing a PR. Optionally starts the new session with
+            a prompt or runs a workflow (for example pr-address-reviews). Pass section to place the row in an
+            Agent Manager section.
         """.trimIndent(),
         inputSchema = schema(required = emptyList()) {
             string("directory", "Repository root directory. Defaults to the active open project.", required = false)
             enum("mode", listOf("new", "branch", "pr"), "Creation mode: new branch (default), existing branch, or PR import.")
-            string("branch", "Branch name for mode=new (generated when omitted) or the existing branch for mode=branch.")
-            string("baseBranch", "Base branch for mode=new. Defaults to the dialog's default branch.")
+            string("branch", "Branch name for mode=new (generated when omitted) or the existing local or origin-only branch for mode=branch.")
+            string("baseBranch", "Base branch for mode=new: a local branch or an origin-only branch name. Defaults to the dialog's default branch.")
             boolean("fetchBase", "Fetch the base branch before creating (mode=new). Defaults to the plugin worktree setting.")
             string("prUrl", "Pull request URL for mode=pr.")
             string("section", "Agent Manager section key or title for the new row.")
