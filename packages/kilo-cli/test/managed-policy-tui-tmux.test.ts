@@ -19,6 +19,8 @@ import {
 } from "../script/managed-policy/tmux"
 import { FakeTui } from "./managed-policy-tui-harness"
 
+const launchTuiTest = process.platform === "win32" ? test.skip : test
+
 describe("CLI/TUI tmux helpers", () => {
   test("waitFor returns accepted values and rejects with the latest capture on timeout", async () => {
     let calls = 0
@@ -117,7 +119,7 @@ describe("CLI/TUI tmux helpers", () => {
     expect(await captureShotBestEffort(undefined, "x")).toBeUndefined()
   })
 
-  test("launchTui fails readiness when xterm exits instead of accepting blank captures", async () => {
+  launchTuiTest("launchTui fails readiness when xterm exits instead of accepting blank captures", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-tmux-liveness-"))
     const bin = join(root, "bin")
     const artifacts = join(root, "artifacts")
@@ -154,7 +156,7 @@ esac
     }
   })
 
-  test("launchTui fails readiness when xterm is terminated by a signal", async () => {
+  launchTuiTest("launchTui fails readiness when xterm is terminated by a signal", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-tmux-signal-"))
     const bin = join(root, "bin")
     const artifacts = join(root, "artifacts")
