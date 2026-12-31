@@ -1,4 +1,3 @@
-import { existsSync, statSync } from "node:fs"
 import { createServer } from "node:net"
 import { SetupError } from "./errors"
 import type { CaseResult } from "./report"
@@ -84,48 +83,12 @@ export function displayPaths(display: string): { lock: string; socket: string } 
   return { lock: `/tmp/.X${number}-lock`, socket: `/tmp/.X11-unix/X${number}` }
 }
 
-export function staleDisplayFailure(input: { display: string; lock: string; socket: string }): string {
-  return `Stale Xvfb display lock ${input.lock} or socket ${input.socket} exists for DISPLAY=${input.display}; remove the stale lock/socket or start the driver in a fresh container`
-}
-
-export function processExitFailure(input: {
-  name: string
-  detail: string
-  code: number | null
-  output?: string
-}): string {
-  return `${input.name} exited before ${input.detail} (exit ${input.code ?? "unknown"}); output: ${tail(input.output ?? "") || "(empty)"}`
-}
-
 export function outcomeMessage(input: { failed: number; blocked: number; allowBlocked?: boolean }): string | undefined {
   if (input.failed > 0) return `Managed policy E2E failed: ${input.failed} scenario(s)`
   if (input.blocked > 0 && !input.allowBlocked) {
     return `Managed policy E2E blocked: ${input.blocked} scenario(s). Set KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1 to allow blocked cases.`
   }
   return undefined
-}
-
-export function cleanupMessage(input: { status: string; detail?: string }): string | undefined {
-  if (input.status === "failed") return `Managed policy E2E cleanup failed: ${input.detail ?? "unknown error"}`
-  return undefined
-}
-
-export function verifyFailure(file: string, error: unknown): string {
-  const detail = message(error).replace(/\.+$/, "")
-  return `VSIX verification failed for ${file}: ${detail}. Remove the cached VSIX or rerun without --no-build to rebuild it.`
-}
-
-export function ownershipFailure(file: string, expected: number, actual: number): string {
-  return `Artifact ${file} is owned by uid ${actual}, expected the current host user uid ${expected}; use a rootless or userns-remapped Docker daemon, or remove stale root-owned artifacts before rerunning`
-}
-
-export function assertOwnership(paths: readonly string[], uid = process.getuid?.()): void {
-  if (uid === undefined) return
-  for (const path of paths) {
-    if (!existsSync(path)) continue
-    const actual = statSync(path).uid
-    if (actual !== uid) throw new SetupError(ownershipFailure(path, uid, actual))
-  }
 }
 
 export function fallbackResults(input: {

@@ -164,11 +164,6 @@ export function containerUser(input: {
   return `${input.uid}:${input.gid}`
 }
 
-export function userArgs(input: { securityOptions?: string | string[]; uid?: number; gid?: number }): string[] {
-  const user = containerUser(input)
-  return user ? ["--user", user] : []
-}
-
 export type DockerMount = { source: string; target: string; readOnly?: boolean }
 
 export function mountArgs(mounts: readonly DockerMount[] | undefined): string[] {

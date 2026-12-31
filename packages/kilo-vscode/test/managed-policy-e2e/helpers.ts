@@ -783,15 +783,6 @@ export async function runPaletteCommand(page: Page, label: string) {
   await Bun.sleep(900)
 }
 
-export async function findFrame(browser: Browser, match: RegExp, timeout = 20_000) {
-  return await findFrameWhere(
-    browser,
-    async (frame) => match.test(await bodyText(frame.locator("body"))),
-    `frame matching ${match}`,
-    timeout,
-  )
-}
-
 export async function findFrameWhere(
   browser: Browser,
   predicate: (frame: Frame) => Promise<boolean>,
@@ -815,49 +806,6 @@ export async function findFrameWhere(
       })),
   )
   throw new Error(`No ${description}: ${JSON.stringify(details)}`)
-}
-
-export async function clickTab(frame: Frame, match: RegExp) {
-  const deadline = Date.now() + 20_000
-  while (Date.now() < deadline) {
-    const tabs = frame.locator('[role="tab"], button, [role="button"]')
-    const count = await bounded(
-      tabs.count().catch(() => 0),
-      500,
-      0,
-    )
-    for (let index = 0; index < count; index += 1) {
-      const tab = tabs.nth(index)
-      const text = await bounded(
-        tab.innerText().catch(() => ""),
-        400,
-        "",
-      )
-      const label =
-        (await bounded(
-          tab.getAttribute("aria-label").catch(() => ""),
-          400,
-          "",
-        )) ?? ""
-      if (!match.test(text.trim()) && !match.test(label.trim())) continue
-      const clicked = await tab
-        .click({ timeout: 3_000 })
-        .then(() => true)
-        .catch(() => false)
-      if (clicked) return
-      const dispatched = await bounded(
-        tab
-          .dispatchEvent("click")
-          .then(() => true)
-          .catch(() => false),
-        1_000,
-        false,
-      )
-      if (dispatched) return
-    }
-    await Bun.sleep(200)
-  }
-  throw new Error(`Could not click tab matching ${match}`)
 }
 
 export async function prepareRoot(prefix: string) {

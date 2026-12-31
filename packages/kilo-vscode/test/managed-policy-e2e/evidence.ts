@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs"
-import { basename, join, relative, resolve } from "node:path"
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs"
+import { join, relative, resolve } from "node:path"
 import type { ManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
 import { SetupError } from "./errors"
 import type { CaseResult } from "./report"
@@ -134,14 +134,6 @@ export function validateArtifactsDir(path: string): string {
     throw new SetupError(`Artifact directory does not exist: ${path}`)
   }
   return root
-}
-
-export function declaredScreenshots(artifactsDir: string): string[] {
-  if (!existsSync(artifactsDir)) return []
-  return readdirSync(artifactsDir)
-    .filter((name) => basename(name).endsWith(".png"))
-    .filter((name) => isPng(join(artifactsDir, name)))
-    .sort()
 }
 
 export function verifyReportEvidence(report: ManagedPolicyReport, artifactsDir: string): void {

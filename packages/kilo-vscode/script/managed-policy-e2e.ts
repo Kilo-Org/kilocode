@@ -21,6 +21,7 @@ import { SetupError, UsageError } from "../test/managed-policy-e2e/errors"
 import { sha256File, verifyReportEvidence } from "../test/managed-policy-e2e/evidence"
 import { command } from "../test/managed-policy-e2e/helpers"
 import {
+  assertDockerHost,
   assertTargetBinary,
   builtCliBinary,
   builtVsix,
@@ -161,6 +162,7 @@ async function listMode(options: ReturnType<typeof parseArgs>) {
 }
 
 async function runMode(options: ReturnType<typeof parseArgs>) {
+  assertDockerHost()
   const manifest = await loadManifest()
   const selection = resolveSelection(manifest, options.selectors)
   const prepared = await prepareArtifacts(options)

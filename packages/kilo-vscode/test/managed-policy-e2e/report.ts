@@ -228,21 +228,3 @@ export function summaryLines(report: ManagedPolicyReport, paths: { report: strin
     `[policy-e2e] cleanup: ${report.cleanup.status}`,
   ]
 }
-
-export function summaryObject(report: ManagedPolicyReport, paths: { report: string; results?: string }) {
-  return {
-    client: report.client,
-    selector: report.selector,
-    artifacts: report.artifacts.directory,
-    report: paths.report,
-    ...(paths.results ? { results: paths.results } : {}),
-    counts: report.counts,
-    cleanup: report.cleanup,
-    passed: report.counts.passed,
-    failed: report.counts.failed,
-    blocked: report.counts.blocked,
-    notApplicable: report.counts.not_applicable,
-    notRun: report.counts.not_run,
-    total: report.counts.total,
-  }
-}

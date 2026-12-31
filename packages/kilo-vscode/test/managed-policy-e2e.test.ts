@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { createWriteStream, existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   v2CaseSupport,
@@ -139,7 +139,7 @@ describe("managed policy e2e CLI parsing", () => {
     expect(options.allowBlocked).toBe(true)
     expect(parseArgs([], { KILO_MANAGED_POLICY_E2E_ONLY: "TOOL-" }).selectors).toEqual(["TOOL-"])
     expect(parseArgs([], { KILO_MANAGED_POLICY_E2E_SKIP_BUILD: "1" }).noBuild).toBe(true)
-    expect(artifactsRoot({ ...options, artifacts: "/tmp/out" })).toBe("/tmp/out")
+    expect(artifactsRoot({ ...options, artifacts: "/tmp/out" })).toBe(resolve("/tmp/out"))
     expect(artifactsRoot(parseArgs([]), "/tmp").endsWith("kilo-managed-policy-e2e")).toBe(true)
   })
 
@@ -221,8 +221,12 @@ describe("managed policy build and container plans", () => {
     expect(() => resolveTarget("linux/386")).toThrow(UsageError)
     expect(() => dockerTarget("mips")).toThrow(DockerError)
     const target = resolveTarget("linux/arm64")
-    expect(builtCliBinary("/repo/packages/kilo-cli", target)).toBe("/repo/packages/kilo-cli/dist/cli-linux-arm64/bin/kilo2")
-    expect(builtVsix("/repo/packages/kilo-vscode", target)).toBe("/repo/packages/kilo-vscode/out/kilo-vscode-linux-arm64.vsix")
+    expect(builtCliBinary("/repo/packages/kilo-cli", target)).toBe(
+      join("/repo/packages/kilo-cli", "dist", "cli-linux-arm64", "bin", "kilo2"),
+    )
+    expect(builtVsix("/repo/packages/kilo-vscode", target)).toBe(
+      join("/repo/packages/kilo-vscode", "out", "kilo-vscode-linux-arm64.vsix"),
+    )
     const cliDir = fileURLToPath(new URL("../../kilo-cli", import.meta.url))
     const steps = linuxBuildSteps({ target, cliDir, vscodeDir: "/vscode" })
     expect(steps.map((step) => step.name)).toEqual([
