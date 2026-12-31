@@ -107,10 +107,12 @@ class KiloSessionRpcApiImpl internal constructor(
     override suspend fun recent(directory: String, limit: Int): SessionListDto =
         ready { withContext(Dispatchers.IO) { sessions.recent(directory, limit) } }
 
-    private fun syncMcp(directory: String) {
+    private suspend fun syncMcp(directory: String) {
         if (directory.isBlank() || HostedIDs.isWorkspace(directory)) return
         try {
-            service<KiloAgentManagerMcpService>().ensureDirectory(directory)
+            service<KiloAgentManagerMcpService>().awaitDirectory(directory)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.warn("Agent Manager MCP registration failed for $directory", e)
         }
