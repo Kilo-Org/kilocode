@@ -175,7 +175,7 @@ This allows delegation only to `code-reviewer` and `docs-writer`.
 
 ## Organization-managed permissions
 
-Organization permission policies are available to **all Enterprise organizations**. Supported client minimums: **Kilo Code for VS Code 7.11.3+**, **Kilo CLI/TUI 7.11.3+**, and **Kilo for JetBrains 7.2.1-rc.27+** (bundled Core 7.11.3). **Cloud Agents are not supported yet.**
+Organization permission policies are available only to **Enterprise organizations on an allowlist**, and they are **disabled by default**. Supported client minimums: **Kilo Code for VS Code 7.11.3+**, **Kilo CLI/TUI 7.11.3+**, and **Kilo for JetBrains 7.2.1-rc.27+** (bundled Core 7.11.3). **Cloud Agents are not supported yet.**
 
 When a policy applies, it is a **restrict-only ceiling** on top of these local rules: local rules can tighten an organization decision, but a local `allow` cannot relax a managed `ask` or `deny`. Organization `allow` means the organization does not restrict the action; local rules still apply, local `ask` prompts keep their normal local wording and choices, and organization `allow` never forces execution or auto-approves a call. If the organization disables automatic approvals, a person still answers each required approval.
 
