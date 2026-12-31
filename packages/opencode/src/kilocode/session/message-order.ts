@@ -43,13 +43,22 @@ export namespace KiloSessionMessageOrder {
     }
 
     const pivot = msgs.findLastIndex((msg) => msg.info.role === "assistant" && msg.info.finish)
+    // A summary that already failed is terminal for its compaction task, even
+    // when the provider error left it without a finish. Keeping the task
+    // pending would rerun compaction on every later prompt with the model
+    // recorded on the original compaction message, ignoring model switches.
+    const failed = new Set(
+      msgs.flatMap((msg) =>
+        msg.info.role === "assistant" && msg.info.summary && msg.info.error ? [msg.info.parentID] : [],
+      ),
+    )
     const tasks = msgs
       .slice(pivot + 1)
       .reverse()
       .flatMap((msg) =>
         msg.parts.filter(
           (part): part is MessageV2.CompactionPart | MessageV2.SubtaskPart =>
-            part.type === "compaction" || part.type === "subtask",
+            part.type === "subtask" || (part.type === "compaction" && !failed.has(part.messageID)),
         ),
       )
 

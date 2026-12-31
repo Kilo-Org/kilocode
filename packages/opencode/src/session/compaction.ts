@@ -736,6 +736,14 @@ const layer = Layer.effect(
           yield* Effect.logError("compaction failed", { "session.id": input.sessionID, error })
           yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error })
         }
+        // Settle the failed summary like the empty-summary path above: an
+        // unfinished summary keeps its compaction task pending, so the next
+        // prompt would rerun it with this message's (possibly stale) model.
+        if (!processor.message.finish) {
+          processor.message.finish = "error"
+          processor.message.time.completed ??= Date.now()
+          yield* session.updateMessage(processor.message)
+        }
         return "stop"
       }
       if (fallback === "continue") {
