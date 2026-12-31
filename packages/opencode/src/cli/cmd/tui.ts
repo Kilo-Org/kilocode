@@ -444,7 +444,9 @@ export const TuiThreadCommand = cmd({
       // screen forever. The client queues requests until it is ready, so surface the failure
       // here and exit through the normal shutdown path instead of hanging.
       if (!(await client.ready)) {
-        UI.error(`TUI worker did not start within ${client.timeout / 1000}s`)
+        UI.error(
+          `TUI worker did not start within ${client.timeout / 1000}s. Set KILO_RPC_HANDSHAKE_TIMEOUT to a higher value in milliseconds to wait longer.`,
+        )
         shutdownAndExit({ reason: "worker-timeout", code: 1 })
         return
       }
