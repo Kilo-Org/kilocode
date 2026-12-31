@@ -942,8 +942,8 @@ class KiloWorktreeRpcApiImpl(
         val path = dir.toRealPath().toString()
         val list = runGit(base, "worktree", "list", "--porcelain")
         val items = if (list.ok) managedWorktrees(parseWorktreeList(list.stdout)) else emptyList()
-        val parent = if (existing) null else parentBranch ?: baseBranch(items)
-        val remote = parentRemote ?: parent?.let { branchRemote(base, it) }
+        val parent = parentBranch ?: baseBranch(items)
+        val remote = if (existing) null else parentRemote ?: parent?.let { branchRemote(base, it) }
         if (!existing && parent != null) writeWorktreeMeta(Path.of(path), parent, remote)
         val store = worktreeNameStore(items) ?: base.resolve(".kilo").resolve(WORKTREE_NAMES_FILE)
         val paths = worktreePaths(items).ifEmpty { listOf(path) }

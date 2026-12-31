@@ -1551,6 +1551,8 @@ class KiloWorktreeRpcApiImplTest {
         assertEquals(head(remote, "feature/remote"), head(Path.of(created.path), "HEAD"))
         assertEquals("origin", config("branch.feature/remote.remote"))
         assertEquals("refs/heads/feature/remote", config("branch.feature/remote.merge"))
+        assertEquals(output(repo, "branch", "--show-current").trim(), created.parentBranch)
+        assertFalse(created.parentBranchRecorded)
         assertTrue(api.list(repo.toString()).worktrees.any { it.branch == "feature/remote" })
     }
 
