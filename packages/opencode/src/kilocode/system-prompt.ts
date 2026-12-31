@@ -25,7 +25,10 @@ export namespace KilocodeSystemPrompt {
         `<env>`,
         `  Is directory a git repo: ${input.ctx.project.vcs === "git" ? "yes" : "no"}`,
         `  Platform: ${process.platform}`,
-        `  Today's date: ${new Date().toDateString()}`,
+        // No date here: it changes at midnight and invalidates the whole
+        // cached prompt prefix. The per-message <environment_details> block
+        // already carries a fresh "Message time" timestamp (see
+        // editor-context.ts), so the model still knows the current date.
         `  Project config: .kilo/command/*.md, .kilo/agent/*.md, kilo.json, AGENTS.md. Put new commands and agents in .kilo/. Do not use .kilocode/ or .opencode/.`,
         `  Global config: ${Global.Path.config}/ (same structure)`,
         ...staticEnvLines(input.editor),
