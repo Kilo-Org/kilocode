@@ -218,9 +218,10 @@ class KiloWorkspaceService internal constructor(
     }
 
     /**
-     * Committed branch changes vs the default-branch merge-base. Errors propagate so the diff editor
-     * can surface a retry (a swallowed failure is indistinguishable from "no changes"); pass
-     * [patches] = false on the badge path to fetch stats only and skip materializing patch text.
+     * Committed branch changes vs the worktree's base branch (or the default-branch merge-base when
+     * no base is recorded). Errors propagate so the diff editor can surface a retry (a swallowed
+     * failure is indistinguishable from "no changes"); pass [patches] = false on the badge path to
+     * fetch stats only and skip materializing patch text.
      */
     @RequiresBackgroundThread
     suspend fun branchDiff(directory: String, patches: Boolean = true): List<DiffFileDto> =

@@ -1357,6 +1357,49 @@ class KiloWorktreeRpcApiImplTest {
     }
 
     @Test
+    fun `stats compares a worktree against its recorded base branch`() = runBlocking {
+        initRepo()
+        val main = output(repo, "branch", "--show-current").trim()
+        git(repo, "checkout", "-b", "base")
+        Files.writeString(repo.resolve("base.txt"), "base\n")
+        git(repo, "add", "base.txt")
+        git(repo, "commit", "-m", "base commit")
+        git(repo, "checkout", main)
+        val created = assertNotNull(api.create(repo.toString(), CreateWorktreeRequestDto("feature/base", "base")).worktree)
+        val dir = Path.of(created.path)
+
+        val initial = api.stats(repo.toString()).items.single { it.path == created.path }
+        assertEquals("base", initial.base)
+        assertEquals(0, initial.files, "a fresh worktree based on a non-default branch has no diff against its base")
+        assertEquals(0, initial.ahead)
+
+        Files.writeString(dir.resolve("feature.txt"), "feature\n")
+        git(dir, "add", "feature.txt")
+        git(dir, "commit", "-m", "feature commit")
+        val item = api.stats(repo.toString()).items.single { it.path == created.path }
+
+        assertEquals(1, item.files)
+        assertEquals(1, item.additions)
+        assertEquals(1, item.ahead)
+        assertEquals("base", item.base)
+    }
+
+    @Test
+    fun `stats compares a worktree against its recorded origin-only base`() = runBlocking {
+        initRepo()
+        originWith(1, "base-only")
+        git(repo, "fetch", "origin")
+        val created = assertNotNull(api.create(repo.toString(), CreateWorktreeRequestDto("feature/fresh", "base-only")).worktree)
+
+        val item = api.stats(repo.toString()).items.single { it.path == created.path }
+
+        assertEquals("origin/base-only", item.base)
+        assertEquals(0, item.files)
+        assertEquals(0, item.ahead)
+        assertEquals(0, item.behind)
+    }
+
+    @Test
     fun `stats ignores the branch upstream and uses the base branch`() = runBlocking {
         initRepo()
         val created = assertNotNull(api.create(repo.toString(), CreateWorktreeRequestDto("feature/x")).worktree)

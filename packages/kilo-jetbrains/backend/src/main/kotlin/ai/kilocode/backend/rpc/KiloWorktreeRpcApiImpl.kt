@@ -131,7 +131,6 @@ class KiloWorktreeRpcApiImpl(
         // Above this, a caller waiting on the per-repo mutation lock is worth a log line — most waits
         // are a few ms and would just be noise.
         private const val LOCK_WAIT_LOG_THRESHOLD_MS = 200L
-        private const val GIT_METADATA_FILE = "kilo-agent-manager-metadata.json"
 
         private fun defaultTrash(): WorktreeTrash? {
             if (ApplicationManager.getApplication() == null) return null
@@ -374,52 +373,6 @@ class KiloWorktreeRpcApiImpl(
                 else -> item
             }
         }
-    }
-
-    private data class WorktreeMeta(val parentBranch: String, val remote: String?)
-
-    private fun readWorktreeMeta(path: Path, remotes: () -> Set<String>): WorktreeMeta? {
-        val file = worktreeGitDir(path)?.resolve(GIT_METADATA_FILE) ?: return null
-        if (!Files.isRegularFile(file)) return null
-        val obj = runCatching { Json.parseToJsonElement(Files.readString(file)) as? JsonObject }.getOrNull() ?: return null
-        var branch = obj["parentBranch"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        var remote = obj["remote"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-        if (remote == null) {
-            // Older VS Code metadata stored "origin/main" in parentBranch without a remote field.
-            // Split only when the prefix is a real remote, so "release/1.0" stays a branch name.
-            val slash = branch.indexOf('/')
-            if (slash > 0) {
-                val prefix = branch.substring(0, slash)
-                if (prefix in remotes()) {
-                    remote = prefix
-                    branch = branch.substring(slash + 1)
-                }
-            }
-        }
-        return WorktreeMeta(branch, remote)
-    }
-
-    private fun worktreeGitDir(path: Path): Path? {
-        val dot = path.resolve(".git")
-        if (Files.isDirectory(dot)) return dot
-        if (!Files.isRegularFile(dot)) return null
-        val pointer = runCatching { Files.readString(dot) }.getOrNull() ?: return null
-        val target = pointer.lineSequence().firstOrNull { it.startsWith("gitdir:") }
-            ?.removePrefix("gitdir:")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: return null
-        return path.resolve(target).normalize()
-    }
-
-    private fun writeWorktreeMeta(path: Path, parentBranch: String, remote: String?) {
-        val dir = worktreeGitDir(path) ?: return
-        val body = buildJsonObject {
-            put("parentBranch", parentBranch)
-            if (remote != null) put("remote", remote)
-        }
-        runCatching { Files.writeString(dir.resolve(GIT_METADATA_FILE), body.toString()) }
-            .onFailure { LOG.warn("worktree metadata write failed: path=$path reason=${it.message}") }
     }
 
     private fun branchRemote(root: Path, branch: String): String? {

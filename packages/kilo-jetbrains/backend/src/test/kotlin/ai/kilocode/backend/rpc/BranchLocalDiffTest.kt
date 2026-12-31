@@ -1,6 +1,7 @@
 package ai.kilocode.backend.rpc
 
 import ai.kilocode.backend.diff.GitComparison
+import ai.kilocode.rpc.dto.CreateWorktreeRequestDto
 import ai.kilocode.rpc.dto.DiffFileDto
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.CapturingProcessHandler
@@ -195,6 +196,26 @@ class BranchLocalDiffTest {
         val renamed = base.single { it.file == "renamed.txt" }
         assertEquals("rename contents\n", renamed.before)
         assertEquals("rename contents\n", renamed.after)
+    }
+
+    @Test
+    fun `recorded worktree base drives stats and committed diff`() = runBlocking {
+        init()
+        val main = git(repo, "branch", "--show-current").trim()
+        git(repo, "checkout", "-b", "base")
+        Files.writeString(repo.resolve("base.txt"), "base\n")
+        git(repo, "add", "base.txt")
+        git(repo, "commit", "-m", "base")
+        git(repo, "checkout", main)
+        val created = assertNotNull(trees.create(repo.toString(), CreateWorktreeRequestDto("feature", "base")).worktree)
+        val dir = Path.of(created.path)
+        Files.writeString(dir.resolve("feature.txt"), "feature\n")
+        commit(dir)
+
+        val (base, _) = parity(dir)
+
+        assertEquals(listOf("feature.txt"), base.map { it.file }, "diff must compare against the recorded base, not main")
+        assertEquals("base", trees.stats(repo.toString()).items.single { it.path == created.path }.base)
     }
 
     @Test

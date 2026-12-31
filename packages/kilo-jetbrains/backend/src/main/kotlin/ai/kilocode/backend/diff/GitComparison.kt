@@ -4,6 +4,7 @@ import ai.kilocode.backend.rpc.CmdOut
 import ai.kilocode.backend.rpc.badDir
 import ai.kilocode.backend.rpc.baseBranch
 import ai.kilocode.backend.rpc.parseWorktreeList
+import ai.kilocode.backend.rpc.readWorktreeMeta
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.DiffFileDto
 import com.intellij.execution.configurations.GeneralCommandLine
@@ -52,8 +53,13 @@ internal class GitComparison private constructor(
             if (inside.checked().trim() != "true") return null
             val head = revision(dir, "HEAD") ?: return null
             if (mode == Mode.Local) return GitComparison(dir, head, "", head, head, null)
-            val declared = git(dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", optional = true).trim()
-            val selected = (listOf(declared).filter { it.isNotEmpty() } + CANDIDATES)
+            val recorded = recorded(dir)
+            val declared = if (recorded == null) {
+                git(dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", optional = true).trim()
+            } else {
+                ""
+            }
+            val selected = recorded ?: (listOf(declared).filter { it.isNotEmpty() } + CANDIDATES)
                 .firstNotNullOfOrNull { ref -> revision(dir, ref)?.let { ref to it } }
             val ref = selected?.first ?: (fallback
                 ?: baseBranch(parseWorktreeList(git(dir, "worktree", "list", "--porcelain"))))
@@ -62,6 +68,22 @@ internal class GitComparison private constructor(
             val ancestor = git(dir, "merge-base", tip, head, optional = true).trim().ifEmpty { tip }
             val label = ref.removePrefix("refs/remotes/").removePrefix("refs/heads/")
             return GitComparison(dir, head, label, tip, ancestor, head)
+        }
+
+        private fun recorded(dir: Path): Pair<String, String>? {
+            var known: Set<String>? = null
+            val meta = readWorktreeMeta(dir) {
+                known ?: runGitCommand(dir, listOf("remote")).stdout.lines()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+                    .also { known = it }
+            } ?: return null
+            val refs = buildList {
+                meta.remote?.let { add("refs/remotes/$it/${meta.parentBranch}") }
+                add("refs/heads/${meta.parentBranch}")
+            }
+            return refs.firstNotNullOfOrNull { ref -> revision(dir, ref)?.let { ref to it } }
         }
 
         private fun revision(dir: Path, ref: String): String? =
