@@ -57,7 +57,9 @@ function helper(target: string): Component[] {
       name,
       version,
       purl: Deps.purl(name, version),
-      licenses: ["LGPL-2.1-or-later"],
+      // Every pinned @ffmpeg-installer binary is built with
+      // --enable-gpl --enable-version3, so the helper is GPL, not LGPL.
+      licenses: ["GPL-3.0-or-later"],
       delivery: "contained",
       platform: target,
       description: "Bundled FFmpeg helper used for speech input",
