@@ -172,7 +172,7 @@ internal class KiloAgentManagerMcpHandler {
                 wanted.type == active.type && hostedRepositoryKey(override) == hostedRepositoryKey(projectRemote)
             }
             if (!same) {
-                val identity = active.repo ?: active.url ?: projectRemote
+                val identity = active.repo ?: hostedRepositoryKey(projectRemote)
                 throw IllegalArgumentException(
                     "repository must match the active project repository '$identity'; open that repository to create its cloud workspace.",
                 )

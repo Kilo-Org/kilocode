@@ -241,8 +241,10 @@ class KiloAgentManagerMcpService internal constructor(
         return projects.mapNotNull { project -> project.basePath?.takeIf { it.isNotBlank() }?.let(::normalize) }
     }
 
-    private fun activeKnown(): List<String> =
-        synchronized(lock) { activeKnownDirectories(openDirectories(), known.toList()) }
+    private fun activeKnown(): List<String> {
+        val open = openDirectories()
+        return synchronized(lock) { activeKnownDirectories(open, known.toList()) }
+    }
 
     private fun defaultDirectory(): String? {
         val open = openDirectories()

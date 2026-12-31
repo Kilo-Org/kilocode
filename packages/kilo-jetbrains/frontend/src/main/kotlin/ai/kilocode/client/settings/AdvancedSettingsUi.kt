@@ -43,8 +43,9 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
     private var mcpRunning = false
     private var mcpConfig: String? = null
     private var mcpGeneration = 0
+    private var mcpPendingFetch = 0
     private var mcpDeferred: AgentManagerMcpStatusDto? = null
-    private var mcpReconcile = false
+    private var mcpReconcileGeneration: Int? = null
     private val indexWorktrees = SettingsToggle { touched = true }
     private val telemetry = SettingsToggle(telemetryEnabled == true) { telemetryTouched = true }
     private val mcp = SettingsToggle(mcpEnabled) {
@@ -168,13 +169,14 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
     @RequiresEdt
     fun refreshMcp(status: AgentManagerMcpStatusDto?, generation: Int = mcpGeneration) {
         if (mcpPending) {
-            mcpDeferred = status
+            if (generation == mcpPendingFetch && status != null) mcpDeferred = status
             return
         }
-        if (generation != mcpGeneration && !mcpReconcile) return
-        if (mcpReconcile) {
-            mcpReconcile = false
-            mcpDeferred = null
+        if (generation != mcpGeneration) {
+            if (generation != mcpReconcileGeneration) return
+            mcpReconcileGeneration = null
+        } else {
+            mcpReconcileGeneration = null
         }
         applyMcpStatus(status)
     }
@@ -191,7 +193,10 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
     /** Keep the submitted toggle visible and prevent more edits until the backend responds. */
     @RequiresEdt
     fun markMcpPending() {
+        mcpPendingFetch = mcpGeneration
         mcpGeneration++
+        mcpDeferred = null
+        mcpReconcileGeneration = null
         mcpPending = true
         mcp.isEnabled = false
         syncMcpLink()
@@ -205,7 +210,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
         mcpTouched = false
         if (status != null) {
             mcpDeferred = null
-            mcpReconcile = false
+            mcpReconcileGeneration = null
             mcpRunning = status.running && status.enabled
             mcpConfig = status.config
             val enabled = status.enabled
@@ -215,11 +220,11 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
             val deferred = mcpDeferred
             mcpDeferred = null
             if (deferred != null) {
-                mcpReconcile = false
+                mcpReconcileGeneration = null
                 applyMcpStatus(deferred)
                 return
             }
-            mcpReconcile = true
+            mcpReconcileGeneration = mcpPendingFetch
             saved = saved.copy(mcp = previous)
             mcp.isSelected = previous
         }

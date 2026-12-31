@@ -389,6 +389,60 @@ class AdvancedConfigurableTest : BasePlatformTestCase() {
         assertTrue(appRpc.mcpSaves.isEmpty())
     }
 
+    fun `test stale pre-write status cannot overwrite a failed disable`() {
+        val gate = CompletableDeferred<Unit>()
+        appRpc.mcpStatusGate = gate
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+        assertTrue(coroutines.pumpUntil { appRpc.mcpSaves == listOf(true) })
+        assertTrue(ui.pumpUntil { edt { mcpToggle(root).isSelected && !cfg.isModified && mcpCopyLink(root).isEnabled } })
+
+        appRpc.mcpSaveError = IllegalStateException("disable failed")
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+        assertTrue(ui.pumpUntil { edt { mcpToggle(root).isEnabled && mcpToggle(root).isSelected && !cfg.isModified } })
+        gate.complete(Unit)
+        ui.drain()
+
+        assertTrue("stale pre-write status reset the toggle", edt { mcpToggle(root).isSelected })
+        assertTrue("stale pre-write status discarded the running copy link", edt { mcpCopyLink(root).isEnabled })
+        assertFalse("stale pre-write status left the dialog modified", edt { cfg.isModified })
+    }
+
+    fun `test stale pre-write status arriving during a pending apply is ignored`() {
+        val statusGate = CompletableDeferred<Unit>()
+        appRpc.mcpStatusGate = statusGate
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+        assertTrue(coroutines.pumpUntil { appRpc.mcpSaves == listOf(true) })
+        assertTrue(ui.pumpUntil { edt { mcpToggle(root).isSelected && !cfg.isModified && mcpCopyLink(root).isEnabled } })
+
+        val saveGate = CompletableDeferred<Unit>()
+        appRpc.mcpSaveGate = saveGate
+        appRpc.mcpSaveError = IllegalStateException("disable failed")
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+        statusGate.complete(Unit)
+        ui.drain()
+        saveGate.complete(Unit)
+
+        assertTrue(ui.pumpUntil { edt { mcpToggle(root).isSelected && !cfg.isModified && mcpCopyLink(root).isEnabled } })
+    }
+
     fun `test failed mcp write reverts the toggle`() {
         appRpc.mcpSaveError = IllegalStateException("write failed")
         val cfg = configurable()

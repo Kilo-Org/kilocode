@@ -628,13 +628,41 @@ class McpHandlerTest : BasePlatformTestCase() {
 
     fun `test repository override rejects a different non-github repository`() {
         val hostedRpc = FakeHostedRpc()
-        setupCloud(hostedRpc, repository = "https://gitlab.com/group/project.git")
+        setupCloud(hostedRpc, repository = "https://user:secret@gitlab.com/group/project.git?token=abc")
         val mismatch = runCatching {
             call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"repository":"https://gitlab.com/group/other.git"}""")
         }.exceptionOrNull()
         assertNotNull(mismatch)
-        assertContains(mismatch?.message.orEmpty(), "repository must match")
+        val message = mismatch?.message.orEmpty()
+        assertContains(message, "repository must match")
+        assertContains(message, "gitlab.com")
+        assertFalse(message.contains("secret"))
+        assertFalse(message.contains("token=abc"))
         assertTrue(hostedRpc.creates.isEmpty())
+    }
+
+    fun `test repository override accepts equivalent non-github remotes`() {
+        val hostedRpc = FakeHostedRpc()
+        setupCloud(hostedRpc, repository = "git@gitlab.com:group/project.git")
+        hostedRpc.profiles = HostedWorkspaceProfileListDto(
+            items = listOf(HostedWorkspaceProfileDto("prof-1", "Org profile", isOrganizationDefault = true)),
+            organizationDefaultProfileID = "prof-1",
+            effectiveDefaultProfileID = "prof-1",
+        )
+        hostedRpc.createResult = {
+            HostedMutationResultDto(
+                workspace = cloudWorkspace(),
+                session = HostedWorkspaceSessionDto(HostedIDs.session("cloud", "ws_1", "ses_1"), "ses_1"),
+            )
+        }
+        val output = call(
+            AgentManagerMcpToolNames.CLOUD_CREATE,
+            """{"repository":"https://gitlab.com/group/project.git","model":"kilo/gpt-5"}""",
+        )
+        assertContains(output, "hosted:cloud:ws_1")
+        val request = hostedRpc.creates.single()
+        assertEquals("gitlab", request.repository.type)
+        assertEquals("ssh://git@gitlab.com/group/project", request.repository.url)
     }
 
     fun `test hosted workflow run resolves models from the project directory`() {
