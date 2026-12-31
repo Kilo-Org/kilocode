@@ -17,6 +17,8 @@ This documentation is organized into several sections:
 
 - [**Using MCP in CLI**](using-in-cli) - Guide to configuring and using MCP servers in the Kilo CLI.
 
+- [**Hosted Kilo MCP Server**](/docs/automate/mcp/kilo-mcp-server) - Connect to the hosted MCP server at `https://mcp.kiloapps.io/mcp`, explore its public discovery endpoints, and use its catalog search and call tools.
+
 - [**MCP Tool Permissions**](using-in-kilo-code#auto-approve-tools) - Control which MCP tools auto-approve, prompt, or are blocked entirely using the same `allow` / `ask` / `deny` permission system as built-in tools.
 
 - [**What is MCP?**](what-is-mcp) - Clear explanation of the Model Context Protocol, its client-server architecture, and how it enables AI systems to interact with external tools.
