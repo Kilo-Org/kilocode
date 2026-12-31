@@ -19,9 +19,9 @@ sidebar_label: ZenMux
 {% tabs %}
 {% tab label="VSCode" %}
 
-Open **Settings** (gear icon) and go to the **Providers** tab to add ZenMux and enter your API key.
+Open **Settings** (gear icon) and go to the **Providers** tab. Click **Show more providers**, then search for and select **ZenMux** and enter your API key.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+Kilo stores the API key in its `auth.json` credential store. For config-file setup, see the **CLI** tab.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -144,7 +144,7 @@ For Google models:
 const genai = require("@google/genai")
 
 const client = new genai.GoogleGenAI({
-  apiKey: "$ZENMUX_API_KEY",
+  apiKey: process.env.ZENMUX_API_KEY,
   vertexai: true,
   httpOptions: {
     baseUrl: "https://zenmux.ai/api/vertex-ai",

@@ -36,6 +36,10 @@ internal class BranchDock @RequiresEdt constructor(
      * tab) takes just the action row, and leaves that reporting to the header it already has.
      */
     private val header: Boolean = true,
+    /** Optional background-agent trigger shown as the first item in the action row. */
+    private val agents: BackgroundAgentToolbar? = null,
+    /** Optional to-do progress trigger shown after agents and before worktree actions. */
+    private val todos: TodoToolbar? = null,
 ) : BorderLayoutPanel(), SessionEditorStyleTarget, UiDataProvider {
     private val core = PrHeaderView(titleStyle = titleStyle, mode = ChangesPanel.Mode.COMPACT, openDiff = openDiff)
     private val changes = ChangesPanel(ChangesPanel.Mode.COMPACT, onBase = openDiff)
@@ -44,10 +48,15 @@ internal class BranchDock @RequiresEdt constructor(
         ActionManager.getInstance().getAction("Kilo.Chat.MoveToWorktree")?.let { add(it) }
     }
     private val toolbar = ActionManager.getInstance().createActionToolbar(PLACE, group, true)
-    private val actionRow = Stack.horizontal(UiStyle.Gap.sm())
+    private val branchRow = Stack.horizontal(UiStyle.Gap.sm())
         .next(toolbar.component)
         .next(changes.align(HAlign.CENTER, VAlign.CENTER))
         .align(HAlign.CENTER, VAlign.CENTER)
+    private val actionRow = Stack.fitHorizontal(UiStyle.Gap.sm(), shrink = todos).apply {
+        agents?.let(::next)
+        todos?.let(::next)
+        next(branchRow)
+    }.align(HAlign.CENTER, VAlign.CENTER)
     private var files = emptyList<DiffFileDto>()
     private var local = 0
     private var branch: BranchStatusDto? = null
@@ -59,6 +68,8 @@ internal class BranchDock @RequiresEdt constructor(
         isOpaque = true
         toolbar.targetComponent = this
         toolbar.component.isOpaque = false
+        agents?.onDockChange = ::sync
+        todos?.onVisibilityChange = { sync() }
         addToCenter(Stack.vertical().next(core).next(actionRow).align(HAlign.TRACK, VAlign.CENTER))
         isVisible = false
         sync()
@@ -142,7 +153,7 @@ internal class BranchDock @RequiresEdt constructor(
     fun triggerMove() = onMove?.invoke() ?: Unit
 
     @RequiresEdt
-    private fun dockActive(): Boolean = gitAvailable() && !busy && (hasMessages || local > 0)
+    private fun dockActive(): Boolean = gitAvailable() && !busy && agents?.active != true && (hasMessages || local > 0)
 
     private fun gitAvailable(): Boolean {
         val branch = branch ?: return false
@@ -160,10 +171,17 @@ internal class BranchDock @RequiresEdt constructor(
         core.update(count, additions, deletions, pull, branch?.branch.orEmpty())
         changes.update(count, additions, deletions)
         if (core.isVisible != (pull != null)) core.isVisible = pull != null
-        val visible = pull == null && gitAvailable() && !busy &&
-            (files.isNotEmpty() || hasMessages || newWorktreeEnabled() || moveEnabled())
-        if (actionRow.isVisible != visible) actionRow.isVisible = visible
-        val next = pull != null || visible
+        // Hide the toolbar immediately, before the Action System refreshes its presentations.
+        val worktrees = agents?.active != true
+        toolbar.component.isVisible = worktrees
+        val branchVisible = pull == null && gitAvailable() && !busy &&
+            (files.isNotEmpty() || worktrees && (hasMessages || newWorktreeEnabled() || moveEnabled()))
+        if (branchRow.isVisible != branchVisible) branchRow.isVisible = branchVisible
+        val agentsVisible = agents?.isVisible == true
+        val todosVisible = todos?.isVisible == true
+        val rowVisible = branchVisible || agentsVisible || todosVisible
+        if (actionRow.isVisible != rowVisible) actionRow.isVisible = rowVisible
+        val next = pull != null || rowVisible
         if (isVisible != next) isVisible = next
         syncToolbar()
         revalidate()
@@ -197,7 +215,15 @@ internal class BranchDock @RequiresEdt constructor(
         core.applyStyle(style)
         changes.font = style.smallFont
         changes.foreground = SessionUiStyle.Text.Secondary.foreground()
+        agents?.applyStyle(style)
+        todos?.applyStyle(style)
     }
+
+    @RequiresEdt
+    internal fun agentToolbar(): BackgroundAgentToolbar? = agents
+
+    @RequiresEdt
+    internal fun todoToolbar(): TodoToolbar? = todos
 
     private companion object {
         const val ROW_HEIGHT = 34

@@ -53,7 +53,11 @@ import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.PartSourceDto
 import ai.kilocode.rpc.dto.PartSourceTextDto
 import ai.kilocode.rpc.dto.ToolApprovalDto
+import ai.kilocode.rpc.dto.ManagedPermissionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
+import ai.kilocode.rpc.dto.PermissionApprovalCapabilitiesDto
+import ai.kilocode.rpc.dto.PermissionApprovalDto
+import ai.kilocode.rpc.dto.PermissionApprovalRevalidationDto
 import ai.kilocode.rpc.dto.PermissionFileDiffDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 import ai.kilocode.rpc.dto.PermissionRequestDto
@@ -82,6 +86,8 @@ import ai.kilocode.rpc.dto.SessionShareDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionSummaryDto
 import ai.kilocode.rpc.dto.SessionTimeDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import ai.kilocode.rpc.dto.SkillDto
 import ai.kilocode.rpc.dto.SkillsConfigDto
 import ai.kilocode.rpc.dto.TodoDto
@@ -141,6 +147,25 @@ object KiloCliDataParser {
         TYPE_REGEX.find(data)?.groupValues?.get(1) ?: "unknown"
 
     /**
+     * Extract the directory a GlobalEvent belongs to.
+     *
+     * Handles the wrapper the CLI's global SSE endpoint sends
+     * (`{ directory, payload: { type, properties } }`) and falls back to a flat event's
+     * `properties.directory`. Returns null when neither carries a directory.
+     */
+    fun extractEventDirectory(data: String): String? {
+        val obj = tryParseObject(data) ?: return null
+        val outer = (obj["directory"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+        if (outer != null) return outer
+        val payload = obj["payload"] as? JsonObject ?: obj
+        val props = payload["properties"] as? JsonObject ?: return null
+        return (props["directory"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    /**
      * Parse an SSE chat event into a [ChatEventDto].
      * Returns null if the event type is unrecognized or the JSON is malformed.
      *
@@ -151,10 +176,29 @@ object KiloCliDataParser {
         val obj = tryParseObject(data) ?: return null
 
         // SSE data is a GlobalEvent: { directory, payload: { type, properties } }
-        val payload = obj["payload"]?.jsonObject ?: obj
-        val props = payload["properties"]?.jsonObject ?: return null
+        val payload = if ("payload" in obj) obj["payload"] as? JsonObject ?: return null else obj
+        val props = payload["properties"] as? JsonObject ?: return null
 
         return when (type) {
+            "cloud.message.failed", "cloud.message.completed" -> {
+                val sid = (props["sessionID"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                val mid = (props["messageId"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                val status = (props["status"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                    ?: return null
+                val delivery = (props["delivery"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                    ?: return null
+                val accepted = (props["accepted"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+                    ?: return null
+                if (delivery !in setOf("queued", "sent")) return null
+                if (type == "cloud.message.completed") {
+                    if (status != "completed" || delivery != "sent" || !accepted) return null
+                }
+                if (type == "cloud.message.failed" && status !in setOf("failed", "interrupted")) return null
+                ChatEventDto.MessageTerminal(sid, mid, status, delivery, accepted)
+            }
+
             "message.updated" -> {
                 val sid = props.str("sessionID") ?: return null
                 val info = props["info"]?.jsonObject ?: return null
@@ -190,7 +234,7 @@ object KiloCliDataParser {
             "session.turn.close" -> {
                 val sid = props.str("sessionID") ?: return null
                 val reason = props.str("reason") ?: "completed"
-                ChatEventDto.TurnClose(sid, reason)
+                ChatEventDto.TurnClose(sid, reason, parseTurnCloseError(props["error"]))
             }
 
             "session.created" -> {
@@ -404,7 +448,7 @@ object KiloCliDataParser {
             ?: info?.str("id")?.takeIf { it.isNotBlank() }
             ?: return null
         val dir = info?.str("directory")?.takeIf { it.isNotBlank() } ?: return null
-        return SessionChangeDto(id, dir, kind)
+        return SessionChangeDto(id, dir, kind, info.str("parentID"))
     }
 
     // ================================================================
@@ -417,6 +461,30 @@ object KiloCliDataParser {
     fun parseSession(raw: String): SessionDto {
         val obj = json.parseToJsonElement(raw).jsonObject
         return parseSessionObject(obj)
+    }
+
+    /**
+     * Parse Core's scoped visibility decision (`GET /session/{id}/visibility` or its cloud
+     * variant). Anything other than an explicit visible or restricted answer is unavailable, so
+     * amounts stay hidden.
+     */
+    fun parseSessionVisibility(raw: JsonElement): SessionVisibilityDto {
+        val obj = raw as? JsonObject ?: return SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
+        val status = (obj["status"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        return when (status) {
+            "visible" -> {
+                val expires = obj["expiresAt"]
+                if (expires == null) return SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+                val at = (expires as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+                if (at != null && at >= 0) {
+                    SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, at)
+                } else {
+                    SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
+                }
+            }
+            "restricted" -> SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+            else -> SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
+        }
     }
 
     /**
@@ -498,7 +566,7 @@ object KiloCliDataParser {
         return arr.mapNotNull { elem ->
             val obj = elem.jsonObject
             val info = obj["info"]?.jsonObject ?: return@mapNotNull null
-            val msg = parseMessage(info)
+            val msg = parseMessage(info, history = true)
             val parts = obj["parts"]?.jsonArray ?: JsonArray(emptyList())
             MessageWithPartsDto(
                 info = msg,
@@ -613,6 +681,18 @@ object KiloCliDataParser {
         val disabled = obj["disabled_providers"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
         val enabled = obj["enabled_providers"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
         return cfg to (disabled to enabled)
+    }
+
+    /**
+     * Extracts the raw project-scope config object from a GET /config/overlay response.
+     *
+     * The overlay reports what each config file itself contains, whereas the resolved
+     * `/config` body repeats values inherited from the global file, so only this raw
+     * object can tell a workspace-scoped setting from a global one.
+     */
+    fun parseConfigOverlayProject(raw: String): String? {
+        val project = tryParseObject(raw)?.get("project").obj() ?: return null
+        return json.encodeToString(JsonObject.serializer(), project)
     }
 
     /**
@@ -1020,6 +1100,10 @@ object KiloCliDataParser {
         }
         fields += "\"text\":${escape(part.text.orEmpty())}"
         if (part.synthetic == true) fields += "\"synthetic\":true"
+        val injected = part.injectedTitle?.trim()?.takeIf { it.isNotEmpty() }
+        if (injected != null) {
+            fields += "\"metadata\":{\"kilo\":{\"injected\":{\"title\":${escape(injected)}}}}"
+        }
         return "{${fields.joinToString(",")}}"
     }
 
@@ -1046,6 +1130,7 @@ object KiloCliDataParser {
             "\"command\":${escape(command)}",
             "\"arguments\":${escape(args)}",
         )
+        prompt.messageID?.let { fields += "\"messageID\":${escape(it)}" }
         prompt.agent?.let { fields += "\"agent\":${escape(it)}" }
         prompt.variant?.let { fields += "\"variant\":${escape(it)}" }
         val pid = prompt.providerID
@@ -1198,7 +1283,12 @@ object KiloCliDataParser {
         return json.encodeToString(JsonObject.serializer(), obj)
     }
 
-    fun buildProviderOAuthJson(method: String, inputs: Map<String, String> = emptyMap(), code: String? = null): String {
+    fun buildProviderOAuthJson(
+        method: String,
+        inputs: Map<String, String> = emptyMap(),
+        code: String? = null,
+        attemptID: String? = null,
+    ): String {
         val obj = buildJsonObject {
             val index = method.toLongOrNull()
             if (index != null) {
@@ -1208,6 +1298,7 @@ object KiloCliDataParser {
             }
             if (inputs.isNotEmpty()) put("inputs", buildJsonObject { inputs.forEach { (k, v) -> put(k, v) } })
             if (code != null) put("code", code)
+            if (attemptID != null) put("attemptID", attemptID)
         }
         return json.encodeToString(JsonObject.serializer(), obj)
     }
@@ -1288,6 +1379,9 @@ object KiloCliDataParser {
         return json.encodeToString(JsonObject.serializer(), root)
     }
 
+    /** The managed CLI attempt id, present only when the CLI runs the UTS opt-in. */
+    fun parseOAuthAttempt(raw: String): String? = tryParseObject(raw)?.str("attemptID")
+
     fun parseOAuthReady(raw: String): Triple<String?, String, String?> {
         val obj = tryParseObject(raw) ?: return Triple(null, "auto", null)
         return Triple(obj.str("url"), obj.str("method") ?: "auto", obj.str("instructions"))
@@ -1305,24 +1399,32 @@ object KiloCliDataParser {
     // Internal — message/part/session parsing
     // ================================================================
 
-    internal fun parseMessage(obj: JsonObject): MessageDto {
+    internal fun parseMessage(obj: JsonObject, history: Boolean = false): MessageDto {
         val time = obj["time"]?.jsonObject
         val tokens = obj["tokens"]?.jsonObject
         val error = obj["error"]?.jsonObject
         val raw = obj["summary"].obj()?.get("diffs")
         val summary = if (raw == null) null else MessageSummaryDto(parseDiffs(raw))
+        val role = obj.str("role") ?: "unknown"
+        fun JsonObject.hasId(key: String): Boolean =
+            (this[key] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() } == true
+
+        // An old user message can be updated by SSE after the user has picked a new model.
+        val model = (obj["model"] as? JsonObject)
+            ?.takeIf { history && role == "user" && it.hasId("providerID") && it.hasId("modelID") }
+            ?: obj
 
         return MessageDto(
             id = obj.str("id") ?: "",
             sessionID = obj.str("sessionID") ?: "",
-            role = obj.str("role") ?: "unknown",
+            role = role,
             time = MessageTimeDto(
                 created = time?.num("created") ?: 0.0,
                 completed = time?.num("completed"),
             ),
             agent = obj.str("agent"),
-            providerID = obj.str("providerID"),
-            modelID = obj.str("modelID"),
+            providerID = model.str("providerID"),
+            modelID = model.str("modelID"),
             parentID = obj.str("parentID"),
             cost = obj.num("cost"),
             tokens = tokens?.let(::parseTokens),
@@ -1348,6 +1450,7 @@ object KiloCliDataParser {
     }
 
     internal fun parsePart(obj: JsonObject): PartDto {
+        val type = obj.str("type") ?: "unknown"
         val state = obj["state"]?.jsonObject
         val tokens = obj["tokens"]?.jsonObject
         val top = obj.map("metadata")
@@ -1355,6 +1458,9 @@ object KiloCliDataParser {
         val input = state?.get("input").obj()
         val stateMeta = state?.get("metadata").obj()
         val topMeta = obj["metadata"].obj()
+        // Only Core's tool state marks a refusal. Pass the reason code, not the nested policy metadata.
+        val marker = "managedPermission"
+        val reason = stateMeta?.get(marker).obj()?.get("reason") as? JsonPrimitive
         val todos = sequenceOf(topMeta?.get("todos"), stateMeta?.get("todos"), input?.get("todos"))
             .firstNotNullOfOrNull(::parseTodosOrNull)
             ?: emptyList()
@@ -1368,19 +1474,24 @@ object KiloCliDataParser {
             id = obj.str("id") ?: "",
             sessionID = obj.str("sessionID") ?: "",
             messageID = obj.str("messageID") ?: "",
-            type = obj.str("type") ?: "unknown",
+            type = type,
             text = obj.str("text"),
             mime = obj.str("mime"),
             url = obj.str("url"),
             filename = obj.str("filename"),
             synthetic = obj.flagOrNull("synthetic"),
             source = parseSource(obj["source"]),
+            injectedTitle = injectedTitle(topMeta),
             tool = obj.str("tool"),
             callID = obj.str("callID"),
             state = state?.str("status"),
             title = state?.str("title"),
             input = state.map("input"),
-            metadata = meta,
+            metadata = when {
+                type != "tool" || marker !in meta -> meta
+                reason?.isString == true && reason.content.isNotBlank() -> meta + (marker to reason.content)
+                else -> meta - marker
+            },
             approval = approval,
             output = state?.str("output"),
             error = state?.str("error"),
@@ -1482,8 +1593,8 @@ object KiloCliDataParser {
         )
     }
 
-    private fun parseTokens(obj: JsonObject): TokensDto {
-        val cache = obj["cache"]?.jsonObject
+    internal fun parseTokens(obj: JsonObject): TokensDto {
+        val cache = obj["cache"].obj()
         return TokensDto(
             input = obj.long("input") ?: 0,
             output = obj.long("output") ?: 0,
@@ -1506,6 +1617,7 @@ object KiloCliDataParser {
             responseBody = data?.str("responseBody"),
             dataKeys = data?.keys?.sorted().orEmpty(),
             ref = data?.str("ref"),
+            reason = obj.str("reason") ?: data?.str("reason"),
         )
     }
 
@@ -1514,7 +1626,10 @@ object KiloCliDataParser {
         val sid = obj.str("sessionID") ?: return null
         val permission = obj.str("permission") ?: return null
         val patterns = obj["patterns"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
-        val always = obj["always"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+        val managed = obj["managed"]?.takeUnless { it is JsonNull }?.let {
+            ManagedPermissionDto((it.obj()?.get("revision") as? JsonPrimitive)?.longOrNull)
+        }
+        val approval = parsePermissionApproval(obj["approval"])
         val metaObj = obj["metadata"].obj()
         val meta = metaObj?.entries?.mapNotNull { (key, value) ->
             val text = value.scalar() ?: return@mapNotNull null
@@ -1522,7 +1637,15 @@ object KiloCliDataParser {
         }?.toMap() ?: emptyMap()
         val path = metaObj.path()
         val diffs = metaObj.permissionDiffs(path)
-        val rawRules = metaObj.ruleDecisions()
+        val persist = when {
+            approval != null ->
+                approval.provenance in APPROVAL_PROVENANCES &&
+                    approval.capabilities.always &&
+                    meta["disableAlways"] != "true"
+            else -> managed == null && meta["disableAlways"] != "true"
+        }
+        val always = obj["always"].arr()?.takeIf { persist }.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
+        val rawRules = if (persist) metaObj.ruleDecisions() else emptyList()
         val rules = rawRules.map { it.pattern }
         return PermissionRequestDto(
             id = id,
@@ -1539,6 +1662,8 @@ object KiloCliDataParser {
             filePath = path,
             fileDiffs = diffs,
             skillCommands = metaObj.skillCommands(),
+            managed = managed,
+            approval = approval,
         )
     }
 
@@ -2021,6 +2146,25 @@ private fun JsonObject?.skillCommands(): List<String> {
     return this["commands"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
 }
 
+private val APPROVAL_PROVENANCES = setOf("organization_policy", "organization_manual", "local")
+
+private fun parsePermissionApproval(raw: JsonElement?): PermissionApprovalDto? {
+    if (raw == null || raw is JsonNull) return null
+    val obj = raw.obj() ?: return PermissionApprovalDto()
+    val caps = obj["capabilities"].obj()
+    val revalidation = obj["revalidation"]?.takeUnless { it is JsonNull }?.obj()?.let {
+        PermissionApprovalRevalidationDto((it["revision"] as? JsonPrimitive)?.longOrNull)
+    }
+    return PermissionApprovalDto(
+        provenance = (obj["provenance"] as? JsonPrimitive)?.contentOrNull ?: "",
+        capabilities = PermissionApprovalCapabilitiesDto(
+            always = (caps?.get("always") as? JsonPrimitive)?.booleanOrNull ?: false,
+            automatic = (caps?.get("automatic") as? JsonPrimitive)?.booleanOrNull ?: false,
+        ),
+        revalidation = revalidation,
+    )
+}
+
 private fun JsonObject?.ruleDecisions(): List<PermissionRuleDecisionDto> {
     if (this == null) return emptyList()
     val raw = this["rules"] ?: return emptyList()
@@ -2102,6 +2246,65 @@ private fun JsonObject?.permissionDiffs(path: String?): List<PermissionFileDiffD
 private fun JsonObject.str(key: String): String? =
     this[key]?.jsonPrimitive?.contentOrNull
 
+private fun JsonObject.stringValue(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+// Public failure details only: Cloud hosted events send a sanitized string; the local CLI event
+// schema does not carry one yet, but if a local runtime supplies a structured error only its
+// message crosses. Traces, raw payloads, URLs, and credential-shaped text are dropped so nothing
+// sensitive reaches the outcome footer.
+private const val TURN_CLOSE_ERROR_MAX = 500
+private val TURN_CLOSE_RAW = Regex(
+    listOf(
+        """^\s*(?:\{\}|\[\])\s*$""",
+        """\{[^{}]*"[^"\\]*(?:\\.[^"\\]*)*"\s*:""",
+        """\[\s*(?:"(?:[^"\\]|\\.)*"|\{|\[|(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*,)""",
+        """<html\b|<!doctype\b""",
+    ).joinToString("|", prefix = "(?i)(?:", postfix = ")"),
+)
+private val TURN_CLOSE_TRACE = Regex(
+    listOf(
+        """\bat\s+(?:(?:async|new)\s+)*[\w.$<>/-]+\s*\([^)]*:\d+(?::\d+)?\)""",
+        """\bat\s+(?:(?:async|new)\s+)*(?:<[^>\s]+>|node:[\w./-]+|[\w.$<>/-]*[./][\w.$<>/-]*):\d+(?::\d+)?""",
+        """\btraceback\b""",
+    ).joinToString("|", prefix = "(?i)(?:", postfix = ")"),
+)
+private val TURN_CLOSE_URL = Regex("""(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.)""")
+private val TURN_CLOSE_SECRET = Regex(
+    listOf(
+        """\bbearer\s+[A-Za-z0-9._~+/-]{16,}=*""",
+        """(?<![A-Za-z])"?(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|secret|password|passwd|credential|authorization|token)"?(?![A-Za-z])\s*[:=]\s*(?:"[^"\s]{4,}"|(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{6,}|[A-Za-z]{16,})""",
+        """\b(?:sk|pk|rk)-(?:(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{8,}|[A-Za-z]{20,})\b""",
+        """\bgh[pousr]_[A-Za-z0-9]{16,}\b""",
+        """\bglpat-[A-Za-z0-9_-]{16,}\b""",
+        """\bxox[baprs]-[A-Za-z0-9-]{10,}\b""",
+        """\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b""",
+        """\b(?:AKIA|ASIA)[0-9A-Z]{16}\b""",
+    ).joinToString("|", prefix = "(?i)(?:", postfix = ")"),
+)
+
+private fun JsonObject.messageValue(): String? =
+    stringValue("message")?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun parseTurnCloseError(raw: JsonElement?): String? {
+    val text = when (raw) {
+        is JsonPrimitive -> raw.takeIf { it.isString }?.contentOrNull
+        is JsonObject -> raw.messageValue()
+            ?: raw["data"].obj()?.messageValue()
+            ?: raw["error"].obj()?.messageValue()
+        else -> null
+    }?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return text.takeIf(::safeTurnCloseError)
+}
+
+private fun safeTurnCloseError(text: String): Boolean =
+    text.length <= TURN_CLOSE_ERROR_MAX &&
+        text.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
+        !TURN_CLOSE_RAW.containsMatchIn(text) &&
+        !TURN_CLOSE_TRACE.containsMatchIn(text) &&
+        !TURN_CLOSE_URL.containsMatchIn(text) &&
+        !TURN_CLOSE_SECRET.containsMatchIn(text)
+
 private fun JsonObject.num(key: String): Double? =
     this[key]?.jsonPrimitive?.doubleOrNull
 
@@ -2129,6 +2332,11 @@ private fun JsonObject?.map(key: String): Map<String, String> {
         val text = value.scalar() ?: return@mapNotNull null
         name to text
     }.toMap()
+}
+
+private fun injectedTitle(meta: JsonObject?): String? {
+    val injected = meta?.get("kilo")?.obj()?.get("injected")?.obj() ?: return null
+    return injected.str("title")?.trim()?.takeIf { it.isNotEmpty() }?.take(200)
 }
 
 private fun JsonObject?.time(key: String): PartTimeDto? {

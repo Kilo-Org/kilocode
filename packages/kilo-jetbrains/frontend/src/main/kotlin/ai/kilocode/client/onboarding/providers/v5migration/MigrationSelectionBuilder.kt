@@ -21,7 +21,6 @@ object MigrationSelectionBuilder {
      * - Default model: if present
      * - Auto-approval: subfields if corresponding data exists
      * - Language: if present
-     * - Autocomplete: if present
      */
     fun defaults(detection: LegacyMigrationDetectionDto): MigrationUiSelections {
         val providers = detection.providers
@@ -46,7 +45,6 @@ object MigrationSelectionBuilder {
         val settingsSel = MigrationSettingsUiSelections(
             autoApproval = ap,
             language = !settings?.language.isNullOrEmpty(),
-            autocomplete = settings?.autocomplete != null,
         )
 
         return MigrationUiSelections(
@@ -79,7 +77,6 @@ object MigrationSelectionBuilder {
                 taskPermission = selections.settings.autoApproval.taskPermission,
             ),
             language = selections.settings.language,
-            autocomplete = selections.settings.autocomplete,
         ),
         keepLegacySettingsFile = selections.keepLegacySettingsFile,
     )

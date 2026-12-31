@@ -23,7 +23,7 @@ OpenRouter is an AI platform that provides access to a wide variety of language 
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add OpenRouter and enter your API key.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -52,7 +52,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "openrouter/anthropic/claude-sonnet-4-20250514",
+  "model": "openrouter/anthropic/claude-sonnet-4.6",
 }
 ```
 
@@ -70,7 +70,7 @@ The middle-out transform is not exposed as a dedicated UI control in the VS Code
   "provider": {
     "openrouter": {
       "models": {
-        "anthropic/claude-sonnet-4-20250514": {
+        "anthropic/claude-sonnet-4.6": {
           "options": {
             "transforms": ["middle-out"],
           },
@@ -92,7 +92,7 @@ Provider routing is not exposed as dedicated UI controls in the VS Code extensio
   "provider": {
     "openrouter": {
       "models": {
-        "anthropic/claude-sonnet-4-20250514": {
+        "anthropic/claude-sonnet-4.6": {
           "options": {
             "provider": {
               "sort": "price", // "price" | "throughput" | "latency"

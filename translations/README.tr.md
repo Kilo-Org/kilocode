@@ -124,7 +124,6 @@ Kilo, göreve göre aralarında geçiş yapabileceğiniz özelleşmiş agents il
 ### Ne yapar
 
 - Birden çok dosyada doğal dilden **kod üretimi**.
-- Ghost-text önerileri ve kabul etmek için Tab ile **satır içi otomatik tamamlama**.
 - Ajanın kendi çalışmasını inceleyip düzeltmesi için **öz denetim**.
 - Komut çalıştırmak ve web'i otomatikleştirmek için **terminal ve tarayıcı kontrolü**.
 - Ajanın yapabileceklerini genişleten MCP sunucularını bulmak ve bağlamak için **MCP marketplace**.

@@ -54,13 +54,19 @@ Copy the Service Provider details (Entity ID, ACS URL, and Metadata) from the Wo
 1. Set the organization policy and user provisioning settings according to your organization's needs.
 2. Configure domain policy and domain verification in WorkOS.
 
-[Verified-domain auto-join](/docs/collaborate/teams/team-management#joining-automatically-with-a-verified-domain) is separate from SSO domain policy. It adds users with a matching email domain to your organization and does not require SSO.
-
 After enabling SSO:
 
 - Invite new users with their company email domain.
 - Manage team access and roles from the **[Organization](/docs/collaborate/adoption-dashboard/overview)** tab.
 - View user activity across the team in the **[Audit Logs](/docs/collaborate/enterprise/audit-logs)** tab
+
+## Directory Sync (SCIM)
+
+Alongside SSO, Kilo Enterprise supports directory sync (SCIM) through WorkOS. When Directory Sync is enabled for your organization, Kilo applies WorkOS Directory Sync events so your identity provider drives provisioning instead of you inviting each person by hand. A directory group maps to a sub-organization, and a person's group memberships add or remove their access to match.
+
+Creating, updating, reactivating, or deactivating a user in your IdP, and changing group membership, are applied automatically. As with SSO, the Kilo team configures Directory Sync in WorkOS for your organization. See [Sub-organizations](/docs/collaborate/enterprise/sub-organizations) for how provisioned sub-organizations are managed.
+
+Before Kilo provisions or binds an account for a directory user, Kilo accepts the user's email domain when it matches your organization's SSO policy domain or is a domain your WorkOS organization reports as verified. Kilo requires DNS verification: a domain verified manually in the WorkOS dashboard is not accepted, because a manual tick does not prove your organization controls the domain, and binding can take over an account someone already holds. A directory user whose address uses any other domain is refused — Kilo neither creates an account nor takes over a pre-existing one. Because only one domain can be the SSO policy domain, the verified-domain check lets a single directory provision people across every mail domain your organization routes through it.
 
 ## Signing in with SSO
 

@@ -26,7 +26,9 @@ import { ConfigCommand as ConfigCLICommand } from "../cli/cmd/config"
 import { PluginCommand } from "../cli/cmd/plug"
 import { DevSetupCommand, DevAliasCommand } from "./cli/dev-setup"
 import { RollCallCommand } from "./cli/cmd/roll-call"
+import { KiloAccountCommand } from "./cli/cmd/account"
 import { ProfileCommand } from "./cli/cmd/profile"
+import { AutoCommand } from "./cli/cmd/auto"
 import { DaemonCommand } from "./cli/cmd/daemon"
 import { KiloConsoleCommand } from "./cli/cmd/console"
 import { CloudCommand } from "./cli/cmd/cloud"
@@ -61,8 +63,10 @@ export const commands = [
   UninstallCommand,
   ServeCommand,
   ModelsCommand,
+  KiloAccountCommand,
   RollCallCommand,
   ProfileCommand,
+  AutoCommand,
   StatsCommand,
   ExportCommand,
   ImportCommand,

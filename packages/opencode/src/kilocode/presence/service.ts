@@ -1,13 +1,14 @@
-import { Auth } from "@/auth"
-import { EventServiceClient } from "@/kilocode/event-service/client"
-import { KILO_EVENT_SERVICE_URL } from "@kilocode/kilo-gateway"
+import { serveAccount, type PresenceSession } from "@/kilocode/account/serve"
+import { AccountError, environment, EventsReauthorizationRequired, managedEventServiceBase } from "@/kilocode/account/uts"
+import { EventServiceClient, WebSocketAuthError } from "@/kilocode/event-service/client"
+import { GlobalBus } from "@/bus/global"
+import { TuiEvent } from "@/server/tui-event"
 import * as Log from "@opencode-ai/core/util/log"
 import { Context, Effect, Layer } from "effect"
 import type { Platform } from "./context"
 import {
   attachedUnion,
   desiredContexts,
-  dedupe,
   expiredViewerIds,
   nextExpiryDeadline,
   reconcileContexts,
@@ -19,22 +20,25 @@ import {
 
 const log = Log.create({ service: "kilo-viewers" })
 
+const SIGN_IN = "Sign in to Kilo to share which sessions you are viewing: `kilo account login`."
+const REAUTHORIZE = "To share which sessions you are viewing, run `kilo account logout` and then `kilo account login`."
+
+type Account = { presenceSession: () => PresenceSession | undefined }
+
+function refusal(error: unknown): string | undefined {
+  if (error instanceof EventsReauthorizationRequired || (error instanceof AccountError && error.reason === "inactive"))
+    return REAUTHORIZE
+  if (error instanceof AccountError && error.reason === "revocation_pending")
+    return "Kilo sign-out is pending. Run `kilo account logout` again."
+  return undefined
+}
+
 function inferPlatform(): Platform | undefined {
   const p = process.env.KILO_PLATFORM
   if (p === "vscode") return "vscode"
   if (p === "cli") return "cli"
   if (p === undefined || p === "") return "cli"
   return undefined
-}
-
-function extract(auth: Auth.Info | undefined): { token: string | undefined; identity: string | undefined } {
-  const envKey = process.env.KILO_API_KEY?.trim()
-  if (auth?.type === "api" && auth.key.length > 0) return { token: auth.key, identity: "api" }
-  if (auth?.type === "oauth" && auth.access.length > 0)
-    return { token: auth.access, identity: `oauth:${auth.accountId ?? "no-acct"}` }
-  if (auth?.type === "wellknown" && auth.token.length > 0) return { token: auth.token, identity: "wellknown" }
-  if (envKey) return { token: envKey, identity: "env" }
-  return { token: undefined, identity: undefined }
 }
 
 function sameArr(a: readonly string[], b: readonly string[]): boolean {
@@ -52,38 +56,38 @@ export namespace KiloViewers {
 
   export class Service extends Context.Service<Service, Interface>()("@kilocode/KiloViewers") {}
 
-  export const layer = Layer.effect(
+  export const layerWithAccount = (account: Account) => Layer.effect(
     Service,
     Effect.gen(function* () {
-      const auth = yield* Auth.Service
       const KiloSessions = (yield* Effect.promise(() => import("@/kilo-sessions/kilo-sessions"))).KiloSessions
 
       const platform = inferPlatform()
       const killSwitch = process.env.KILO_DISABLE_PRESENCE === "1"
-      // KILO_EVENT_SERVICE_URL is a presence-specific override on top of the
-      // gateway's EVENT_SERVICE_URL.
-      const url = process.env.KILO_EVENT_SERVICE_URL || KILO_EVENT_SERVICE_URL
+      type Connection = { client: EventServiceClient; account: PresenceSession; base: string; detach: () => void }
 
       const s = {
         viewers: new Map<string, ViewerState>(),
         prevAttached: [] as string[],
         prevContexts: new Set<string>(),
-        identity: undefined as string | undefined,
-        token: undefined as string | undefined,
-        client: undefined as EventServiceClient | undefined,
+        refused: undefined as PresenceSession | undefined,
+        connection: undefined as Connection | undefined,
         timer: null as ReturnType<typeof setTimeout> | null,
       }
 
-      function presenceEnabled(): boolean {
-        return !killSwitch && !!url && !!platform && !!s.token
+      function notify(message: string) {
+        log.warn(message)
+        GlobalBus.emit("event", {
+          payload: { type: TuiEvent.ToastShow.type, properties: { message, variant: "warning", duration: 10_000 } },
+        })
       }
 
       function disconnectClient() {
-        if (s.client) {
-          s.client.disconnect()
-          s.client = undefined
-        }
-        s.prevContexts = new Set()
+        const connection = s.connection
+        if (!connection) return
+        s.connection = undefined
+        connection.detach()
+        connection.client.disconnect()
+        s.prevContexts.clear()
       }
 
       function rebuild() {
@@ -112,38 +116,76 @@ export namespace KiloViewers {
       }
 
       function reconcilePresence() {
-        if (!presenceEnabled()) {
-          if (s.client) disconnectClient()
-          return
-        }
-        const active = [...s.viewers.values()].some((v) => v.active)
-        const { ids, omitted } = visibleUnion([...s.viewers.values()])
-        if (omitted > 0) log.warn("omitted visible session contexts", { omitted })
-        const desired = desiredContexts(platform as Platform, active, ids)
-        if (!s.client) {
-          // Don't hold an idle socket open: connect only once there is a context
-          // to assert (inactive-only viewers keep attachment but publish nothing).
-          if (desired.size === 0) return
-          if (!s.token) return
-          s.client = new EventServiceClient({
-            url: url as string,
-            getToken: () => Promise.resolve(s.token!),
-            onUnauthorized: () => disconnectClient(),
-            onServerError,
-          })
-          s.client.subscribe([...desired])
-          s.prevContexts = desired
-          void s.client.connect().catch((err) => log.warn("presence connect failed", { error: String(err) }))
-          return
-        }
-        if (desired.size === 0) {
+        if (killSwitch || !platform || ![...s.viewers.values()].some((v) => v.active)) {
           disconnectClient()
           return
         }
-        const { remove, add } = reconcileContexts(s.prevContexts, desired)
-        if (remove.length) s.client.unsubscribe(remove)
-        if (add.length) s.client.subscribe(add)
+        let base: string | undefined
+        let session: PresenceSession | undefined
+        try {
+          base = managedEventServiceBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
+          if (base) session = account.presenceSession()
+        } catch {
+          disconnectClient()
+          return
+        }
+        if (s.connection && (s.connection.account !== session || s.connection.base !== base)) disconnectClient()
+        if (!base || !session || s.refused === session) return
+        const { ids, omitted } = visibleUnion([...s.viewers.values()])
+        if (omitted > 0) log.warn("omitted visible session contexts", { omitted })
+        const desired = desiredContexts(platform, true, ids)
+        const existing = s.connection
+        if (existing) {
+          const { remove, add } = reconcileContexts(s.prevContexts, desired)
+          if (remove.length) existing.client.unsubscribe(remove)
+          if (add.length) existing.client.subscribe(add)
+          s.prevContexts = desired
+          return
+        }
+        connect(session, base, desired)
+      }
+
+      function connect(session: PresenceSession, base: string, desired: Set<string>) {
+        const url = base.replace(/^http/, "ws")
+        const retire = () => {
+          if (s.connection?.client === client) disconnectClient()
+        }
+        const isCurrent = () => {
+          if (s.connection?.client !== client) return false
+          if (session.isCurrent()) return true
+          retire()
+          return false
+        }
+        const refuse = (message: string) => {
+          if (!isCurrent()) return
+          s.refused = session
+          retire()
+          notify(message)
+        }
+        const client: EventServiceClient = new EventServiceClient({
+          url,
+          isCurrent,
+          async requestTicket(signal) {
+            let response: Response | undefined
+            try {
+              response = await session.requestTicket(base, signal)
+            } catch (error) {
+              const message = refusal(error)
+              if (message) refuse(message)
+              throw error
+            }
+            if (response) return response
+            refuse(SIGN_IN)
+            throw new WebSocketAuthError()
+          },
+          onUnauthorized: () => refuse(REAUTHORIZE),
+          onServerError,
+        })
+        session.signal.addEventListener("abort", retire, { once: true })
+        s.connection = { client, account: session, base, detach: () => session.signal.removeEventListener("abort", retire) }
+        client.subscribe([...desired])
         s.prevContexts = desired
+        void client.connect()
       }
 
       function apply(now: number) {
@@ -167,17 +209,7 @@ export namespace KiloViewers {
         }, delay)
       }
 
-      const readAuth = auth.get("kilo").pipe(Effect.orElseSucceed((): Auth.Info | undefined => undefined))
-
       const update = Effect.fn("KiloViewers.update")(function* (snapshot: ViewerSnapshot) {
-        const info = yield* readAuth
-        const { token, identity } = extract(info)
-        if (identity !== s.identity) {
-          disconnectClient()
-          s.identity = identity
-        }
-        s.token = token
-
         const result = validateSnapshot(snapshot)
         if (!result.ok) {
           log.warn("rejected viewer snapshot", { error: result.error.kind })
@@ -186,21 +218,14 @@ export namespace KiloViewers {
         s.viewers.set(result.viewer.id, {
           id: result.viewer.id,
           active: result.viewer.active,
-          attached: dedupe(result.attached),
-          visible: dedupe(result.visible),
+          attached: result.attached,
+          visible: result.visible,
           lastSeen: Date.now(),
         })
         apply(Date.now())
       })
 
       const invalidateAuth = Effect.fn("KiloViewers.invalidateAuth")(function* () {
-        disconnectClient()
-        s.identity = undefined
-        s.token = undefined
-        const info = yield* readAuth
-        const { token, identity } = extract(info)
-        s.token = token
-        s.identity = identity
         apply(Date.now())
       })
 
@@ -220,5 +245,6 @@ export namespace KiloViewers {
     }),
   )
 
-  export const defaultLayer = layer.pipe(Layer.provide(Auth.defaultLayer))
+  export const layer = layerWithAccount(serveAccount)
+  export const defaultLayer = layer
 }

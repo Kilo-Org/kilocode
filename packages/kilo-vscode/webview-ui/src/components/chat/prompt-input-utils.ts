@@ -95,10 +95,6 @@ export function buildHighlightSegments(val: string, paths: Set<string>): { text:
   return segments
 }
 
-export function atEnd(start: number, end: number, len: number): boolean {
-  return start === end && end === len
-}
-
 /** A collapsed paste: the full text lives here, the input only carries the placeholder. */
 export type PasteRange = {
   id: number

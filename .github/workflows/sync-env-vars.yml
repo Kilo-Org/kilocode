@@ -1,0 +1,102 @@
+# kilocode_change - new file
+name: Sync Non-Secret Env Vars
+
+# Validates centralized non-secret Vercel env manifests on PRs (zero OIDC permissions) and
+# reconciles / drift-checks the `docs` Vercel project on `main` via Kilo-Org/cloud's shared
+# `@kilocode/env-config` reusable workflows.
+#
+# `reconcile-env-vars.yml` is referenced at `@main` to match the exact `job_workflow_ref` claim
+# (`Kilo-Org/cloud/.github/workflows/reconcile-env-vars.yml@refs/heads/main`) on the project-scoped
+# Vercel OIDC policies, while `engine_ref` pins the executed engine code to an immutable 40-hex
+# commit SHA verified as an ancestor of `Kilo-Org/cloud` `main`.
+
+on:
+  pull_request:
+    paths:
+      - "config/env/**"
+      - ".github/workflows/sync-env-vars.yml"
+  push:
+    branches: [main]
+    paths:
+      - "config/env/**"
+      - ".github/workflows/sync-env-vars.yml"
+  schedule:
+    # Twice-daily drift check (06:15 and 18:15 UTC) — plan mode with --fail-on-diff.
+    - cron: "15 6,18 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode for Vercel docs env reconciliation"
+        required: true
+        default: plan
+        type: choice
+        options:
+          - plan
+          - apply
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs on every PR, push, schedule, and manual dispatch with ZERO OIDC permissions.
+  validate:
+    permissions:
+      contents: read
+    uses: Kilo-Org/cloud/.github/workflows/validate-env-vars.yml@1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
+    with:
+      engine_ref: 1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
+      manifest_path: config/env
+      visibility: public
+      source_sha: ${{ github.sha }}
+      check_tracked_files: false
+
+  # Reconcile production plain Vercel env vars on main push or explicit manual apply.
+  sync-vercel:
+    needs: [validate]
+    if: >-
+      github.repository == 'Kilo-Org/kilocode' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'apply')) &&
+      vars.ENV_SYNC_VERCEL_OIDC_POLICY_ID != '' &&
+      vars.VERCEL_ORG_ID != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: Kilo-Org/cloud/.github/workflows/reconcile-env-vars.yml@main
+    with:
+      mode: apply
+      engine_ref: 1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
+      manifest_path: config/env
+      visibility: public
+      kind: vercel
+      target: vercel:docs
+      source_sha: ${{ github.sha }}
+      target_environment: production-vercel-env-sync
+      vercel_oidc_policy_id: ${{ vars.ENV_SYNC_VERCEL_OIDC_POLICY_ID }}
+      vercel_team_id: ${{ vars.VERCEL_ORG_ID }}
+
+  # Read-only Vercel drift check on schedule or manual plan dispatch.
+  drift-vercel:
+    needs: [validate]
+    if: >-
+      github.repository == 'Kilo-Org/kilocode' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'plan')) &&
+      vars.ENV_SYNC_VERCEL_DRIFT_OIDC_POLICY_ID != '' &&
+      vars.VERCEL_ORG_ID != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: Kilo-Org/cloud/.github/workflows/reconcile-env-vars.yml@main
+    with:
+      mode: plan
+      engine_ref: 1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
+      manifest_path: config/env
+      visibility: public
+      kind: vercel
+      target: vercel:docs
+      source_sha: ${{ github.sha }}
+      fail_on_diff: true
+      target_environment: production-vercel-env-drift
+      vercel_oidc_policy_id: ${{ vars.ENV_SYNC_VERCEL_DRIFT_OIDC_POLICY_ID }}
+      vercel_team_id: ${{ vars.VERCEL_ORG_ID }}

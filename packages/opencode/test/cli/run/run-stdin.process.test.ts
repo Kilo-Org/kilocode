@@ -14,26 +14,19 @@ import { Effect } from "effect"
 import { cliIt } from "../../lib/cli-process"
 
 describe("kilo run piped stdin (subprocess)", () => {
-  // THE regression: argv message + stdin pipe held open (never write, never
-  // end). Before the fix the child blocked in `Bun.stdin.text()` and this
-  // test died on the 60s bun timeout. After the fix the bounded read fires,
-  // the run proceeds, and the first step_start lands within 20s of spawn.
+  // Leave stdin open until the child exits. If the CLI waits for EOF, the
+  // test times out. Slow startup alone should not fail this assertion.
   cliIt.concurrent(
     "completes with an argv message while piped stdin stays open (regression)",
     ({ llm, opencode }) =>
       Effect.gen(function* () {
         yield* llm.text("hello from the test llm")
-        const spawnedAt = Date.now()
-        const run = yield* opencode.startRun("say hi", { stdin: "pipe", format: "json" })
+        const run = yield* opencode.startRun("say hi", { stdin: "pipe" })
         const result = yield* run.result
         opencode.expectExit(result, 0)
         expect(result.stdout).toContain("hello from the test llm")
-
-        const events = opencode.parseJsonEvents(result.stdout)
-        const stepStart = events.find((event) => event.type === "step_start")
-        expect(stepStart).toBeDefined()
-        expect(typeof stepStart!.timestamp).toBe("number")
-        expect(Number(stepStart!.timestamp) - spawnedAt).toBeLessThanOrEqual(20_000)
+        const input = JSON.stringify(yield* llm.inputs)
+        expect(input).toContain("say hi")
       }),
     60_000,
   )

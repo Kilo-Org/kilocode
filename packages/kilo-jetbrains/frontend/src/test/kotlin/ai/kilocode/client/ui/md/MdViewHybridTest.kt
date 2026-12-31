@@ -1,6 +1,7 @@
 package ai.kilocode.client.ui.md
 
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
+import ai.kilocode.client.session.ui.selection.SessionLinkTarget
 import ai.kilocode.client.session.ui.selection.SessionSelection
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.test.CopyProviderSink
@@ -9,6 +10,7 @@ import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.editor.DefaultLanguageHighlighterColors
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileTypes.FileType
 import com.intellij.openapi.fileTypes.FileTypeRegistry
 import com.intellij.openapi.fileTypes.PlainTextFileType
@@ -23,15 +25,22 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Cursor
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.datatransfer.DataFlavor
+import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.net.URI
 import javax.swing.Box
 import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
+import javax.swing.SwingConstants
 import javax.swing.event.HyperlinkEvent
+import javax.swing.text.GlyphView
+import javax.swing.text.Position
+import javax.swing.text.View
 import javax.swing.text.html.HTML
 import javax.swing.text.html.HTMLDocument
 
@@ -312,6 +321,71 @@ class MdViewHybridTest : BasePlatformTestCase() {
         view.set("See [docs](https://example.com)")
 
         assertTrue(htmls().single().hyperlinkListeners.size > 1)
+    }
+
+    fun `test bidi markdown word breaks support visual navigation`() {
+        for (markdown in listOf(
+            "foo.bar \u05D0\u05D1\u05D2 [docs](https://example.com)",
+            "| name | value |\n|---|---|\n| foo.bar | \u05D0\u05D1\u05D2 |",
+        )) {
+            view.set(markdown)
+            val pane = htmls().singleOrNull() ?: scrolls().single().viewport.view as JBHtmlPane
+            render(pane, 420)
+            assertTrue(pane.document.getText(0, pane.document.length).contains('\u200B'))
+            navigate(pane)
+        }
+    }
+
+    fun `test bidi word breaks preserve wrapping and actual link hover`() {
+        view.set("${"segment/".repeat(30)}file.txt \u05D0\u05D1\u05D2 [docs](https://example.com)")
+        val pane = htmls().single()
+        render(pane, 480)
+        val wide = pane.height
+        render(pane, 160)
+        assertTrue("Word breaks must still wrap long paths", pane.height > wide)
+        val events = mutableListOf<HyperlinkEvent.EventType>()
+        pane.addHyperlinkListener {
+            if (it.description == "https://example.com") events.add(it.eventType)
+        }
+        val iter = (pane.document as HTMLDocument).getIterator(HTML.Tag.A)
+        while (iter.isValid && iter.attributes.getAttribute(HTML.Attribute.HREF) != "https://example.com") iter.next()
+        assertTrue(iter.isValid)
+        val cursor = pane.cursor.type
+        val link = pane.modelToView2D(iter.startOffset)!!.bounds
+        pane.dispatchEvent(MouseEvent(pane, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, link.x + 1, link.y + link.height / 2, 0, false, MouseEvent.NOBUTTON))
+        assertTrue(events.contains(HyperlinkEvent.EventType.ENTERED))
+        assertEquals(Cursor.HAND_CURSOR, pane.cursor.type)
+
+        val offset = pane.document.getText(0, pane.document.length).indexOf('\u05D0')
+        val text = pane.modelToView2D(offset)!!.bounds
+        pane.dispatchEvent(MouseEvent(pane, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, text.x + 1, text.y + text.height / 2, 0, false, MouseEvent.NOBUTTON))
+        assertTrue(events.contains(HyperlinkEvent.EventType.EXITED))
+        assertEquals(cursor, pane.cursor.type)
+    }
+
+    fun `test bidi word break updates retain the pane and stay bounded`() {
+        val baseline = EditorFactory.getInstance().allEditors.size
+        view.set("foo.bar \u05D0\u05D1\u05D2")
+        val pane = htmls().single()
+        val listeners = pane.mouseListeners.size
+        val motion = pane.mouseMotionListeners.size
+
+        repeat(200) { index ->
+            view.set("foo.bar value$index \u05D0\u05D1\u05D2 [docs](https://example.com)")
+            render(pane, 240)
+            navigate(pane)
+            pane.viewToModel2D(Point(pane.width - 1, pane.height - 1))
+            assertSame(pane, htmls().single())
+            assertEquals(1, (view.component as JPanel).componentCount)
+            assertEquals(listeners, pane.mouseListeners.size)
+            assertEquals(motion, pane.mouseMotionListeners.size)
+        }
+
+        view.clear()
+        drainEdt()
+        assertTrue(htmls().isEmpty())
+        assertEquals(0, (view.component as JPanel).componentCount)
+        assertEquals(baseline, EditorFactory.getInstance().allEditors.size)
     }
 
     fun `test scrolling clears hovered prose link`() {
@@ -1118,6 +1192,42 @@ class MdViewHybridTest : BasePlatformTestCase() {
         assertSame(pane, link.component)
     }
 
+    fun `test context click on a prose link does not activate it`() {
+        val href = "https://example.com/docs"
+        val received = mutableListOf<MdView.LinkEvent>()
+        view.addLinkListener { received.add(it) }
+        view.set("Some text $href and more text")
+        val pane = htmls().single()
+        render(pane, 480)
+        val point = linkCenter(pane, href)
+
+        fun mouse(id: Int, button: Int, modifiers: Int, popup: Boolean = false) {
+            pane.dispatchEvent(MouseEvent(pane, id, 0L, modifiers, point.x, point.y, 1, popup, button))
+        }
+
+        for (trigger in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+            mouse(
+                MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON1, InputEvent.CTRL_DOWN_MASK or InputEvent.BUTTON1_DOWN_MASK,
+                trigger == MouseEvent.MOUSE_PRESSED,
+            )
+            mouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1, InputEvent.CTRL_DOWN_MASK, trigger == MouseEvent.MOUSE_RELEASED)
+            mouse(MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON1, 0)
+            assertTrue("The popup trigger on event $trigger must not activate the link", received.isEmpty())
+        }
+
+        mouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON3, InputEvent.BUTTON3_DOWN_MASK, true)
+        mouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON3, 0)
+        mouse(MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON3, 0)
+        assertTrue("A secondary click must not activate the link", received.isEmpty())
+
+        // The popup can take focus before the rest of its gesture reaches the pane.
+        mouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON3, InputEvent.BUTTON3_DOWN_MASK, true)
+        mouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON1, InputEvent.BUTTON1_DOWN_MASK)
+        mouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1, 0)
+        mouse(MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON1, 0)
+        assertEquals(href, received.single().href)
+    }
+
     fun `test markdown root and code child expose selection copy provider`() {
         Disposer.dispose(view)
         disposed = true
@@ -1165,6 +1275,100 @@ class MdViewHybridTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test link at copies encoded web destination verbatim`() {
+        val href = "https://example.com/docs?q=a%20b&lang=en#usage"
+        view.set("Read [the docs]($href) now")
+        val pane = htmls().single()
+        render(pane, 480)
+
+        assertEquals(href, pane.linkTarget().linkAt(linkCenter(pane, href)))
+    }
+
+    fun `test link at copies local destination instead of label`() {
+        view.set("Changed [Open config](src/config.ts:42) today")
+        val pane = htmls().single()
+        render(pane, 480)
+
+        assertEquals("src/config.ts:42", pane.linkTarget().linkAt(linkCenter(pane, "src/config.ts:42")))
+    }
+
+    fun `test link at ignores text beside a link`() {
+        view.set("Changed [Open config](src/config.ts:42) today")
+        val pane = htmls().single()
+        render(pane, 480)
+
+        val anchor = anchor(pane, "src/config.ts:42")
+        val start = pane.ui.modelToView2D(pane, anchor.startOffset, Position.Bias.Forward).bounds
+        val end = pane.ui.modelToView2D(pane, anchor.endOffset, Position.Bias.Backward).bounds
+        val y = start.y + start.height / 2
+        val target = pane.linkTarget()
+        assertNull("before the link", target.linkAt(Point(start.x - 1, y)))
+        assertNull("after the link", target.linkAt(Point(end.x + 1, y)))
+        assertNull("trailing whitespace", target.linkAt(Point(pane.width - 1, y)))
+        assertNull("outside the pane", target.linkAt(Point(start.x, pane.height)))
+    }
+
+    fun `test link at resolves the current document after an update`() {
+        view.set("First [old](https://old.example.com) link")
+        val pane = htmls().single()
+        render(pane, 480)
+
+        view.set("First [new](https://new.example.com) link")
+        assertSame(pane, htmls().single())
+        render(pane, 480)
+
+        assertEquals("https://new.example.com", pane.linkTarget().linkAt(linkCenter(pane, "https://new.example.com")))
+    }
+
+    fun `test link at covers generated and table links`() {
+        view.set("See https://example.com/auto, `https://example.com/code`, or src/config.ts:42")
+        val pane = htmls().single()
+        render(pane, 600)
+        for (href in listOf("https://example.com/auto", "https://example.com/code", "src/config.ts:42")) {
+            assertEquals(href, pane.linkTarget().linkAt(linkCenter(pane, href)))
+        }
+
+        view.set("| Link |\n|---|\n| [table](https://example.com/table) |\n")
+        val inner = scrolls().single().viewport.view as JBHtmlPane
+        render(inner, 480)
+        assertEquals("https://example.com/table", inner.linkTarget().linkAt(linkCenter(inner, "https://example.com/table")))
+    }
+
+    fun `test wrapped link is active on both visual lines but not in the margin`() {
+        val href = "src/config.ts:42"
+        view.set("[Open the workspace settings and configuration file for this project]($href)")
+        val pane = htmls().single()
+        render(pane, 150)
+        val anchor = anchor(pane, href)
+        val first = pane.modelToView2D(anchor.startOffset)!!.bounds
+        val last = pane.modelToView2D(anchor.endOffset - 1)!!.bounds
+        assertTrue("The link must wrap for this test", last.y > first.y)
+
+        val target = pane.linkTarget()
+        for (rect in listOf(first, last)) {
+            val y = rect.y + rect.height / 2
+            assertEquals(href, target.linkAt(Point(rect.x + 1, y)))
+            assertNull(target.linkAt(Point(pane.width - 1, y)))
+        }
+    }
+
+    private fun JBHtmlPane.linkTarget(): SessionLinkTarget = assertInstanceOf(this, SessionLinkTarget::class.java)
+
+    private fun linkCenter(pane: JBHtmlPane, href: String): Point {
+        val anchor = anchor(pane, href)
+        val start = pane.modelToView2D(anchor.startOffset)!!.bounds
+        val end = pane.modelToView2D(anchor.endOffset - 1)!!.bounds
+        val box = start.union(end)
+        return Point(box.x + box.width / 2, box.y + box.height / 2)
+    }
+
+    private fun anchor(pane: JBHtmlPane, href: String): HTMLDocument.Iterator {
+        val iter = (pane.document as HTMLDocument).getIterator(HTML.Tag.A)
+        while (iter.isValid && iter.attributes.getAttribute(HTML.Attribute.HREF) != href) iter.next()
+        assertTrue("anchor $href missing", iter.isValid)
+        return iter
+    }
+
     private fun scrolls(): List<JBScrollPane> = (view.component as JPanel).components.filterIsInstance<JBScrollPane>()
 
     private fun htmls(): List<JBHtmlPane> = (view.component as JPanel).components.filterIsInstance<JBHtmlPane>()
@@ -1172,6 +1376,36 @@ class MdViewHybridTest : BasePlatformTestCase() {
     private fun struts(): List<Box.Filler> = (view.component as JPanel).components.filterIsInstance<Box.Filler>()
 
     private fun editors(): List<EditorTextField> = scrolls().mapNotNull { it.viewport.view as? EditorTextField }
+
+    private fun views(view: View): List<View> = listOf(view) +
+        (0 until view.viewCount).flatMap { views(view.getView(it)) }
+
+    private fun render(pane: JBHtmlPane, width: Int) {
+        layout(width)
+        pane.setSize(width, pane.preferredSize.height)
+        val graphics = BufferedImage(width, pane.height, BufferedImage.TYPE_INT_ARGB).createGraphics()
+        try {
+            pane.paint(graphics)
+        } finally {
+            graphics.dispose()
+        }
+    }
+
+    private fun navigate(pane: JBHtmlPane) {
+        val glyphs = views(pane.ui.getRootView(pane)).filterIsInstance<GlyphView>()
+        assertTrue(glyphs.any { it.glyphPainter?.javaClass?.simpleName == "GlyphPainter2" })
+        for (glyph in glyphs) {
+            for (direction in listOf(SwingConstants.WEST, SwingConstants.EAST)) {
+                glyph.getNextVisualPositionFrom(
+                    -1,
+                    Position.Bias.Forward,
+                    Rectangle(0, 0, pane.width, pane.height),
+                    direction,
+                    arrayOf(Position.Bias.Forward),
+                )
+            }
+        }
+    }
 
     private fun type(ext: String): FileType {
         val type = FileTypeRegistry.getInstance().getFileTypeByExtension(ext)

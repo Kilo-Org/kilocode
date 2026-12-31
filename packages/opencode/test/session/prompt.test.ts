@@ -43,6 +43,7 @@ import { SessionProjector } from "@opencode-ai/core/session/projector" // kiloco
 import { SessionPrompt } from "../../src/session/prompt"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
+import { AccountContextError } from "../../src/kilocode/permission/account-context-wire" // kilocode_change
 import { KiloSession } from "../../src/kilocode/session"
 // kilocode_change start - Item 14 cancel→reprompt proof helpers
 import { KiloSessionPrompt } from "../../src/kilocode/session/prompt"
@@ -1313,6 +1314,7 @@ noLLMServer.instance("prompt tools replace matching rules and preserve existing 
     ])
     expect(Permission.evaluate("bash", "anything", reloaded.permission ?? []).action).toBe("deny")
   }),
+  { config: cfg }, // kilocode_change - the no-reply prompt needs an explicit provider
 )
 
 it.instance(
@@ -2053,13 +2055,24 @@ it.instance(
 
       const a = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* llm.wait(1)
+      // kilocode_change start - cancel while the second caller is still checking account admission
+      const entered = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+      const admit = sessions.admit
+      const spy = spyOn(sessions, "admit").mockImplementation((id) =>
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(proceed)), Effect.andThen(admit(id))),
+      )
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()))
       const b = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
-      yield* Effect.yieldNow
+      yield* awaitWithTimeout(Deferred.await(entered), "second loop never reached account admission")
 
       yield* prompt.cancel(chat.id)
+      yield* Deferred.succeed(proceed, undefined)
+      // kilocode_change end
       const [exitA, exitB] = yield* Effect.all([Fiber.await(a), Fiber.await(b)])
       expect(Exit.isSuccess(exitA)).toBe(true)
       expect(Exit.isSuccess(exitB)).toBe(true)
+      expect(yield* prompt.paused(chat.id)).toBe(true) // kilocode_change
       if (Exit.isSuccess(exitA) && Exit.isSuccess(exitB)) {
         expect(exitA.value.info.id).toBe(exitB.value.info.id)
       }
@@ -2067,6 +2080,22 @@ it.instance(
   { git: true },
   30_000, // kilocode_change - isolated suite load can delay queued live-loop cancellation
 )
+
+// kilocode_change start
+noLLMServer.instance("account admission denial leaves a canceled session paused", () =>
+  Effect.gen(function* () {
+    const { prompt, chat } = yield* boot()
+    const sessions = yield* Session.Service
+    yield* prompt.cancel(chat.id)
+    const denial = new AccountContextError({ reason: "organization_locked", message: "Select the locked organization" })
+    const spy = spyOn(sessions, "admit").mockImplementation(() => Effect.fail(denial))
+    yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()))
+
+    expect(yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.flip)).toBe(denial)
+    expect(yield* prompt.paused(chat.id)).toBe(true)
+  }),
+)
+// kilocode_change end
 
 // Queue semantics
 
@@ -2281,6 +2310,30 @@ unixNoLLMServer(
     }),
   { config: cfg },
 )
+
+// kilocode_change start
+unixNoLLMServer(
+  "direct shell does not pass the account issuer to nested commands",
+  () =>
+    Effect.gen(function* () {
+      const { prompt, chat } = yield* boot()
+      const previous = process.env.KILO_CLI_TOKEN_ISSUER
+      process.env.KILO_CLI_TOKEN_ISSUER = "uts"
+      try {
+        const result = yield* prompt.shell({
+          sessionID: chat.id,
+          agent: "build",
+          command: 'printf "%s" "${KILO_CLI_TOKEN_ISSUER-unset}"',
+        })
+        expect(completedTool(result.parts)?.state.output).toBe("unset")
+      } finally {
+        if (previous === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
+        else process.env.KILO_CLI_TOKEN_ISSUER = previous
+      }
+    }),
+  { config: cfg },
+)
+// kilocode_change end
 
 unixNoLLMServer(
   "shell completes a fast command on the preferred shell",

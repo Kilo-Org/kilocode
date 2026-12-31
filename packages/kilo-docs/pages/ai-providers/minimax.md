@@ -6,7 +6,7 @@ sidebar_label: MiniMax
 
 # Using MiniMax With Kilo Code
 
-MiniMax is a global AI foundation model company focused on fast, cost-efficient multimodal models with strong coding, tool-use, and agentic capabilities. Their flagship MiniMax M2.1 model delivers high-speed inference, long-context reasoning, and advanced development workflow support.
+MiniMax is a global AI foundation model company focused on fast, cost-efficient multimodal models with strong coding, tool-use, and agentic capabilities. Their flagship MiniMax M2.7 model delivers high-speed inference, long-context reasoning, and advanced development workflow support.
 
 **Website:** [https://www.minimax.io/](https://www.minimax.io/)
 
@@ -24,7 +24,7 @@ MiniMax is a global AI foundation model company focused on fast, cost-efficient 
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add MiniMax and enter your API key.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -53,7 +53,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "minimax/MiniMax-M1",
+  "model": "minimax/MiniMax-M2.7",
 }
 ```
 
@@ -62,6 +62,6 @@ Then set your default model:
 
 ## Tips and Notes
 
-- **Performance:** MiniMax M2.1 emphasizes fast inference, strong coding ability, and exceptional tool-calling performance.
+- **Performance:** MiniMax M2.7 emphasizes fast inference, strong coding ability, and exceptional tool-calling performance.
 - **Context Window:** MiniMax models support ultra-long context windows suitable for large codebases and agent workflows.
-- **Pricing:** Pricing varies by model, with input costs ranging from $0.20 to $0.30 per million tokens and output costs from $1.10 to $2.20 per million tokens. Refer to the MiniMax documentation for the most current pricing information.
+- **Pricing:** Pricing varies by model, with input costs ranging from $0.30 to $0.60 per million tokens and output costs from $1.20 to $2.40 per million tokens. Refer to the MiniMax documentation for the most current pricing information.

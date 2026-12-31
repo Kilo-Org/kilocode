@@ -31,6 +31,26 @@ const SCRIPT = `
       tool: "todowrite",
       state: { status: "completed", input: {}, output: "done", title: "Updated todos" },
     },
+    {
+      id: "todo-error",
+      type: "tool",
+      tool: "todowrite",
+      state: {
+        status: "error",
+        input: {},
+        error: "Tool \\"todowrite\\" is blocked by your organization's policy.",
+      },
+    },
+    {
+      id: "todo-read-error",
+      type: "tool",
+      tool: "todoread",
+      state: {
+        status: "error",
+        input: {},
+        error: "Tool \\"todoread\\" is blocked by your organization's policy.",
+      },
+    },
     { id: "read-running", type: "tool", tool: "read", state: { status: "running", input: {} } },
     { id: "memory-running", type: "tool", tool: "kilo_memory_recall", state: { status: "running", input: {} } },
     {
@@ -39,6 +59,11 @@ const SCRIPT = `
       tool: "kilo_memory_recall",
       state: { status: "completed", input: {}, output: "memory", title: "Memory recalled" },
     },
+    { id: "generated-image", type: "file", mime: "image/png", url: "data:image/png;base64,AAAA" },
+    { id: "empty-image", type: "file", mime: "image/png", url: "" },
+    { id: "legacy-image", type: "file", mime: "image/png", url: "file:///repo/dot.png" },
+    { id: "hosted-image", type: "file", mime: "IMAGE/PNG", url: "HTTPS://cdn.example.com/dot.png" },
+    { id: "generated-audio", type: "file", mime: "audio/wav", url: "data:audio/wav;base64,AAAA" },
   ]
   const visible = parts.filter((part) => isRenderable(part, message)).map((part) => part.id)
 
@@ -50,9 +75,13 @@ const SCRIPT = `
     "visible-text",
     "visible-reasoning",
     "todo-completed",
+    "todo-error",
+    "todo-read-error",
     "read-running",
     "memory-running",
     "memory-completed",
+    "generated-image",
+    "hosted-image",
   ]
   if (visible.length !== expected.length || visible.some((id, index) => id !== expected[index])) {
     fail("did not exclude transcript-invisible parts")

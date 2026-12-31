@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
+import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { Authorization } from "@/server/routes/instance/httpapi/middleware/authorization"
 import { InstanceContextMiddleware } from "@/server/routes/instance/httpapi/middleware/instance-context"
 import {
@@ -8,8 +8,13 @@ import {
   WorkspaceRoutingQueryFields,
 } from "@/server/routes/instance/httpapi/middleware/workspace-routing"
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
+import { QueryBoolean } from "@/server/routes/instance/httpapi/groups/query"
+import { AccountState, AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
+import { AccountContextError, ClientContext, WorkDenied } from "@/kilocode/permission/account-context-wire"
 
 const root = "/kilo"
+const ContextQuery = Schema.Struct({ ...WorkspaceRoutingQueryFields, refresh: Schema.optional(QueryBoolean) })
+const Scope = Schema.optional(Schema.Literal("policy"))
 
 export const Organization = Schema.Struct({
   id: Schema.String,
@@ -39,14 +44,23 @@ export const KiloPassState = Schema.Struct({
 export const ProfileWithBalance = Schema.Struct({
   profile: Profile,
   balance: Schema.NullOr(Balance),
+  balanceScope: Schema.optional(Schema.Literals(["personal", "organization"])),
   kiloPass: Schema.NullOr(KiloPassState),
   currentOrgId: Schema.NullOr(Schema.String),
+  policyOrganization: Schema.optional(Schema.Literal(true)),
+  accountVersion: Schema.optional(Schema.NullOr(Schema.String)),
+  clientContext: Schema.optional(ClientContext),
+  workDenied: Schema.optional(WorkDenied),
 })
 
 export const AuthStatus = Schema.Struct({
   authenticated: Schema.Boolean,
   type: Schema.optional(Schema.Literals(["api", "oauth"])),
   organizationId: Schema.optional(Schema.String),
+  uts: Schema.optional(AccountState),
+  legacyAccount: Schema.optional(Schema.Boolean), // kilocode_change - Kilo auth entry presence only
+  clientContext: Schema.optional(ClientContext),
+  workDenied: Schema.optional(WorkDenied),
 })
 
 export const NotificationAction = Schema.Struct({
@@ -66,6 +80,43 @@ export const Notification = Schema.Struct({
 export const OrganizationBody = Schema.Struct({
   organizationId: Schema.NullOr(Schema.String),
 })
+
+export const OrganizationStartBody = Schema.Struct({
+  organizationId: Schema.NullOr(Schema.String),
+  flow: Schema.optional(Schema.Literals(["auto", "browser", "device"])),
+})
+
+export const OrganizationStart = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("completed") }),
+  Schema.Struct({
+    status: Schema.Literal("pending"),
+    attemptID: Schema.String,
+    kind: Schema.Literal("browser"),
+    url: Schema.String,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("pending"),
+    attemptID: Schema.String,
+    kind: Schema.Literal("device"),
+    url: Schema.String,
+    completeUrl: Schema.optional(Schema.String),
+    code: Schema.String,
+    expiresAt: Schema.Finite,
+  }),
+])
+
+export const OrganizationCompleteBody = Schema.Struct({
+  attemptID: Schema.String,
+})
+
+const OrganizationErrors = [
+  HttpApiError.BadRequest,
+  HttpApiError.Unauthorized,
+  HttpApiError.Forbidden,
+  AccountUnavailable,
+  AccountContextError,
+  ManagedAccountApiError,
+] as const
 
 export const CloudSession = Schema.Struct({
   session_id: Schema.String,
@@ -88,6 +139,20 @@ export class CloudSessionImportError extends Schema.ErrorClass<CloudSessionImpor
   { error: Schema.String },
   { httpApiStatus: 500 },
 ) {}
+
+export class CloudSessionInvalidResponse extends Schema.ErrorClass<CloudSessionInvalidResponse>("CloudSessionInvalidResponse")(
+  { error: Schema.Literal("invalid_cloud_session_response") },
+  { httpApiStatus: 422 },
+) {}
+
+const CloudSessionReadErrors = [
+  HttpApiError.Unauthorized,
+  HttpApiError.Forbidden,
+  HttpApiError.NotFound,
+  CloudSessionInvalidResponse,
+  ManagedAccountApiError,
+  AccountUnavailable,
+] as const
 
 const GroupEntry = Schema.Union([
   Schema.String,
@@ -119,43 +184,6 @@ export const OrganizationMode = Schema.Struct({
 
 export const OrganizationModes = Schema.Struct({
   modes: Schema.Array(OrganizationMode),
-})
-
-export const FimBody = Schema.Struct({
-  prefix: Schema.String,
-  suffix: Schema.String,
-  provider: Schema.optional(Schema.String),
-  model: Schema.optional(Schema.String),
-  maxTokens: Schema.optional(Schema.Finite),
-  temperature: Schema.optional(Schema.Finite),
-})
-
-// Next Edit (NES) — non-streaming. Clients send structured editor context; the
-// gateway assembles the Mercury sentinel-tagged prompt (contract documented at
-// https://docs.inceptionlabs.ai/capabilities/next-edit) so the prompt format
-// lives in one place and is shared across editors.
-export const EditBody = Schema.Struct({
-  provider: Schema.optional(Schema.String),
-  model: Schema.optional(Schema.String),
-  maxTokens: Schema.optional(Schema.Finite),
-  currentFilePath: Schema.String,
-  currentFileContent: Schema.String,
-  cursorLine: Schema.Finite,
-  cursorCharacter: Schema.Finite,
-  editableRegionStartLine: Schema.Finite,
-  editableRegionEndLine: Schema.Finite,
-  recentlyViewedSnippets: Schema.Array(Schema.Struct({ filepath: Schema.String, content: Schema.String })),
-  editDiffHistory: Schema.Array(Schema.String),
-})
-
-export const EditResponse = Schema.Struct({
-  content: Schema.String,
-  usage: Schema.optional(
-    Schema.Struct({
-      prompt_tokens: Schema.optional(Schema.Finite),
-      completion_tokens: Schema.optional(Schema.Finite),
-    }),
-  ),
 })
 
 export const AudioTranscriptionsBody = Schema.Struct({
@@ -235,13 +263,13 @@ export const KiloGatewayPaths = {
   modes: `${root}/modes`,
   profile: `${root}/profile`,
   authStatus: `${root}/auth-status`,
-  fim: `${root}/fim`,
-  edit: `${root}/edit`,
   audioTranscriptions: `${root}/audio/transcriptions`,
   imageModels: `${root}/models/images`,
   transcriptionModels: `${root}/models/transcriptions`,
   notifications: `${root}/notifications`,
   organization: `${root}/organization`,
+  organizationStart: `${root}/organization/start`,
+  organizationComplete: `${root}/organization/complete`,
   cloudSessions: `${root}/cloud-sessions`,
   cloudSession: `${root}/cloud/session/:id`,
   cloudSessionImport: `${root}/cloud/session/import`,
@@ -252,9 +280,9 @@ export const KiloGatewayApi = HttpApi.make("kilo")
     HttpApiGroup.make("kilo")
       .add(
         HttpApiEndpoint.get("profile", KiloGatewayPaths.profile, {
-          query: WorkspaceRoutingQuery,
+          query: Schema.Struct({ ...ContextQuery.fields, scope: Scope }),
           success: described(ProfileWithBalance, "Profile data"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, ManagedAccountApiError, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.profile",
@@ -263,19 +291,20 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           }),
         ),
         HttpApiEndpoint.get("authStatus", KiloGatewayPaths.authStatus, {
-          query: WorkspaceRoutingQuery,
+          query: ContextQuery,
           success: described(AuthStatus, "Kilo authentication status"),
           error: HttpApiError.BadRequest,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.authStatus",
             summary: "Get Kilo authentication status",
-            description: "Check whether a locally stored Kilo credential can authenticate Gateway requests",
+            description: "Report the effective Kilo credential and account context used for Gateway requests",
           }),
         ),
         HttpApiEndpoint.get("modes", KiloGatewayPaths.modes, {
           query: WorkspaceRoutingQuery,
           success: described(OrganizationModes, "Organization modes list"),
+          error: AccountUnavailable,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.modes",
@@ -283,37 +312,11 @@ export const KiloGatewayApi = HttpApi.make("kilo")
             description: "Fetch custom modes defined for the current organization",
           }),
         ),
-        HttpApiEndpoint.post("fim", KiloGatewayPaths.fim, {
-          query: WorkspaceRoutingQuery,
-          payload: FimBody,
-          success: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/event-stream" })),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
-        }).annotateMerge(
-          OpenApi.annotations({
-            identifier: "kilo.fim",
-            summary: "FIM completion",
-            description: "Proxy a Fill-in-the-Middle completion request to the Kilo Gateway",
-          }),
-        ),
-        HttpApiEndpoint.post("edit", KiloGatewayPaths.edit, {
-          query: WorkspaceRoutingQuery,
-          payload: EditBody,
-          success: described(EditResponse, "Next Edit completion"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
-        }).annotateMerge(
-          OpenApi.annotations({
-            identifier: "kilo.edit",
-            summary: "Next Edit completion",
-            description:
-              "Proxy a Mercury-style Next Edit request. The client supplies structured editor " +
-              "context; the gateway assembles the sentinel-tagged prompt and forwards to the upstream edit endpoint.",
-          }),
-        ),
         HttpApiEndpoint.post("audioTranscriptions", KiloGatewayPaths.audioTranscriptions, {
           query: WorkspaceRoutingQuery,
           payload: AudioTranscriptionsBody,
           success: described(TranscriptionResponse, "Transcription response"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable, AccountContextError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.audio.transcriptions",
@@ -324,7 +327,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("imageModels", KiloGatewayPaths.imageModels, {
           query: WorkspaceRoutingQuery,
           success: described(Schema.Array(ImageModel), "Image-capable model list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.models.images",
@@ -335,7 +338,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("transcriptionModels", KiloGatewayPaths.transcriptionModels, {
           query: WorkspaceRoutingQuery,
           success: described(Schema.Array(TranscriptionModel), "Speech-to-text model list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.models.transcriptions",
@@ -346,7 +349,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("notifications", KiloGatewayPaths.notifications, {
           query: WorkspaceRoutingQuery,
           success: described(Schema.Array(Notification), "Notifications list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.notifications",
@@ -355,15 +358,52 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           }),
         ),
         HttpApiEndpoint.post("organization", KiloGatewayPaths.organization, {
-          query: WorkspaceRoutingQuery,
+          query: { ...WorkspaceRoutingQueryFields, scope: Scope },
           payload: OrganizationBody,
           success: described(Schema.Boolean, "Organization updated successfully"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [...OrganizationErrors],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.organization.set",
             summary: "Update Kilo Gateway organization",
-            description: "Switch to a different Kilo Gateway organization",
+            description: "Switch the Gateway organization in legacy mode, or select a local policy organization with scope=policy in managed mode.",
+          }),
+        ),
+        HttpApiEndpoint.post("organizationStart", KiloGatewayPaths.organizationStart, {
+          query: { ...WorkspaceRoutingQueryFields, scope: Scope },
+          payload: OrganizationStartBody,
+          success: described(OrganizationStart, "Organization switch completed, or its consent challenge"),
+          error: [...OrganizationErrors],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "kilo.organization.start",
+            summary: "Start a Kilo policy organization switch",
+            description:
+              "Select a local policy organization with scope=policy. Completes at once when no consent is needed; otherwise returns the browser or device challenge and keeps the switch running for kilo.organization.complete.",
+          }),
+        ),
+        HttpApiEndpoint.post("organizationComplete", KiloGatewayPaths.organizationComplete, {
+          query: { ...WorkspaceRoutingQueryFields, scope: Scope },
+          payload: OrganizationCompleteBody,
+          success: described(Schema.Boolean, "Organization updated successfully"),
+          error: [...OrganizationErrors],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "kilo.organization.complete",
+            summary: "Complete a Kilo policy organization switch",
+            description:
+              "Wait for the switch kilo.organization.start returned as pending. Disconnecting cancels the switch.",
+          }),
+        ),
+        HttpApiEndpoint.delete("organizationCancel", KiloGatewayPaths.organization, {
+          query: { ...WorkspaceRoutingQueryFields, scope: Scope, attemptID: Schema.optional(Schema.String) },
+          success: described(Schema.Boolean, "Whether a pending organization switch was cancelled"),
+          error: [...OrganizationErrors],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "kilo.organization.cancel",
+            summary: "Cancel a Kilo policy organization switch",
+            description: "Cancel the pending policy organization switch, or only attemptID when given.",
           }),
         ),
         HttpApiEndpoint.get("cloudSessions", KiloGatewayPaths.cloudSessions, {
@@ -374,7 +414,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
             gitUrl: Schema.optional(Schema.String),
           },
           success: described(CloudSessions, "Cloud sessions list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, ...CloudSessionReadErrors],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloudSessions",
@@ -386,7 +426,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           params: { id: Schema.String },
           query: WorkspaceRoutingQuery,
           success: described(CloudSessionData, "Cloud session data"),
-          error: [HttpApiError.Unauthorized, HttpApiError.NotFound],
+          error: [HttpApiError.BadRequest, ...CloudSessionReadErrors],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloud.session.get",
@@ -398,7 +438,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: CloudSessionImportBody,
           success: described(CloudSessionData.fields.info, "Imported session info"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, HttpApiError.NotFound, CloudSessionImportError],
+          error: [HttpApiError.BadRequest, CloudSessionImportError, ...CloudSessionReadErrors],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloud.session.import",

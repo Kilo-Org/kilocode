@@ -13,14 +13,16 @@ MCP servers add to your context, so be careful with which ones you enable. Certa
 
 ## Configuration Location
 
-The CLI accepts several config filenames. The recommended file is `kilo.json`:
+The CLI creates and reads `kilo.jsonc` by default. It also supports these config files and locations:
 
-| Scope | Recommended Path | Also supported |
+| Scope | Locations | Supported files |
 |---|---|---|
-| **Global** | `~/.config/kilo/kilo.json` | `kilo.jsonc`, `config.json` |
-| **Project** | `./kilo.json` or `./.kilo/kilo.json` | `kilo.jsonc` |
+| **Global** | `~/.config/kilo/`, `~/.kilo/`, and legacy `~/.kilocode/` | `kilo.jsonc` (default), `kilo.json`, `opencode.jsonc`, `opencode.json`, `config.json` |
+| **Project** | Project root, `.kilo/`, and legacy `.kilocode/` | `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` |
 
-Project-level configuration takes precedence over global settings.
+`config.json` is only read from `~/.config/kilo/`; it is not loaded from `~/.kilo/` or `~/.kilocode/`.
+
+Config files are merged, with project-level configuration taking precedence over global settings.
 
 ## Configuration Format
 
@@ -69,7 +71,7 @@ Local MCP servers run on your machine and communicate via standard input/output.
 | `command` | Array | Yes | Command and arguments to run the MCP server. |
 | `environment` | Object | No | Environment variables to set when running the server. |
 | `enabled` | Boolean | No | Enable or disable the MCP server on startup. |
-| `timeout` | Number | No | Timeout in ms for fetching tools from the MCP server. Default: 5000. |
+| `timeout` | Number | No | Timeout in ms for fetching tools from the MCP server. Default: 30000. |
 
 ### Remote Servers
 
@@ -98,7 +100,7 @@ Remote MCP servers are accessed over HTTP/HTTPS. Set `type` to `"remote"`.
 | `url` | String | Yes | URL of the remote MCP server. |
 | `enabled` | Boolean | No | Enable or disable the MCP server on startup. |
 | `headers` | Object | No | HTTP headers to send with requests. |
-| `timeout` | Number | No | Timeout in ms for fetching tools from the MCP server. Default: 5000. |
+| `timeout` | Number | No | Timeout in ms for fetching tools from the MCP server. Default: 30000. |
 
 ## Managing MCP Servers
 
@@ -109,6 +111,8 @@ You can manage MCP servers from the CLI:
 | `kilo mcp list` | List all configured MCP servers |
 | `kilo mcp add` | Add an MCP server |
 | `kilo mcp auth` | Authenticate with an MCP server |
+| `kilo mcp logout [name]` | Remove OAuth credentials for an MCP server |
+| `kilo mcp debug <name>` | Debug OAuth connection for an MCP server |
 
 Inside the interactive TUI, use the `/mcps` slash command to toggle MCP servers on or off.
 

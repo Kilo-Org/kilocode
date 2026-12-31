@@ -13,7 +13,7 @@ Prompt engineering is the art of crafting effective instructions for AI models l
   - **Bad:** Fix the code.
   - **Good:** Fix the bug in the `calculateTotal` function that causes it to return incorrect results.
 
-- **Provide Context:** Use [Context Mentions](/docs/code-with-ai/agents/context-mentions) to refer to specific files, folders, or problems.
+- **Provide Context:** Use [Context Mentions](/docs/code-with-ai/agents/context-mentions) to refer to specific files, terminal output, git changes, or past chats.
   - **Good:** `@/src/utils.ts` Refactor the `calculateTotal` function to use async/await.
 
 - **Break Down Tasks:** Divide complex tasks into smaller, well-defined steps.
@@ -37,8 +37,8 @@ It's often helpful to guide Kilo Code through a "think-then-do" process:
 
 You can provide custom instructions to further tailor Kilo Code's behavior. There are two types of custom instructions:
 
-- **Global Custom Instructions:** Apply to all modes.
-- **Mode-Specific Custom Instructions:** Apply only to a specific mode (e.g., Code, Architect, Ask, Debug, or a custom mode).
+- **Instruction Files:** Project and global instruction files such as `AGENTS.md` that apply to every session.
+- **Per-Agent Prompts:** Prompts configured for a specific agent (e.g., Code, Plan, Ask, Debug, or a custom agent).
 
 Custom instructions are added to the system prompt, providing persistent guidance to the AI model. You can use these to:
 
@@ -54,7 +54,7 @@ See the [Custom Instructions](/docs/customize/custom-instructions) section for m
 If your request is ambiguous or lacks sufficient detail, Kilo Code might:
 
 - **Make Assumptions:** It might proceed based on its best guess, which may not be what you intended.
-- **Ask Follow-Up Questions:** It might use the `ask_followup_question` tool to clarify your request.
+- **Ask Follow-Up Questions:** It might use the `question` tool to clarify your request.
 
 It's generally better to provide clear and specific instructions from the start to avoid unnecessary back-and-forth.
 
@@ -87,7 +87,7 @@ If Kilo Code doesn't produce the desired results, you can provide feedback by:
 
 **Good Prompt:**
 
-> `@problems` Address all errors and warnings in the current file.
+> `@git-changes` Address all errors and warnings in the current changes.
 
 **Bad Prompt:**
 

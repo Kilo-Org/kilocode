@@ -1,6 +1,9 @@
 package ai.kilocode.client.agentManager.worktree
+import ai.kilocode.client.ui.list.section
 
 import ai.kilocode.client.util.edtWait
+import ai.kilocode.client.agentManager.WorkspaceSessionListToggle
+import ai.kilocode.client.agentManager.WorkspaceSessionRow
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
@@ -33,9 +36,9 @@ import ai.kilocode.client.vfs.KiloVirtualFile
 import ai.kilocode.client.vfs.KiloVirtualFileSystem
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.list.ActiveList
-import ai.kilocode.client.ui.list.ActiveListItem
+import ai.kilocode.client.ui.active.ActiveItem
 import ai.kilocode.client.ui.list.activeListSectionTitle
-import ai.kilocode.client.ui.list.activeListToolWindowBackground
+import ai.kilocode.client.ui.active.activeToolWindowBackground
 import ai.kilocode.rpc.KiloWorktreeRpcApi
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
@@ -115,12 +118,14 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         sessions = KiloSessionService(project, coroutines.scope, rpc)
         controller = WorktreeSessionListController(sessions, DIR, coroutines.scope)
         manager = FakeManager()
+        edt { service<PendingWorktreePrompt>().loadState(PendingWorktreePrompt.State()) }
         // Most tests inspect the session list, so the shared panel starts from a stored "visible".
         panel = view(stored = true)
     }
 
     override fun tearDown() {
         try {
+            edt { service<PendingWorktreePrompt>().loadState(PendingWorktreePrompt.State()) }
             TestDialogManager.setTestDialog(TestDialog.DEFAULT)
             coroutines.close(::pump)
         } finally {
@@ -144,6 +149,20 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
             load = load,
             save = { saves += it },
         )
+    }
+
+    fun `test showing a panel retries startup that began while hidden`() {
+        edt { service<PendingWorktreePrompt>().put(DIR, DIR, PendingPrompt("initial prompt")) }
+        val view = view()
+        edt {
+            assertEquals(1, manager.starts)
+            val shown = WorktreeSessionEditorPanel::class.java.getDeclaredMethod("onShown").apply { isAccessible = true }
+            shown.invoke(view)
+        }
+        edt {
+            assertEquals(1, manager.starts)
+            assertEquals(1, manager.retries)
+        }
     }
 
     fun `test panel builds splitter toolbar list and right component`() {
@@ -173,15 +192,15 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         val toolbarPanel = edt { toolbar.parent as JComponent }
         val header = edt { UIUtil.findComponentOfType(panel, WorktreePrHeaderView::class.java)!!.parent as JComponent }
 
-        assertEquals(activeListToolWindowBackground(), edt { panel.background })
+        assertEquals(activeToolWindowBackground(), edt { panel.background })
         assertNull(edt { panel.border })
-        assertEquals(activeListToolWindowBackground(), edt { list.background })
-        assertEquals(activeListToolWindowBackground(), edt { scroll.background })
-        assertEquals(activeListToolWindowBackground(), edt { scroll.viewport.background })
-        assertEquals(activeListToolWindowBackground(), edt { (scroll.viewport.view as JComponent).background })
+        assertEquals(activeToolWindowBackground(), edt { list.background })
+        assertEquals(activeToolWindowBackground(), edt { scroll.background })
+        assertEquals(activeToolWindowBackground(), edt { scroll.viewport.background })
+        assertEquals(activeToolWindowBackground(), edt { (scroll.viewport.view as JComponent).background })
         assertFalse(edt { toolbar.isOpaque })
-        assertEquals(activeListToolWindowBackground(), edt { toolbarPanel.background })
-        assertEquals(activeListToolWindowBackground(), edt { header.background })
+        assertEquals(activeToolWindowBackground(), edt { toolbarPanel.background })
+        assertEquals(activeToolWindowBackground(), edt { header.background })
         assertEquals(0, edt { scroll.border.getBorderInsets(scroll).left })
         assertEquals(0, edt { scroll.viewportBorder.getBorderInsets(scroll).left })
         assertTrue(edt { toolbarPanel.border.getBorderInsets(toolbarPanel).right > 0 })
@@ -527,8 +546,8 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         edt { manager.onListChanged?.invoke() }
 
         val list = edt { UIUtil.findComponentOfType(panel, JBList::class.java)!! }
-        assertEquals("New session", edt { (list.model.getElementAt(0) as ActiveListItem).title })
-        assertEquals("new", edt { (list.selectedValue as ActiveListItem).key })
+        assertEquals("New session", edt { (list.model.getElementAt(0) as ActiveItem).title })
+        assertEquals("new", edt { (list.selectedValue as ActiveItem).key })
     }
 
     fun `test session row title uses regular font`() {
@@ -538,8 +557,8 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
 
         val style = edt {
             @Suppress("UNCHECKED_CAST")
-            val list = UIUtil.findComponentOfType(panel, JBList::class.java)!! as JBList<ActiveListItem>
-            val row = list.model.getElementAt(0) as ActiveListItem
+            val list = UIUtil.findComponentOfType(panel, JBList::class.java)!! as JBList<ActiveItem>
+            val row = list.model.getElementAt(0) as ActiveItem
             val comp = list.cellRenderer.getListCellRendererComponent(list, row, 0, true, true)
             val title = rowTitle(comp)
             val iter = title.iterator()
@@ -561,6 +580,7 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         val row = row("ses_1")
 
         assertEquals("Session ses_1", row.title)
+        assertTrue(row is WorkspaceSessionRow)
         assertNull(row.icon)
         assertNull(row.description)
         assertEquals(KiloBundle.message("session.part.tool.running"), row.badges.single().text)
@@ -1151,12 +1171,12 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
 
     private fun nowSeconds() = System.currentTimeMillis().toDouble() / 1000.0
 
-    private fun rows(): List<ActiveListItem> {
+    private fun rows(): List<ActiveItem> {
         val view = edt { UIUtil.findComponentOfType(panel, JBList::class.java)!! }
-        return edt { (0 until view.model.size).map { view.model.getElementAt(it) as ActiveListItem } }
+        return edt { (0 until view.model.size).map { view.model.getElementAt(it) as ActiveItem } }
     }
 
-    private fun row(key: String): ActiveListItem = rows().single { it.key == key }
+    private fun row(key: String): ActiveItem = rows().single { it.key == key }
 
     private fun flush() = coroutines.drain(::pump)
 
@@ -1175,8 +1195,8 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         return out
     }
 
-    private fun toggle(root: java.awt.Component = panel): WorktreeSessionListToggle =
-        components(root).filterIsInstance<WorktreeSessionListToggle>().single()
+    private fun toggle(root: java.awt.Component = panel): WorkspaceSessionListToggle =
+        components(root).filterIsInstance<WorkspaceSessionListToggle>().single()
 
     /** The row holding the toggle and its separator, left of the toolbar. */
     private fun row(): JPanel = edt { toggle().parent.parent as JPanel }
@@ -1228,6 +1248,8 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         moveHost = { id, dir, surface -> moves += Triple(id, dir, surface) },
     ) {
         var newCount = 0
+        var starts = 0
+        var retries = 0
         var pending = false
         var kinds = emptyMap<String, SessionActivityKind>()
         var live = emptyMap<String, String>()
@@ -1244,6 +1266,14 @@ class WorktreeSessionEditorPanelTest : BasePlatformTestCase() {
         var baseValue = false
 
         override fun base(): Boolean = baseValue
+
+        override fun start() {
+            starts++
+        }
+
+        override fun retryStartIfNeeded() {
+            retries++
+        }
 
         override fun hasPendingNew(): Boolean = pending
 

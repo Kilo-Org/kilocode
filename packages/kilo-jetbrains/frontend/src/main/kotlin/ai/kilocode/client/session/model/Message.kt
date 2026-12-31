@@ -1,6 +1,7 @@
 package ai.kilocode.client.session.model
 
 import ai.kilocode.rpc.dto.MessageDto
+import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.PartSourceDto
 import ai.kilocode.rpc.dto.PartTimeDto
 import ai.kilocode.rpc.dto.TodoDto
@@ -14,7 +15,6 @@ data class SessionHeaderSnapshot(
     val context: ContextUsage?,
     val tokens: TokensDto?,
     val timeline: List<TimelineItem>,
-    val todos: TodoSummary,
     val canCompact: Boolean,
 )
 
@@ -34,12 +34,6 @@ data class TimelineItem(
     val active: Boolean,
 )
 
-data class TodoSummary(
-    val total: Int,
-    val completed: Int,
-    val items: List<TodoDto>,
-)
-
 data class ModelLimitItem(
     val context: Long = 0,
     val input: Long? = null,
@@ -49,6 +43,7 @@ data class ModelLimitItem(
 /** A single message with its typed contents. */
 class Message(
     val info: MessageDto,
+    val terminal: ChatEventDto.MessageTerminal? = null,
 ) {
     val parts = LinkedHashMap<String, Content>()
 }
@@ -59,6 +54,8 @@ sealed class Content(val id: String)
 /** Streamed text content from the assistant. */
 class Text(id: String) : Content(id) {
     val content = StringBuilder()
+    /** Set when Kilo composed this prompt, e.g. "Update from main". */
+    var injectedTitle: String? = null
 }
 
 /**
@@ -108,6 +105,9 @@ class Tool(id: String, val name: String, var kind: ToolKind) : Content(id) {
     var time: PartTimeDto? = null
     var todos: List<TodoDto> = emptyList()
     var todoView: TodoViewDto? = null
+
+    val denial: String?
+        get() = error?.takeIf { state == ToolExecState.ERROR && "managedPermission" in metadata && it.isNotBlank() }
 }
 
 data class ToolApproval(

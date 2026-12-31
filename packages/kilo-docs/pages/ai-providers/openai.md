@@ -11,7 +11,7 @@ Kilo Code supports accessing models directly through the official OpenAI API.
 **Website:** [https://openai.com/](https://openai.com/)
 
 {% callout type="tip" %}
-**Want to use your ChatGPT subscription instead?** Connect **OpenAI (ChatGPT subscription)** on Kilo's BYOK page, or sign in to OpenAI directly in VS Code or the CLI. These are separate from the API-key setup below. See [ChatGPT subscription setup](/docs/ai-providers/openai-chatgpt-plus-pro) for supported usage, limits, and billing details.
+**Want to use your ChatGPT subscription instead?** On Kilo's BYOK page, find **Your ChatGPT subscription** and choose **Sign in with ChatGPT**, or sign in to OpenAI directly in VS Code or the CLI. These are separate from the API-key setup below. See [ChatGPT subscription setup](/docs/ai-providers/openai-chatgpt-plus-pro) for supported usage, limits, and billing details.
 {% /callout %}
 
 An OpenAI API key uses your OpenAI Platform billing account, not your ChatGPT subscription. Signing in to Kilo with ChatGPT also does not automatically connect your subscription for model usage.
@@ -30,7 +30,7 @@ An OpenAI API key uses your OpenAI Platform billing account, not your ChatGPT su
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add OpenAI and enter your API key.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -68,5 +68,6 @@ Then set your default model:
 
 ## Tips and Notes
 
+- **ChatGPT/Codex sign-in:** OpenAI limits how much instruction text you can send through the direct ChatGPT/Codex connection. If you see `Invalid 'instructions': string too long`, see [how to reduce instructions from custom agents, rules, and MCP servers](/docs/ai-providers/openai-chatgpt-plus-pro#troubleshooting).
 - **Pricing:** Refer to the [OpenAI Pricing](https://openai.com/pricing) page for details on model costs.
 - **Azure OpenAI Service:** Use Kilo Code's native `azure` provider for Azure OpenAI, especially GPT-5 deployments. Do not configure Azure GPT-5 through a generic [OpenAI-compatible](/docs/ai-providers/openai-compatible) custom provider.

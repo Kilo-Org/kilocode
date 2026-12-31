@@ -339,6 +339,46 @@ class KiloConnectionServiceTest {
     }
 
     @Test
+    fun `restart does not schedule a reconnect from a cancelled health poll`() = runBlocking {
+        val reconnects = AtomicInteger(0)
+        val polls = AtomicInteger(0)
+        val svc = KiloConnectionService(scope, fake, { reconnects.incrementAndGet() }, log, 30_000L, healthPollIntervalMs = 50)
+        svc.onScheduleReconnect = { reconnects.incrementAndGet() }
+        svc.onHealthPollFinished = { retired -> if (retired) polls.incrementAndGet() }
+        svc.connect()
+        mock.awaitSseConnection()
+        withTimeout(5_000) {
+            svc.state.first { it is ConnectionState.Connected }
+        }
+
+        // Hold the next health response so the poll is in flight when teardown cancels it.
+        val gate = CountDownLatch(1)
+        mock.healthGate = gate
+        val before = mock.requestCount("/global/health")
+        assertTrue(mock.awaitRequestCount("/global/health", before + 1, 5_000))
+        val connections = mock.sseConnectionCount
+        val pollsBefore = polls.get()
+        svc.afterClientsClosed = {
+            runBlocking {
+                withTimeout(5_000) {
+                    while (polls.get() <= pollsBefore) kotlinx.coroutines.delay(5)
+                }
+            }
+        }
+
+        svc.restart()
+        gate.countDown()
+
+        assertTrue(mock.awaitSseConnections(connections + 1))
+        withTimeout(10_000) {
+            svc.state.first { it is ConnectionState.Connected }
+        }
+        assertEquals(0, reconnects.get())
+        assertIs<ConnectionState.Connected>(svc.state.value)
+        Unit
+    }
+
+    @Test
     fun `health check failure triggers reconnect`() = runBlocking {
         // Start healthy then switch to failing health
         val svc = KiloConnectionService(scope, fake, {}, log)

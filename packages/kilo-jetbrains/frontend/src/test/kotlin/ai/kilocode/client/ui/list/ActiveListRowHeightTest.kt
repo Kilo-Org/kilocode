@@ -1,5 +1,9 @@
 package ai.kilocode.client.ui.list
 
+import ai.kilocode.client.ui.active.ActiveItem
+import ai.kilocode.client.ui.active.ActiveConfig
+import ai.kilocode.client.ui.active.ActiveRowHeight
+import ai.kilocode.client.ui.active.ActiveBadge
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.util.edtWait
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -8,9 +12,12 @@ import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.EmptyIcon
 import com.intellij.util.ui.UIUtil
+import java.awt.Point
+import java.awt.Rectangle
 import java.awt.event.ComponentEvent
 import javax.swing.Icon
 import javax.swing.JPanel
+import javax.swing.JViewport
 
 /**
  * Row height is remeasured from a snapshot of the rows, and a sectioned list also relayouts whenever
@@ -60,22 +67,22 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
         return view
     }
 
-    private fun rows(vararg keys: String, glyph: Icon): List<ActiveListItem> = keys.map { Row(it, glyph) }
+    private fun rows(vararg keys: String, glyph: Icon): List<ActiveItem> = keys.map { Row(it, glyph) }
 
     /**
      * A row shaped like the worktree list's: equality ignores the click handlers, and the badge getter
      * builds a fresh lambda on every read.
      */
-    private inner class Row(override val key: String, private val glyph: Icon) : ActiveListItem {
+    private inner class Row(override val key: String, private val glyph: Icon) : ActiveSection {
         override val title get() = key
         override val search get() = key
         override val section get() = "Section"
-        override val badges: List<ActiveListBadge>
+        override val badges: List<ActiveBadge>
             get() {
                 reads++
                 // The handler captures state, so every read allocates a lambda the previous one cannot
                 // be equal to — exactly what a badge that opens its own PR url does.
-                return listOf(ActiveListBadge("", id = "pr-checks", icon = glyph, action = { clicks++ }))
+                return listOf(ActiveBadge("", id = "pr-checks", icon = glyph, action = { clicks++ }))
             }
 
         override fun equals(other: Any?): Boolean {
@@ -86,11 +93,29 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
         override fun hashCode() = 31 * key.hashCode() + glyph.hashCode()
     }
 
-    // --- ActiveListConfig.wrapDescription ---
+    fun `test ordinary rows discard placeholder preferred dimensions`() {
+        val row = wrapRow("Description")
+        val model = CollectionListModel<ActiveItem>(listOf(row))
+        val list = JBList(model).apply { setSize(400, 200) }
+        val renderer = ActiveListRenderer(model, ActiveConfig.Preferred)
+        val expected = renderer.getListCellRendererComponent(list, row, 0, false, false).preferredSize
+        assertTrue(expected.height > 0)
+        val gap = ActiveGap(row, expected.height * 3)
+        assertEquals(
+            gap.height,
+            renderer.getListCellRendererComponent(list, gap, 0, false, false).preferredSize.height,
+        )
+
+        val stamp = renderer.getListCellRendererComponent(list, row, 0, false, false)
+
+        assertEquals(expected, stamp.preferredSize)
+    }
+
+    // --- ActiveConfig.wrapDescription ---
 
     fun `test wrapDescription is opt-in - default config keeps a single-line description at any width`() {
-        val renderer = ActiveListRenderer(CollectionListModel(), ActiveListConfig.Preferred)
-        val list = JBList<ActiveListItem>()
+        val renderer = ActiveListRenderer(CollectionListModel(), ActiveConfig.Preferred)
+        val list = JBList<ActiveItem>()
         val row = wrapRow("word ".repeat(40).trim())
 
         list.setSize(600, 200)
@@ -104,8 +129,8 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
     }
 
     fun `test wrapDescription grows row height as the list narrows, without growing preferred width`() {
-        val renderer = ActiveListRenderer(CollectionListModel(), ActiveListConfig(height = ActiveListRowHeight.PREFERRED, wrapDescription = true))
-        val list = JBList<ActiveListItem>()
+        val renderer = ActiveListRenderer(CollectionListModel(), ActiveConfig(height = ActiveRowHeight.PREFERRED, wrapDescription = true))
+        val list = JBList<ActiveItem>()
         val row = wrapRow("word ".repeat(40).trim())
 
         list.setSize(600, 200)
@@ -123,8 +148,8 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
     }
 
     fun `test wrapDescription preserves explicit line breaks in the underlying text component`() {
-        val renderer = ActiveListRenderer(CollectionListModel(), ActiveListConfig(height = ActiveListRowHeight.PREFERRED, wrapDescription = true))
-        val list = JBList<ActiveListItem>()
+        val renderer = ActiveListRenderer(CollectionListModel(), ActiveConfig(height = ActiveRowHeight.PREFERRED, wrapDescription = true))
+        val list = JBList<ActiveItem>()
         list.setSize(400, 200)
         val row = wrapRow("first line\nsecond line")
 
@@ -135,8 +160,8 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
     }
 
     fun `test wrapDescription body color matches the row regardless of selection`() {
-        val renderer = ActiveListRenderer(CollectionListModel(), ActiveListConfig(height = ActiveListRowHeight.PREFERRED, wrapDescription = true))
-        val list = JBList<ActiveListItem>()
+        val renderer = ActiveListRenderer(CollectionListModel(), ActiveConfig(height = ActiveRowHeight.PREFERRED, wrapDescription = true))
+        val list = JBList<ActiveItem>()
         list.setSize(400, 200)
         val row = wrapRow("body text")
 
@@ -153,9 +178,33 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
         assertEquals(UiStyle.Colors.weak(), selected.foreground)
     }
 
+    fun `test wrapDescription renderer text never scrolls its ancestor viewport`() {
+        val renderer = ActiveListRenderer(CollectionListModel(), ActiveConfig(height = ActiveRowHeight.PREFERRED, wrapDescription = true))
+        val list = JBList<ActiveItem>()
+        list.setSize(400, 200)
+        val comp = renderer.getListCellRendererComponent(list, wrapRow("body"), 0, false, false)
+        val area = UIUtil.findComponentOfType(comp, JBTextArea::class.java) ?: error("expected a wrapping text area")
+        val content = JPanel(null).apply {
+            add(area)
+            area.bounds = Rectangle(0, 100, 100, 30)
+        }
+        val port = JViewport()
+        port.setView(content)
+        port.setSize(200, 100)
+        content.setSize(200, 1000)
+        port.setViewSize(content.size)
+        port.viewPosition = Point(0, 500)
+
+        // A paint-only renderer's caret visibility pass calls scrollRectToVisible with stale cell
+        // bounds; letting it through would drag the owning list to whatever row last repainted.
+        area.scrollRectToVisible(Rectangle(0, 0, 1, 1))
+
+        assertEquals("renderer text must not move the list viewport", 500, port.viewPosition.y)
+    }
+
     fun `test wrapDescription remeasures cached preferred heights when the list narrows`() {
         edtWait {
-            val view = ActiveListView("", ActiveListConfig(height = ActiveListRowHeight.PREFERRED, wrapDescription = true)) { _, _ -> }
+            val view = ActiveListView("", ActiveConfig(height = ActiveRowHeight.PREFERRED, wrapDescription = true)) { _, _ -> }
             val pane = JPanel()
             pane.add(view)
             pane.setSize(600, 400)
@@ -178,7 +227,7 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
 
     fun `test resize leaves non-wrapping cell measurements unchanged`() {
         edtWait {
-            val view = ActiveListView("", ActiveListConfig.Equal) { _, _ -> }
+            val view = ActiveListView("", ActiveConfig.Equal) { _, _ -> }
             view.list.setSize(600, 400)
             view.update(listOf(wrapRow("Description")))
             view.list.fixedCellHeight = 777
@@ -190,7 +239,7 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
         }
     }
 
-    private fun wrapRow(description: String): ActiveListItem = object : ActiveListItem {
+    private fun wrapRow(description: String): ActiveItem = object : ActiveItem {
         override val key = "row"
         override val title = "Title"
         override val description = description

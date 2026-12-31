@@ -10,11 +10,13 @@ import { Locale } from "../../util/locale"
 import { useTerminalDimensions } from "@opentui/solid"
 import { useCommandShortcut, useOpencodeKeymap } from "../../keymap"
 import { useSubagentKeys } from "../../kilocode/subagent-keys" // kilocode_change
+import { useSessionDollars } from "../../kilocode/session-visibility" // kilocode_change
 
 export function SubagentFooter() {
   const route = useRouteData("session")
   const sync = useSync()
   const local = useLocal() // kilocode_change
+  const dollars = useSessionDollars() // kilocode_change
   const messages = createMemo(() => sync.data.message[route.sessionID] ?? [])
   const session = createMemo(() => sync.session.get(route.sessionID))
 
@@ -59,7 +61,7 @@ export function SubagentFooter() {
 
     const model = sync.data.provider.find((item) => item.id === last.providerID)?.models[last.modelID]
     const pct = model?.limit.context ? `${Math.round((tokens / model.limit.context) * 100)}%` : undefined
-    const cost = session()?.cost ?? 0
+    const cost = dollars(route.sessionID) ? session()?.cost : undefined // kilocode_change
 
     const money = new Intl.NumberFormat("en-US", {
       style: "currency",
@@ -68,7 +70,7 @@ export function SubagentFooter() {
 
     return {
       context: pct ? `${Locale.number(tokens)} (${pct})` : Locale.number(tokens),
-      cost: cost > 0 ? money.format(cost) : undefined,
+      cost: cost !== undefined && cost > 0 ? money.format(cost) : undefined, // kilocode_change
     }
   })
 

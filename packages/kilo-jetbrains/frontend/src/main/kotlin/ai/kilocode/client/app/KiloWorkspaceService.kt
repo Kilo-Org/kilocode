@@ -162,21 +162,25 @@ class KiloWorkspaceService internal constructor(
         }
     }
 
+    suspend fun reloadCoreSettings(directory: String): CoreReloadResult = try {
+        if (call { reloadCoreSettings(directory) }) CoreReloadResult.SUCCESS else CoreReloadResult.BUSY
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        LOG.warn("Core settings reload failed for directory=$directory", e)
+        CoreReloadResult.FAILED
+    }
+
     fun reloadCoreSettings(directory: String, done: (CoreReloadResult) -> Unit = {}): Job = cs.launch {
-        val result = try {
-            if (call { reloadCoreSettings(directory) }) CoreReloadResult.SUCCESS else CoreReloadResult.BUSY
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            LOG.warn("Core settings reload failed for directory=$directory", e)
-            CoreReloadResult.FAILED
-        }
+        val result = reloadCoreSettings(directory)
         edt { done(result) }
     }
 
     suspend fun models(directory: String): ModelsWorkspaceDto {
         return try {
             call { this.models(directory) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LOG.warn("models settings lookup failed for directory=$directory", e)
             ModelsWorkspaceDto(errors = listOf(LoadErrorDto(resource = "models", detail = e.message)))

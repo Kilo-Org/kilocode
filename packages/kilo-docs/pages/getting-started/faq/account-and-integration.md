@@ -36,15 +36,15 @@ You are signed out when deletion starts and receive an email when it completes. 
 
 You may need to unlink your GitHub account.
 
-This process involves removing the **Kilo Connect** application from your GitHub account settings.
+This process involves removing the **Kilo GitHub App** (bot account `kilo-code-bot`) from your GitHub account settings.
 
 #### Answer
 
 To unlink your GitHub account, follow these steps:
 
 1. Go to your GitHub account and navigate to **Settings → Applications → Installed GitHub Apps** or visit [https://github.com/settings/installations](https://github.com/settings/installations)
-2. Find **Kilo Connect** in the list of installed applications
-3. Click **Configure** next to Kilo Connect
+2. Find **Kilo GitHub App** in the list of installed applications
+3. Click **Configure** next to Kilo GitHub App
 4. From the configuration page, you can either:
    - **Uninstall** the integration completely, or
    - **Edit** which repositories are connected

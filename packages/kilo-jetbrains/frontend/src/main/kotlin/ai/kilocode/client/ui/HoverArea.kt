@@ -9,9 +9,9 @@ import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Graphics
-import java.awt.Graphics2D
-import java.awt.RenderingHints
 import java.awt.event.ActionEvent
+import java.awt.event.ContainerAdapter
+import java.awt.event.ContainerEvent
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.KeyEvent
@@ -44,6 +44,7 @@ import javax.swing.SwingUtilities
  */
 internal class HoverArea @RequiresEdt constructor(val content: Component) : JPanel(BorderLayout()) {
     private var over = false
+    private val watched = linkedSetOf<Component>()
 
     /** Null leaves the area inert: no pill, no hand cursor, and no focus stop for the keyboard. */
     var action: (() -> Unit)? = null
@@ -71,6 +72,14 @@ internal class HoverArea @RequiresEdt constructor(val content: Component) : JPan
         }
     }
 
+    private val nested = object : ContainerAdapter() {
+        @RequiresEdt
+        override fun componentAdded(event: ContainerEvent) = watch(event.child)
+
+        @RequiresEdt
+        override fun componentRemoved(event: ContainerEvent) = unwatch(event.child)
+    }
+
     private val activation = object : AbstractAction() {
         @RequiresEdt
         override fun actionPerformed(event: ActionEvent) {
@@ -81,10 +90,7 @@ internal class HoverArea @RequiresEdt constructor(val content: Component) : JPan
     init {
         isOpaque = false
         add(content, BorderLayout.CENTER)
-        visit(this) {
-            it.isFocusable = false
-            it.addMouseListener(listener)
-        }
+        watch(this)
         getInputMap(WHEN_FOCUSED).apply {
             put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), ACTIVATE)
             put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), ACTIVATE)
@@ -140,6 +146,29 @@ internal class HoverArea @RequiresEdt constructor(val content: Component) : JPan
     }
 
     @RequiresEdt
+    private fun watch(component: Component) {
+        if (!watched.add(component)) return
+        component.isFocusable = false
+        component.addMouseListener(listener)
+        if (component is Container) {
+            component.addContainerListener(nested)
+            component.components.forEach(::watch)
+        }
+        sync()
+    }
+
+    @RequiresEdt
+    private fun unwatch(component: Component) {
+        if (!watched.remove(component)) return
+        component.removeMouseListener(listener)
+        component.cursor = Cursor.getDefaultCursor()
+        if (component is Container) {
+            component.removeContainerListener(nested)
+            component.components.forEach(::unwatch)
+        }
+    }
+
+    @RequiresEdt
     private fun live(): Boolean = action != null && isEnabled && isVisible
 
     @RequiresEdt
@@ -160,15 +189,7 @@ internal class HoverArea @RequiresEdt constructor(val content: Component) : JPan
     override fun paintComponent(g: Graphics) {
         super.paintComponent(g)
         if (!live() || (!over && !hasFocus())) return
-        val canvas = g.create() as Graphics2D
-        try {
-            canvas.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            canvas.color = UiStyle.Colors.actionHoverBackground()
-            val arc = JBUI.scale(JBUI.getInt("Button.arc", 6))
-            canvas.fillRoundRect(0, 0, width, height, arc, arc)
-        } finally {
-            canvas.dispose()
-        }
+        paintActionHover(g, width, height)
     }
 
     @RequiresEdt

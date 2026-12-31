@@ -8,6 +8,7 @@ import {
   WorkspaceRoutingQuery,
 } from "@/server/routes/instance/httpapi/middleware/workspace-routing"
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
+import { AccountUnavailable } from "@/kilocode/account/wire"
 
 export { IndexingStatusInfo, IndexingStatusState, IndexingWarningInfo } from "@/kilocode/indexing-event"
 
@@ -66,6 +67,7 @@ export const IndexingApi = HttpApi.make("indexing")
         HttpApiEndpoint.get("models", IndexingPaths.models, {
           query: WorkspaceRoutingQuery,
           success: described(KiloEmbeddingModelCatalog, "Kilo embedding model catalog"),
+          error: AccountUnavailable,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "indexing.models",

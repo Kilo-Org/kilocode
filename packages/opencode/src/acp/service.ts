@@ -50,7 +50,7 @@ export const AuthMethodID = "kilo-login" // kilocode_change
 
 export type Error = ACPError.Error
 type ServiceConnection = Pick<AgentSideConnection, "sessionUpdate"> &
-  Partial<Pick<AgentSideConnection, "requestPermission" | "writeTextFile">>
+  Partial<Pick<AgentSideConnection, "requestPermission">> // kilocode_change - Core owns edits
 
 export type Interface = {
   readonly initialize: (input: InitializeRequest) => Effect.Effect<InitializeResponse, Error>
@@ -95,7 +95,7 @@ export function make(input: {
     const started = performance.now()
     // kilocode_change start
     const authMethod: AuthMethod = {
-      description: "Run `kilo auth login` in the terminal",
+      description: "Run `kilo account login` in the terminal",
       name: "Login with Kilo",
       id: AuthMethodID,
     }
@@ -104,8 +104,8 @@ export function make(input: {
     if (params.clientCapabilities?._meta?.["terminal-auth"] === true) {
       authMethod._meta = {
         "terminal-auth": {
-          command: "opencode",
-          args: ["auth", "login"],
+          command: "kilo", // kilocode_change
+          args: ["account", "login"], // kilocode_change
           label: "Kilo Login",
         },
       }

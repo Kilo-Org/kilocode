@@ -5,4 +5,6 @@ export const dict = {
   "server.startupTimeout": "{{seconds}} saniye sonra sunucu başlatma zaman aşımı",
   "remote.connected": "Kilo Remote: Bağlandı",
   "remote.connecting": "Kilo Remote: Bağlanıyor\u2026",
+  "server.movedToV2": "v2'ye geçtiniz, lütfen güncelleyin",
+  "server.movedToV2.restore": "Geri yükleme adımlarını aç",
 } as const

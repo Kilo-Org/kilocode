@@ -215,6 +215,10 @@ export function stripSubProviderPrefix(name: string): string {
   return name.slice(colon + 2)
 }
 
+export function modelAllowedByByokPolicy(model: Pick<EnrichedModel, "providerID">, byokRestricted: boolean): boolean {
+  return !byokRestricted || model.providerID === KILO_GATEWAY_ID
+}
+
 export function buildTriggerLabel(
   resolvedName: string | undefined,
   providerID: string | undefined,

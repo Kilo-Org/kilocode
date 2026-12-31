@@ -54,8 +54,9 @@ export namespace KiloTuiThreadDaemon {
   // Protect TUI-owned HTTP routes from unauthenticated local callers: derive
   // worker credentials once so the spawned worker server and the TUI's SDK
   // clients share the same Basic auth material.
-  export function workerAuth() {
-    const password = Flag.KILO_SERVER_PASSWORD ?? randomUUID()
+  export function workerAuth(requirePassword = false) {
+    const configured = Flag.KILO_SERVER_PASSWORD
+    const password = configured === undefined || (requirePassword && configured === "") ? randomUUID() : configured
     const username = Flag.KILO_SERVER_USERNAME ?? "kilo"
     return {
       env: { KILO_SERVER_USERNAME: username, KILO_SERVER_PASSWORD: password },
@@ -63,8 +64,16 @@ export namespace KiloTuiThreadDaemon {
     }
   }
 
-  export async function attach(input: Input) {
-    const daemon = await DaemonClient.maybe()
+  /** Daemon attachment resolved once, so the caller can validate standalone-only options before
+   *  it creates a worktree and then attach without a second probe. */
+  export type AttachSource = { daemon: DaemonClient.Connection | undefined }
+
+  export async function resolve(): Promise<AttachSource> {
+    return { daemon: await DaemonClient.maybe() }
+  }
+
+  export async function attach(input: Input, source?: AttachSource) {
+    const daemon = source === undefined ? await DaemonClient.maybe() : source.daemon
     if (!daemon) return false
 
     const prompt = await input.input()

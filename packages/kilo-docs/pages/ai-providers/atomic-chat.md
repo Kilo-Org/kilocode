@@ -37,7 +37,7 @@ Otherwise no requests are made to Atomic Chat (suitable for restricted environme
 {% tabs %}
 {% tab label="VSCode" %}
 
-Open **Settings** (gear icon) → **Providers** → **Atomic Chat**. No API key is required for the default local server. Adjust the base URL if Atomic Chat uses a non-default host or port.
+Open **Settings** (gear icon) → **Providers** → **Atomic Chat**. No API key is required for the default local server. The connection dialog does not have a base URL field; if Atomic Chat uses a non-default host or port, configure `provider.atomic-chat.options.baseURL` in your `kilo.jsonc` file as shown in the **CLI** tab.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -72,7 +72,7 @@ Optional auto-detect without a provider block:
 }
 ```
 
-To disable the provider entirely, use `disabled_providers: ["atomic-chat"]` or remove `@kilocode/plugin-atomic-chat` from the `plugin` array in your config.
+To disable the provider entirely, set `disabled_providers: ["atomic-chat"]` in your config. Removing `@kilocode/plugin-atomic-chat` from the `plugin` array does not disable it, because Kilo re-adds the bundled plugin at startup.
 
 {% /tab %}
 {% /tabs %}

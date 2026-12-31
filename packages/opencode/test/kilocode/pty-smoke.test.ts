@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { render } from "../../src/kilocode/cli/cmd/pty-smoke"
 
 const run = (source: string, timeout = 3_000) => render(process.execPath, ["-e", source], timeout)
@@ -19,9 +22,40 @@ describe("rendered PTY smoke", () => {
     await run(editor(delay), 10_000)
   })
 
+  test("isolates rendered child environments with HOME and XDG only", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kilo-pty-smoke-env-"))
+    const dump = join(dir, "env.json")
+    const source = `
+      import { writeFileSync } from "node:fs"
+      import { createCliRenderer, InputRenderable, TextRenderable } from ${JSON.stringify(import.meta.resolve("@opentui/core"))}
+      writeFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env))
+      const renderer = await createCliRenderer({ exitOnCtrlC: false, maxFps: 60 })
+      renderer.root.add(new TextRenderable(renderer, { id: "title", content: "A different startup screen" }))
+      const input = new InputRenderable(renderer, { id: "input", width: 40, placeholder: "Type here" })
+      renderer.root.add(input)
+      setTimeout(() => input.focus(), 0)
+    `
+    try {
+      await run(source, 10_000)
+      const env = JSON.parse(readFileSync(dump, "utf8")) as Record<string, string>
+      expect(env.HOME).toBeTruthy()
+      expect(env.USERPROFILE).toBe(env.HOME)
+      expect(env.APPDATA).toBe(join(env.HOME, "AppData", "Roaming"))
+      expect(env.LOCALAPPDATA).toBe(join(env.HOME, "AppData", "Local"))
+      expect(env.XDG_CONFIG_HOME).toContain(env.HOME)
+      expect(env.XDG_DATA_HOME).toContain(env.HOME)
+      expect(env.KILO_TEST_HOME).toBeUndefined()
+      expect(env.KILO_NO_DAEMON).toBeUndefined()
+      expect(env.KILO_E2E_LLM_URL).toBeUndefined()
+      expect(env.KILO_PURE).toBe("1")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
+
   test("preserves pending input when a redraw takes longer than the retry interval", async () => {
     await run(editor(0, 0.5), 15_000)
-  })
+  }, 20_000)
 
   test.each([
     ["silent process", ""],

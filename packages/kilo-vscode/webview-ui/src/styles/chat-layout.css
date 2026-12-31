@@ -155,6 +155,24 @@
   justify-content: center;
 }
 
+.message-list-content-empty.has-transient-notices {
+  flex-direction: column;
+  gap: 16px;
+}
+
+.chat-transient-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.chat-view .message-list-content-empty .chat-transient-notices {
+  box-sizing: border-box;
+  max-width: var(--chat-readable-width);
+  padding-inline: 12px;
+}
+
 .message-list-empty {
   display: flex;
   flex-direction: column;

@@ -16,13 +16,12 @@ You can configure models separately for different tasks in the VS Code extension
 - **Main model** — the primary model your agent uses for coding tasks, chat, and reasoning. This is what you pick with the model selector, `/models`, or the `model` key in `kilo.jsonc`. See [How to Select and Switch Models](#how-to-select-and-switch-models) for the full precedence order and per-agent config.
   - The main model is also used for todo-list generation, and for context compaction when no compaction model is set.
 - **Small model** — a lightweight model used for session title generation, commit message generation, and prompt enhancement. Configured with the `small_model` key in `kilo.jsonc`, or the **Small Model** field on the **Settings → Models** tab.
-  - If left unset, Kilo resolves it according to the following logic: 
-    1. Find a small/cheap variant on your current provider (e.g. Haiku on Anthropic, Flash on Gemini).
-    2. Fall back to [`kilo-auto/small`](/docs/gateway/models-and-providers#kilo-autosmall) if the Kilo Gateway provider is authenticated in your session.
-    3. Reuse your main model if you're not authenticated to the Kilo Gateway.
+  - If left unset, Kilo resolves it in this order:
+    1. If your current provider is Kilo Gateway (`kilo`), use [`kilo-auto/small`](/docs/gateway/models-and-providers#kilo-autosmall).
+    2. Otherwise, search your current provider for a lightweight model family (for example, Haiku on Anthropic or Flash on Gemini). Azure is skipped because its inferred model deployments are not reliable.
+    3. If no small model matches, reuse your main model. Kilo does not fall back to `kilo-auto/small` on another provider, even when you're signed in to Kilo Gateway.
 - **Subagent model** — the default model for subagents launched by the `task` tool. Configured with the `subagent_model` key in `kilo.jsonc`, or the **Subagent Model** field on the **Settings → Models** tab.
   - If left unset, inherits whichever model the parent agent session is currently using.
-- **Autocomplete model** — the model used for inline code completions as you type. See [Autocomplete: Provider and Model](/docs/code-with-ai/features/autocomplete#provider-and-model) for how to configure it.
 - **Memory model** — the model used for automatic [project memory](/docs/customize/context/memory#use-a-different-model-for-auto-save) saves. Configured with the `memory_model` key in `kilo.jsonc`.
   - If left unset, uses whichever model the session is currently using.
 - **Compaction model** - the model used to summarize context. Set `agent.compaction.model` in `kilo.jsonc`, or choose **Compaction model** under **Settings → Models**. If unset, compaction uses the current session's model. See [Context Condensing](/docs/customize/context/context-condensing#use-a-different-model-for-compaction).
@@ -32,12 +31,15 @@ You can configure models separately for different tasks in the VS Code extension
 If you want to use a private/local inference source, you can:
 
 1. Set your **main model** to a non-`kilo-auto` provider — a local model (Ollama, LM Studio) or a direct BYOK provider key.
-2. Explicitly set **`small_model`** to a model on that same provider. If you leave it unset while signed in to Kilo Gateway, it falls back to [`kilo-auto/small`](/docs/gateway/models-and-providers#kilo-autosmall) rather than reusing your main model.
+2. Explicitly set **`small_model`** to a model on that same provider. If you leave it unset, Kilo stays on your current provider: it searches that provider for a lightweight model and, if none matches, reuses your main model rather than switching to [`kilo-auto/small`](/docs/gateway/models-and-providers#kilo-autosmall). Setting `small_model` lets you choose a specific model on that provider.
 3. Leave **`subagent_model`** unset — it always inherits your main model rather than defaulting to Kilo Gateway, whether or not you're signed in.
-4. For **autocomplete**, switch the provider to a direct Mistral or Inception BYOK key or disable autocomplete.
 
 {% callout type="note" %}
-You can ensure no inference will go through the Kilo Gateway by logging out of the Kilo Gateway in the IDE extension or TUI.
+Logging out of Kilo Gateway does not stop all Kilo Gateway traffic: Kilo Code still loads the anonymous catalog and can use free Kilo Gateway models such as `kilo-auto/free`. To ensure no inference uses Kilo Gateway, disable the `kilo` provider with `"disabled_providers": ["kilo"]` (or restrict `"enabled_providers"`) in `kilo.jsonc`, or disable Kilo Gateway under **Settings → Providers** in VS Code. See [Disabling Built-in Providers](/docs/ai-providers#disabling-built-in-providers).
+{% /callout %}
+
+{% callout type="note" %}
+Local providers and direct BYOK provider keys are client-local credentials and can be restricted by your organization. When an organization policy sets **Disable client BYOK**, local providers, custom providers, and direct provider keys are blocked, and the client fails closed if it cannot verify the active policy. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies). BYOK keys saved on a Kilo account or organization are applied server-side by Kilo Gateway and remain subject to organization model access policies.
 {% /callout %}
 
 ## Check the Live Models List
@@ -66,6 +68,7 @@ While the specifics change constantly, some principles stay consistent:
 {% tab label="CLI" %}
 
 - In the TUI, use the **model picker** (`Ctrl+X m` or `/models`) to switch models.
+- When the selected model supports variants, type `/variants` to open the reasoning effort selector, or press `Ctrl+T` to cycle through model variants.
 - For non-interactive use, pass `--model` flag to `kilo run` (e.g., `kilo run --model claude-sonnet-4-20250514`).
 - Set the global default with the `model` key in `kilo.jsonc`, or configure per-agent models in the `agent` section.
 - **Model precedence:** `--model` flag → Per-agent config → Last used in session → Global config → Recent models → First available.
@@ -105,7 +108,7 @@ One thing that doesn't change: context window size matters for your workflow.
 Check [our provider docs](/docs/ai-providers) for specific context limits on each model.
 
 {% callout type="tip" %}
-**Be thoughtful about Max Tokens settings for thinking models.** Every token you allocate to output takes away from space available to store conversation history. Consider only using high `Max Tokens` / `Max Thinking Tokens` settings with modes like Architect and Debug, and keeping Code mode at 16k max tokens or less.
+**Be thoughtful about output limits for thinking models.** Every token you allocate to output takes away from space available to store conversation history. Use a higher output limit with agents like Plan or Debug where extended reasoning or higher output limits are useful, and keep Code at 16k output tokens or less for everyday implementation. Set a model's output limit with `limit.output` in `kilo.jsonc` (see [Token Limits](/docs/code-with-ai/agents/custom-models#token-limits-limit)), and select reasoning effort with model variants using `/variant`, or `Shift+Tab` in VS Code.
 {% /callout %}
 
 {% callout type="tip" %}
@@ -131,7 +134,7 @@ When an agent delegates work to a subagent (via the `task` tool), the subagent *
 
 This sets the `explore` subagent to always use Haiku regardless of the parent's model. Any subagent without a `model` override uses whatever model the invoking agent is running.
 
-A bare model name without a provider prefix also works — for example `"model": "codestral (latest)"`. Kilo resolves the name against your configured providers and prefers the provider of the parent session when several providers offer a model with the same name. This applies to `agent.<name>.model` and `subagent_model`.
+A bare model name without a provider prefix also works — for example `"model": "mistral-small (latest)"`. Kilo resolves the name against your configured providers and prefers the provider of the parent session when several providers offer a model with the same name. This applies to `agent.<name>.model` and `subagent_model`.
 
 {% /tab %}
 {% tab label="VSCode" %}

@@ -51,12 +51,16 @@ export async function forkSession(
   } catch (error) {
     const err = getErrorMessage(error)
     ctx.postError(`Failed to fork session: ${err}`)
-    TelemetryProxy.capture(TelemetryEventName.AGENT_MANAGER_SESSION_ERROR, {
-      source: PLATFORM,
-      error: err,
-      context: "forkSession",
-      sessionId,
-    })
+    if (directory) {
+      TelemetryProxy.capture(
+        TelemetryEventName.AGENT_MANAGER_SESSION_ERROR,
+        {
+          source: PLATFORM,
+          context: "forkSession",
+        },
+        { directory, sessionID: sessionId },
+      )
+    }
     return null
   }
 

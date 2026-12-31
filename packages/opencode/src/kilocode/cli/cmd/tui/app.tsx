@@ -29,6 +29,7 @@ import type { KiloTitleIcon } from "./title-icon"
 import { Session as SessionApi } from "@/session/session"
 import { useCaffeination } from "./caffeination"
 import { useLinkInteractions } from "@tui/kilocode/link-interactions"
+import { savedAutoApproveMessage } from "@tui/kilocode/policy"
 
 // Re-export so upstream can render the route without importing directly
 export { KiloTerminalTitle } from "./terminal-title"
@@ -297,8 +298,15 @@ export function init() {
         slashAliases: ["autoapprove", "approve-all", "approveall"],
         run: async () => {
           const enabled = isAllowEverything(sync.data.config.permission)
+          if (!enabled) {
+            const blocked = savedAutoApproveMessage(sync.data.permission_policy)
+            if (blocked) {
+              await DialogAlert.show(dialog, "Auto-approve unavailable", blocked)
+              return
+            }
+          }
           const result = await sdk.client.permission.allowEverything({ enable: !enabled })
-          if (result.error) {
+          if (result.data !== true) {
             toast.show({
               variant: "error",
               message: `Failed to ${!enabled ? "enable" : "disable"} auto-approve mode`,
@@ -306,6 +314,10 @@ export function init() {
             return
           }
           dialog.clear()
+          toast.show({
+            variant: "info",
+            message: enabled ? "Saved auto-approve disabled" : "Saved auto-approve enabled",
+          })
         },
       },
     ],

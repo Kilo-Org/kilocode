@@ -4,6 +4,8 @@ import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.client.ui.layout.StackAxis
+import ai.kilocode.rpc.dto.PolicyDto
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.InlineBanner
 import java.awt.BorderLayout
@@ -15,11 +17,12 @@ internal data class SettingsAction(
     val run: (JComponent) -> Unit,
 )
 
-internal enum class SettingsBannerKind { WARNING, ERROR }
+internal enum class SettingsBannerKind { INFO, WARNING, ERROR }
 
 internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
     private val slot = JPanel(BorderLayout())
     private var spec: BannerSpec? = null
+    var onVisibilityChanged: (() -> Unit)? = null
 
     init {
         slot.isOpaque = false
@@ -53,6 +56,16 @@ internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
         )
     }
 
+    @RequiresEdt
+    fun restriction(policy: PolicyDto, text: String?) {
+        val error = policy.problem()
+        when {
+            error != null -> showBanner(error, emptyList(), SettingsBannerKind.ERROR)
+            text != null -> showBanner(text, emptyList(), SettingsBannerKind.INFO)
+            else -> hideBanner()
+        }
+    }
+
     fun hideBanner() {
         if (!slot.isVisible) return
         slot.isVisible = false
@@ -72,11 +85,15 @@ internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
         val visible = slot.isVisible
         val changed = isVisible != visible
         isVisible = visible
+        if (changed) onVisibilityChanged?.invoke()
         if (changed || layout) parent?.revalidate()
         parent?.repaint()
     }
 
+    internal fun bannerKindForTest(): SettingsBannerKind? = spec?.kind
+
     private fun status(kind: SettingsBannerKind) = when (kind) {
+        SettingsBannerKind.INFO -> EditorNotificationPanel.Status.Info
         SettingsBannerKind.WARNING -> EditorNotificationPanel.Status.Warning
         SettingsBannerKind.ERROR -> EditorNotificationPanel.Status.Error
     }
@@ -86,4 +103,12 @@ internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
         val actions: List<String>,
         val kind: SettingsBannerKind,
     )
+}
+
+internal fun PolicyDto.problem(): String? = when {
+    available -> null
+    reason == "unauthorized" -> KiloBundle.message("policy.unauthorized")
+    reason == "update-required" -> KiloBundle.message("policy.updateRequired")
+    reason == "invalid" -> KiloBundle.message("policy.invalid")
+    else -> KiloBundle.message("policy.unavailable")
 }

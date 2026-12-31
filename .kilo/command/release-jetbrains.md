@@ -6,7 +6,7 @@ Release the Kilo JetBrains plugin for version spec: $1 (default to `next rc` if 
 
 This command drives the existing JetBrains release workflows. It must not move, delete, or recreate JetBrains release tags. It must always confirm the resolved version with the user before dispatching the prepare workflow because the prepare workflow creates an immutable `jetbrains/v<version>` tag.
 
-The helper scripts live at `.kilo/skills/release-jetbrains/script/` (kept there, not under `.kilo/command/`, because `script/publish.ts` in CI and the `jetbrains-cli-pin` skill both call them directly).
+The helper scripts live at `.kilo/skills/release-jetbrains/script/` (kept there, not under `.kilo/command/`, because the `jetbrains-pin` job of `publish.yml` in CI and the `jetbrains-cli-pin` skill both call them directly). `set-pin.ts` and `pin-common.ts` import no packages, so CI runs them without installing any.
 
 ## Preconditions
 
@@ -170,25 +170,30 @@ After the user confirms the draft is ready, strip the `<!-- CONTEXT ... -->` blo
 bun .kilo/skills/release-jetbrains/script/update-changelog.ts --version 7.0.1-rc.7 --file /path/to/clean-section.md
 ```
 
-The script updates `packages/kilo-jetbrains/CHANGELOG.md` on `jetbrains/release/v<version>` through the GitHub contents API and commits with:
+The script updates `packages/kilo-jetbrains/CHANGELOG.md` on `jetbrains/release/v<version>` through GitHub's `createCommitOnBranch` API. GitHub signs the resulting commit, and the expected branch head prevents a concurrent update from being overwritten. It commits with:
 
 ```text
 docs(jetbrains): edit changelog for v<version>
 ```
 
-If `update-changelog.ts` fails with `gh: Not Found (HTTP 404)`, verify the release branch and changelog path with:
+If `update-changelog.ts` reports that it could not read the release branch or changelog, verify the branch head and read the path from that exact commit with:
 
 ```bash
-gh api "repos/Kilo-Org/kilocode/contents/packages/kilo-jetbrains/CHANGELOG.md?ref=jetbrains/release/v<version>"
+gh api "repos/Kilo-Org/kilocode/git/ref/heads/jetbrains/release/v<version>" --jq .object.sha
+gh api "repos/Kilo-Org/kilocode/contents/packages/kilo-jetbrains/CHANGELOG.md?ref=<head-sha>"
 ```
 
-Then either fix and retry the helper, or perform the equivalent contents API update using `ref` in the query string.
+Fix the branch or path issue, then retry the helper. Do not fall back to the REST Contents API because its commit would be unsigned.
 
-After the changelog commit succeeds, show the release PR URL again and tell the user that the PR needs manual approval and merge before publishing can continue.
+After the changelog commit succeeds, show the release PR URL again and tell the user that the PR needs approval and merge before publishing can continue (for RC, the same maintainer can approve and merge; for stable, because you authored the changelog commit, another `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member must approve, and that approver may merge, or the dispatcher may merge once the approval is present).
 
 ## Approve And Publish
 
-Ask the user to approve the release changelog and metadata. Before merging or publishing, verify the PR approval and required checks are green:
+Publishing validates PR approval directly on the merged PR: an active `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member must submit an `APPROVED` review on the final PR head commit before merge. Every commit on the PR must be cryptographically verified.
+
+For RC releases, one active `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` approval is enough, and the same maintainer can approve and merge, including the maintainer who dispatched the RC or authored the changelog commit. For stable releases, one independent approval is required: the approver must be distinct from the PR author and human commit authors/committers, and that approver may also merge the PR. A fully bot-authored release PR may be approved and merged by the same active member.
+
+For stable releases, ask another `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member to approve the final PR head commit (changelog and metadata); that approver may also merge it. For RC releases, the same maintainer can approve it. Before merging or publishing, verify the approval and required checks are green:
 
 ```bash
 gh pr view <pr> --json mergeStateStatus,reviewDecision,statusCheckRollup

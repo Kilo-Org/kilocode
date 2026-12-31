@@ -250,7 +250,7 @@ async function compile() {
 
 function cleanEnv(input: NodeJS.ProcessEnv) {
   const env = { ...input, HOME: homedir().trim() }
-  for (const key of ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "KILO_TEST_HOME"]) {
+  for (const key of ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]) {
     const value = env[key]
     if (value !== undefined) env[key] = value.trim()
   }
@@ -394,6 +394,12 @@ async function launch() {
     env.XDG_CONFIG_HOME = join(kilo, "config")
     env.XDG_STATE_HOME = join(kilo, "state")
     env.XDG_CACHE_HOME = join(kilo, "cache")
+    // Some Kilo paths resolve off os.homedir() instead of XDG (the legacy
+    // ~/.kilocode/cli/config.json credential and the macOS managed account
+    // store under ~/Library/Application Support/kilo-uts). Redirect HOME into
+    // the isolated dir so those never read or write the real user's auth.
+    env.HOME = join(kilo, "home")
+    mkdirSync(env.HOME, { recursive: true })
   }
   for (const key of Object.keys(env)) {
     if (key.startsWith("ELECTRON_") || key.startsWith("VSCODE_")) delete env[key]

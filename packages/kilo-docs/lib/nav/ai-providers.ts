@@ -12,6 +12,10 @@ export const AiProvidersNav: NavSection[] = [
     title: "AI Labs",
     links: [
       { href: "/ai-providers/anthropic", children: "Anthropic" },
+      {
+        href: "/ai-providers/claude-linked-billing",
+        children: "Claude linked billing and sign-in",
+      },
       { href: "/ai-providers/openai", children: "OpenAI" },
       {
         href: "/ai-providers/openai-chatgpt-plus-pro",
@@ -31,7 +35,6 @@ export const AiProvidersNav: NavSection[] = [
       { href: "/ai-providers/trustedrouter", children: "TrustedRouter" },
       { href: "/ai-providers/requesty", children: "Requesty" },
       { href: "/ai-providers/daoxe", children: "DaoXE" },
-      { href: "/ai-providers/unbound", children: "Unbound" },
       { href: "/ai-providers/zenmux", children: "ZenMux" },
       {
         href: "/ai-providers/vercel-ai-gateway",
@@ -50,6 +53,7 @@ export const AiProvidersNav: NavSection[] = [
       { href: "/ai-providers/groq", children: "Groq" },
       { href: "/ai-providers/cerebras", children: "Cerebras" },
       { href: "/ai-providers/fireworks", children: "Fireworks AI" },
+      { href: "/ai-providers/gmicloud", children: "GMI Cloud" },
       { href: "/ai-providers/mixlayer", children: "Mixlayer" },
       { href: "/ai-providers/nebius", children: "Nebius Token Factory" },
     ],

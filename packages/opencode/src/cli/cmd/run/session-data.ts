@@ -86,6 +86,7 @@ export type SessionData = {
   visible: Map<string, string>
   end: Set<string>
   echo: Map<string, Set<string>>
+  usage?: { tokens: Tokens | undefined; limit: number | undefined; cost: number } // kilocode_change
 }
 
 export type SessionDataInput = {
@@ -159,6 +160,14 @@ function formatUsage(
 
   return text
 }
+
+// kilocode_change start - format saved message usage only at the local presentation boundary
+export function displayUsage(data: SessionData, dollars: boolean) {
+  if (!data.usage) return undefined
+  const { tokens, limit, cost } = data.usage
+  return formatUsage(tokens, limit, dollars ? cost : undefined) ?? ""
+}
+// kilocode_change end
 
 export function formatError(error: {
   name?: string
@@ -843,11 +852,11 @@ export function reduceSessionData(input: SessionDataInput): SessionDataOutput {
       next = { status: "assistant responding" }
     }
 
-    const usage = formatUsage(
-      info.tokens,
-      input.limits[modelKey(info.providerID, info.modelID)],
-      typeof info.cost === "number" ? info.cost : undefined,
-    )
+    // kilocode_change start - do not put dollars into unscoped live or replay patches
+    const limit = input.limits[modelKey(info.providerID, info.modelID)]
+    const usage = formatUsage(info.tokens, limit, undefined)
+    if (usage || info.cost > 0) data.usage = { tokens: info.tokens, limit, cost: info.cost }
+    // kilocode_change end
     if (usage) {
       next = {
         ...next,

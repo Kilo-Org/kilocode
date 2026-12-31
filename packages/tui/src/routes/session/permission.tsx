@@ -1,6 +1,6 @@
 import { createStore } from "solid-js/store"
 import { dirname } from "node:path"
-import { createMemo, For, Match, Show, Switch } from "solid-js"
+import { createEffect, createMemo, For, Match, Show, Switch } from "solid-js" // kilocode_change
 import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import { useTheme, selectedForeground } from "../../context/theme"
@@ -16,6 +16,7 @@ import { getScrollAcceleration } from "../../util/scroll"
 import { useTuiConfig } from "../../config"
 // kilocode_change start
 import { ConfigProtection } from "@/kilocode/permission/config-paths"
+import { approvalNotice, permissionApproval } from "../../kilocode/policy" // kilocode_change
 import { splitDiffHunks } from "@/kilocode/tui/diff"
 import { normalizeUrls } from "@/kilocode/util/url"
 import { MemoryPermissionRegistry } from "@/kilocode/cli/cmd/tui/routes/session/memory-permission"
@@ -25,6 +26,12 @@ import { KILO_BASE_MODE, useBindings, useCommandShortcut } from "../../keymap"
 import { usePathFormatter } from "../../context/path-format"
 
 type PermissionStage = "permission" | "always" | "reject"
+
+// kilocode_change start - approval choice presets
+const onceOptions = { once: "Allow once", reject: "Reject" }
+const sensitiveOptions = { once: "Allow", reject: "Reject" }
+const localOptions = { once: "Allow once", always: "Allow always", reject: "Reject" }
+// kilocode_change end
 
 function EditBody(props: { request: PermissionRequest }) {
   const themeState = useTheme()
@@ -140,6 +147,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   const sync = useSync()
   const [store, setStore] = createStore({
     stage: "permission" as PermissionStage,
+    selected: "once", // kilocode_change
   })
   const pathFormatter = usePathFormatter()
   // kilocode_change start - interrupt rejects directly, returning to the normal prompt's exit confirmation
@@ -149,6 +157,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
       requestID: props.request.id,
       directory: props.directory,
       workspace: project.workspace.current(),
+      interactive: true,
     })
   }
   // kilocode_change end
@@ -166,6 +175,21 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   })
 
   const { theme } = useTheme()
+
+  // kilocode_change start - approval choices follow Core provenance/capabilities
+  const approvalOptions = createMemo<Record<string, string>>(() => {
+    if (
+      !permissionApproval(props.request).capabilities.always ||
+      props.request.metadata?.[ConfigProtection.DISABLE_ALWAYS_KEY]
+    )
+      return onceOptions
+    if (props.request.metadata?.["skillShell"] || props.request.metadata?.["sandboxEscalation"]) return sensitiveOptions
+    return localOptions
+  })
+  createEffect(() => {
+    if (store.stage === "always" && !("always" in approvalOptions())) setStore("stage", "permission")
+  })
+  // kilocode_change end
 
   return (
     <Switch>
@@ -221,6 +245,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               directory: props.directory,
               message: message || undefined,
               workspace: project.workspace.current(),
+              interactive: true, // kilocode_change - human answered this prompt
             })
           }}
           onCancel={() => {
@@ -504,24 +529,27 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                 </box>
               </Show>
               {/* kilocode_change end */}
+              {/* kilocode_change start - organization approval attribution from Core provenance */}
+              <Show when={approvalNotice(props.request)}>
+                {(notice) => (
+                  <box paddingLeft={4} flexShrink={0}>
+                    <text fg={theme.textMuted}>{notice()}</text>
+                  </box>
+                )}
+              </Show>
+              {/* kilocode_change end */}
             </box>
           )
 
-          // kilocode_change start - skill shell batches are never persisted: only Allow / Reject
-          const options: Record<string, string> =
-            props.request.metadata?.["skillShell"] || props.request.metadata?.["sandboxEscalation"]
-              ? { once: "Allow", reject: "Reject" }
-              : props.request.metadata?.[ConfigProtection.DISABLE_ALWAYS_KEY]
-                ? { once: "Allow once", reject: "Reject" }
-                : { once: "Allow once", always: "Allow always", reject: "Reject" }
-          // kilocode_change end
-
+          // kilocode_change start - protected and persistent-rule-denied requests are never persisted
           const body = (
             <Prompt
               title="Permission required"
               header={header()}
               body={current.body}
-              /* kilocode_change */ options={options}
+              /* kilocode_change */ options={approvalOptions()}
+              /* kilocode_change */ selected={store.selected}
+              /* kilocode_change */ onSelectionChange={(option) => setStore("selected", option)}
               escapeKey="reject"
               onInterrupt={interrupt} // kilocode_change
               fullscreen
@@ -546,6 +574,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               }}
             />
           )
+          // kilocode_change end
 
           return body
         })()}
@@ -646,16 +675,34 @@ function Prompt<const T extends Record<string, string>>(props: {
   escapeKey?: keyof T
   onInterrupt?: () => void // kilocode_change
   fullscreen?: boolean
+  selected?: keyof T // kilocode_change
+  onSelectionChange?: (option: keyof T) => void // kilocode_change
   onSelect: (option: keyof T) => void
 }) {
   const { theme } = useTheme()
   const tuiConfig = useTuiConfig()
   const dimensions = useTerminalDimensions()
-  const keys = Object.keys(props.options) as (keyof T)[]
+  const keys = createMemo(() => Object.keys(props.options) as (keyof T)[]) // kilocode_change
   const [store, setStore] = createStore({
-    selected: keys[0],
+    selected: keys()[0],
     expanded: false,
   })
+  // kilocode_change start - preserve the selected option while it remains available after an approval update
+  const selected = () => {
+    const list = keys()
+    const value = props.selected ?? store.selected
+    return list.includes(value) ? value : list[0]
+  }
+  const choose = (option: keyof T) => {
+    if (props.onSelectionChange) props.onSelectionChange(option)
+    else setStore("selected", option)
+  }
+  createEffect(() => {
+    const list = keys()
+    const value = props.selected ?? store.selected
+    if (!list.includes(value)) choose(list[0])
+  })
+  // kilocode_change end
   const narrow = createMemo(() => dimensions().width < 80)
   const fullscreenHint = useCommandShortcut("permission.prompt.fullscreen")
 
@@ -689,9 +736,10 @@ function Prompt<const T extends Record<string, string>>(props: {
         desc: "Previous permission option",
         group: "Permission",
         cmd: () => {
-          const idx = keys.indexOf(store.selected)
-          const next = keys[(idx - 1 + keys.length) % keys.length]
-          setStore("selected", next)
+          const list = keys()
+          const idx = list.indexOf(selected())
+          const next = list[(idx - 1 + list.length) % list.length]
+          choose(next)
         },
       },
       {
@@ -699,9 +747,10 @@ function Prompt<const T extends Record<string, string>>(props: {
         desc: "Previous permission option",
         group: "Permission",
         cmd: () => {
-          const idx = keys.indexOf(store.selected)
-          const next = keys[(idx - 1 + keys.length) % keys.length]
-          setStore("selected", next)
+          const list = keys()
+          const idx = list.indexOf(selected())
+          const next = list[(idx - 1 + list.length) % list.length]
+          choose(next)
         },
       },
       {
@@ -709,9 +758,10 @@ function Prompt<const T extends Record<string, string>>(props: {
         desc: "Next permission option",
         group: "Permission",
         cmd: () => {
-          const idx = keys.indexOf(store.selected)
-          const next = keys[(idx + 1) % keys.length]
-          setStore("selected", next)
+          const list = keys()
+          const idx = list.indexOf(selected())
+          const next = list[(idx + 1) % list.length]
+          choose(next)
         },
       },
       {
@@ -719,16 +769,17 @@ function Prompt<const T extends Record<string, string>>(props: {
         desc: "Next permission option",
         group: "Permission",
         cmd: () => {
-          const idx = keys.indexOf(store.selected)
-          const next = keys[(idx + 1) % keys.length]
-          setStore("selected", next)
+          const list = keys()
+          const idx = list.indexOf(selected())
+          const next = list[(idx + 1) % list.length]
+          choose(next)
         },
       },
       {
         key: "return",
         desc: "Select permission option",
         group: "Permission",
-        cmd: () => props.onSelect(store.selected),
+        cmd: () => props.onSelect(selected()),
       },
       ...(props.escapeKey
         ? [
@@ -794,19 +845,19 @@ function Prompt<const T extends Record<string, string>>(props: {
         alignItems={narrow() ? "flex-start" : "center"}
       >
         <box flexDirection="row" gap={1} flexShrink={0}>
-          <For each={keys}>
+          <For each={keys()}>
             {(option) => (
               <box
                 paddingLeft={1}
                 paddingRight={1}
-                backgroundColor={option === store.selected ? theme.warning : theme.backgroundMenu}
-                onMouseOver={() => setStore("selected", option)}
+                backgroundColor={option === selected() ? theme.warning : theme.backgroundMenu}
+                onMouseOver={() => choose(option)}
                 onMouseUp={() => {
-                  setStore("selected", option)
+                  choose(option)
                   props.onSelect(option)
                 }}
               >
-                <text fg={option === store.selected ? selectedForeground(theme, theme.warning) : theme.textMuted}>
+                <text fg={option === selected() ? selectedForeground(theme, theme.warning) : theme.textMuted}>
                   {props.options[option]}
                 </text>
               </box>

@@ -12,6 +12,10 @@ export const AutomateNav: NavSection[] = [
         subLinks: [
           { href: "/automate/code-reviews/github", children: "GitHub" },
           { href: "/automate/code-reviews/gitlab", children: "GitLab" },
+          {
+            href: "/automate/code-reviews/bitbucket",
+            children: "Bitbucket",
+          },
         ],
       },
       {
@@ -46,6 +50,10 @@ export const AutomateNav: NavSection[] = [
             children: "Using MCP in Kilo Code",
           },
           { href: "/automate/mcp/using-in-cli", children: "Using MCP in CLI" },
+          {
+            href: "/automate/mcp/kilo-mcp-server",
+            children: "Hosted Kilo MCP Server",
+          },
           { href: "/automate/mcp/what-is-mcp", children: "What is MCP" },
           {
             href: "/automate/mcp/server-transports",
