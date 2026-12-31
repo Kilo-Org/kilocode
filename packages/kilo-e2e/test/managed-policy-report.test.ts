@@ -278,6 +278,8 @@ describe("managed policy report contract", () => {
       "Basic settings",
       "Basic Authentication failed",
       "Basic Settings",
+      "Basic Authentication Failed",
+      "Basic Settings Loaded",
       "task manager loaded",
     ]) {
       expect(() =>
