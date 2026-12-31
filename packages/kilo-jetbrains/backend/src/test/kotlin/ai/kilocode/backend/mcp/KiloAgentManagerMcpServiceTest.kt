@@ -26,7 +26,7 @@ class KiloAgentManagerMcpServiceTest {
         scope.cancel()
     }
 
-    private class Store(var value: Boolean = false) : AgentManagerMcpStore {
+    private class Store(var value: Boolean = true) : AgentManagerMcpStore {
         override fun enabled(): Boolean = value
         override fun setEnabled(value: Boolean) {
             this.value = value
@@ -42,28 +42,32 @@ class KiloAgentManagerMcpServiceTest {
     )
 
     @Test
-    fun `defaults to disabled and starts and stops the loopback server`() = runBlocking {
+    fun `defaults to enabled and starts and stops the loopback server`() = runBlocking {
         val store = Store()
         val service = service(store)
         val initial = service.status()
-        assertFalse(initial.enabled)
+        assertTrue(initial.enabled)
         assertFalse(initial.running)
         assertEquals(null, initial.url)
 
-        val enabled = service.setEnabled(true)
-        assertTrue(store.value)
-        assertTrue(enabled.enabled)
-        assertTrue(enabled.running)
-        assertTrue(enabled.url!!.startsWith("http://127.0.0.1:"))
-        assertTrue(enabled.token!!.isNotBlank())
-        assertTrue(enabled.config!!.contains(enabled.url!!))
-        assertTrue(enabled.config!!.contains(enabled.token!!))
+        val started = service.start()
+        assertTrue(started.enabled)
+        assertTrue(started.running)
+        assertTrue(started.url!!.startsWith("http://127.0.0.1:"))
+        assertTrue(started.token!!.isNotBlank())
+        assertTrue(started.config!!.contains(started.url!!))
+        assertTrue(started.config!!.contains(started.token!!))
 
         val disabled = service.setEnabled(false)
         assertFalse(store.value)
         assertFalse(disabled.enabled)
         assertFalse(disabled.running)
         assertEquals(null, disabled.url)
+
+        val enabled = service.setEnabled(true)
+        assertTrue(store.value)
+        assertTrue(enabled.enabled)
+        assertTrue(enabled.running)
     }
 
     @Test

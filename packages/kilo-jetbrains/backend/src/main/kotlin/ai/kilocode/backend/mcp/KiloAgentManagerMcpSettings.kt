@@ -12,9 +12,9 @@ private const val MCP_ENABLED_KEY = "kilo.agentManager.mcp.enabled"
 internal class PropertiesAgentManagerMcpStore(
     private val properties: () -> PropertiesComponent = { PropertiesComponent.getInstance() },
 ) : AgentManagerMcpStore {
-    override fun enabled(): Boolean = properties().getBoolean(MCP_ENABLED_KEY, false)
+    override fun enabled(): Boolean = properties().getBoolean(MCP_ENABLED_KEY, true)
 
     override fun setEnabled(value: Boolean) {
-        properties().setValue(MCP_ENABLED_KEY, value)
+        properties().setValue(MCP_ENABLED_KEY, value, true)
     }
 }

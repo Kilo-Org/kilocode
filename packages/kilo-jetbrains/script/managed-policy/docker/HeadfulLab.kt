@@ -6,6 +6,7 @@ import ai.kilocode.client.agentManager.AgentManagerPanel
 import ai.kilocode.client.agentManager.SidePanelKeys
 import ai.kilocode.client.agentManager.SidePanelMode
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceEditorKind
+import ai.kilocode.client.app.KiloAgentBehaviorService
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloHostedService
 import ai.kilocode.client.app.KiloSessionService
@@ -413,7 +414,8 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 return emptyMap()
             }
             "mcpStatus" -> return mcpStatus()
-            "mcpAdvStatus" -> return mcpAdvStatus()
+            "coreMcpStatus" -> return coreMcpStatus(value)
+            "mcpSettingStatus" -> return mcpSettingStatus()
             "mcpToggle" -> {
                 toggleMcp()
                 return emptyMap()
@@ -648,6 +650,15 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         )
     }
 
+    private suspend fun coreMcpStatus(directory: String): Map<String, String> {
+        val dir = directory.ifBlank { project.basePath.orEmpty() }
+        val servers = service<KiloAgentBehaviorService>().mcpStatus(dir)
+        return mapOf(
+            "directory" to dir,
+            "servers" to servers.joinToString("\n") { "${it.name}|${it.status}|${it.error.orEmpty()}" },
+        )
+    }
+
     private fun settingsRow(title: String): SettingsRow? {
         val root = settingsRoot() ?: return null
         val all = listOf(root) + find(root)
@@ -656,15 +667,15 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         }
     }
 
-    private fun mcpAdvStatus(): Map<String, String> = edt {
-        val row = settingsRow(KiloBundle.message("settings.advanced.mcp.enabled.title"))
+    private fun mcpSettingStatus(): Map<String, String> = edt {
+        val row = settingsRow(KiloBundle.message("settings.integrations.mcp.enabled.title"))
             ?: error("Agent Manager MCP settings row is missing")
         val toggle = find(row).filterIsInstance<AbstractButton>().firstOrNull {
             it.javaClass.simpleName == "SettingsToggle"
         } ?: error("Agent Manager MCP toggle is missing")
         val link = find(settingsRoot() ?: error("Settings page is missing"))
             .filterIsInstance<ActionLink>()
-            .firstOrNull { it.text == KiloBundle.message("settings.advanced.mcp.config.copy") }
+            .firstOrNull { it.text == KiloBundle.message("settings.integrations.mcp.config.copy") }
         val text = (settingsRoot() ?: error("Settings page is missing")).text()
         mapOf(
             "visible" to row.isShowing.toString(),
@@ -672,13 +683,13 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             "enabled" to toggle.isEnabled.toString(),
             "copyVisible" to (link?.isShowing == true).toString(),
             "copyEnabled" to (link?.isEnabled == true).toString(),
-            "hasSection" to text.contains(KiloBundle.message("settings.advanced.mcp.title")).toString(),
-            "hasDescription" to text.contains("Off by default").toString(),
+            "hasSection" to text.contains(KiloBundle.message("settings.integrations.mcp.title")).toString(),
+            "hasDescription" to text.contains("On by default").toString(),
         )
     }
 
     private fun toggleMcp() = edt {
-        val row = settingsRow(KiloBundle.message("settings.advanced.mcp.enabled.title"))
+        val row = settingsRow(KiloBundle.message("settings.integrations.mcp.enabled.title"))
             ?: error("Agent Manager MCP settings row is missing")
         val toggle = find(row).filterIsInstance<AbstractButton>().firstOrNull {
             it.javaClass.simpleName == "SettingsToggle"
@@ -690,7 +701,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
     private fun clickMcpCopy() = edt {
         val link = find(settingsRoot() ?: error("Settings page is missing"))
             .filterIsInstance<ActionLink>()
-            .firstOrNull { it.text == KiloBundle.message("settings.advanced.mcp.config.copy") }
+            .firstOrNull { it.text == KiloBundle.message("settings.integrations.mcp.config.copy") }
             ?: error("Agent Manager MCP copy link is missing")
         check(link.isEnabled) { "Agent Manager MCP copy link is disabled" }
         link.doClick()
@@ -941,6 +952,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             "autoApproveSettings" -> AutoApprovePage
             "profile" -> ProfilePage
             "about" -> AboutPage
+            "integrations" -> "ai.kilocode.jetbrains.settings.integrations"
             else -> error("unknown page")
         }
         closeSettings()

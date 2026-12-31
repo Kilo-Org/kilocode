@@ -288,7 +288,13 @@ class FakeAppRpcApi : KiloAppRpcApi {
         indexWorktreesSaves.add(value)
     }
 
-    var mcpStatus = AgentManagerMcpStatusDto()
+    var mcpStatus = AgentManagerMcpStatusDto(
+        enabled = true,
+        running = true,
+        url = "http://127.0.0.1:1234/mcp",
+        token = "secret-token",
+        config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+    )
     val mcpSaves = mutableListOf<Boolean>()
     var mcpSaveGate: CompletableDeferred<Unit>? = null
     var mcpSaveError: Exception? = null

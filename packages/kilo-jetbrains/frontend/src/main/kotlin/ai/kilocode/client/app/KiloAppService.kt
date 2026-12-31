@@ -513,6 +513,11 @@ class KiloAppService internal constructor(
         null
     }
 
+    /** Read the MCP status on the app scope so the Integrations page updates when the RPC lands. */
+    fun agentManagerMcpStatusAsync(done: (AgentManagerMcpStatusDto?) -> Unit): Job = cs.launch {
+        done(agentManagerMcpStatus())
+    }
+
     /** Persist the MCP toggle on the app scope so it survives the settings dialog closing on OK. */
     fun setAgentManagerMcpAsync(enabled: Boolean, done: (AgentManagerMcpStatusDto?) -> Unit): Job = cs.launch {
         val result = try {

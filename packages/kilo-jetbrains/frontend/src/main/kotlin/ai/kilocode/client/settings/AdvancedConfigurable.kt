@@ -43,11 +43,6 @@ class AdvancedConfigurable(
             val value = app.indexWorktrees()
             withContext(edt) { panel.refreshIndexWorktrees(value) }
         }
-        val mcpFetch = panel.beginMcpFetch()
-        cs.launch {
-            val status = app.agentManagerMcpStatus()
-            withContext(edt) { panel.refreshMcp(status, mcpFetch) }
-        }
         cs.launch {
             app.state.collect { state ->
                 withContext(edt) { panel.refreshTelemetry(state.config?.telemetry, state.policy) }
@@ -68,29 +63,11 @@ class AdvancedConfigurable(
         val indexWorktreesChanged = value.indexWorktrees != panel.savedIndexWorktrees()
         val telemetryChanged = app.state.value.policy.telemetry && value.telemetry != panel.savedTelemetry()
         val previousTelemetry = panel.savedTelemetry()
-        val mcpChanged = value.mcp != panel.savedMcp()
-        val previousMcp = panel.savedMcp()
         if (telemetryChanged) panel.markTelemetryPending()
-        if (mcpChanged) panel.markMcpPending()
         panel.sync()
         // Runs on the app scope, not ours: OK calls apply() then disposeUIResources(), which cancels
         // this configurable's scope before a coroutine launched here could reach the RPC.
         if (indexWorktreesChanged) app.setIndexWorktreesAsync(value.indexWorktrees)
-        if (mcpChanged) {
-            app.setAgentManagerMcpAsync(value.mcp) { status ->
-                ApplicationManager.getApplication().invokeLater({
-                    if (status == null) {
-                        KiloNotifications.error(
-                            KiloBundle.message("settings.advanced.mcp.failed.title"),
-                            KiloBundle.message("settings.advanced.mcp.failed.content"),
-                        )
-                    }
-                    if (ui === panel) {
-                        panel.finishMcp(status, previousMcp)
-                    }
-                }, ModalityState.any())
-            }
-        }
         if (telemetryChanged) {
             app.setTelemetryLevelAsync(value.telemetry) { saved ->
                 ApplicationManager.getApplication().invokeLater({

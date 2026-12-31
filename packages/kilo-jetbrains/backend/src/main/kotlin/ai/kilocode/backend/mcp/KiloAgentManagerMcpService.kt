@@ -125,7 +125,8 @@ class KiloAgentManagerMcpService internal constructor(
         val dir = normalize(directory) ?: return status()
         synchronized(lock) { known.add(dir) }
         if (store.enabled() && handle != null) {
-            registerCli(dir)
+            val already = synchronized(lock) { dir in registered }
+            if (!already) registerCli(dir)
         }
         return status()
     }

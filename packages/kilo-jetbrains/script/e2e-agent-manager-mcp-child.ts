@@ -910,36 +910,6 @@ try {
   if (!sectionKey) throw new Error("Agent Manager section key is missing")
   await sleep(300)
 
-  await lab("settings", "about")
-  let advOff: Record<string, string> = {}
-  await waitLab(
-    async () => {
-      advOff = await lab("mcpAdvStatus")
-      return advOff.visible === "true" && advOff.hasSection === "true"
-    },
-    30_000,
-    "advanced settings MCP section",
-  )
-  const offStatus = await lab("mcpStatus")
-  await sleep(500)
-  const settingOffShot = join(screenshotsDir, "agent-manager-mcp-setting-off.png")
-  await capture(settingOffShot)
-
-  await lab("mcpToggle")
-  let advOn: Record<string, string> = {}
-  await waitLab(
-    async () => {
-      advOn = await lab("mcpAdvStatus")
-      return advOn.selected === "true"
-    },
-    15_000,
-    "MCP toggle enabled in advanced settings",
-  )
-  await sleep(400)
-  const settingOnShot = join(screenshotsDir, "agent-manager-mcp-setting-on.png")
-  await capture(settingOnShot)
-  await lab("settingsOk")
-
   let mcp: Record<string, string> = {}
   await waitLab(
     async () => {
@@ -953,25 +923,87 @@ try {
       )
     },
     90_000,
-    "Agent Manager MCP server running and registered with the Kilo CLI",
+    "Agent Manager MCP enabled, running, and registered with Kilo core by default",
   )
-  console.log(
-    `[agent-manager-mcp-child] mcp=${JSON.stringify({ enabled: mcp.enabled, running: mcp.running, registered: mcp.registered })}`,
-  )
-
-  await lab("settings", "about")
-  let copyReady: Record<string, string> = {}
+  const defaultMcp = { ...mcp }
+  let coreMcp: Record<string, string> = {}
   await waitLab(
     async () => {
-      copyReady = await lab("mcpAdvStatus")
-      return copyReady.visible === "true" && copyReady.copyEnabled === "true"
+      coreMcp = await lab("coreMcpStatus", projectDir)
+      return (coreMcp.servers ?? "").includes("kilo-jetbrains-agent-manager|connected")
     },
     30_000,
-    "MCP copy config link enabled while the server is running",
+    "Kilo core runtime reports the Agent Manager MCP server by default",
   )
+  console.log(
+    `[agent-manager-mcp-child] default mcp=${JSON.stringify({ enabled: mcp.enabled, running: mcp.running, registered: mcp.registered })} core=${JSON.stringify(coreMcp)}`,
+  )
+
+  await lab("settings", "integrations")
+  let integration: Record<string, string> = {}
+  await waitLab(
+    async () => {
+      integration = await lab("mcpSettingStatus")
+      return (
+        integration.visible === "true" &&
+        integration.hasSection === "true" &&
+        integration.selected === "true" &&
+        integration.copyEnabled === "true"
+      )
+    },
+    30_000,
+    "Integrations page shows Agent Manager MCP on by default",
+  )
+  const integrationDefault = { ...integration }
+  await sleep(400)
+  const integrationOnShot = join(screenshotsDir, "agent-manager-mcp-integrations-on.png")
+  await capture(integrationOnShot)
+
   await lab("mcpCopy")
   const copied = (await lab("clipboard")).text ?? ""
+  await lab("mcpToggle")
+  let integrationOff: Record<string, string> = {}
+  let offMcp: Record<string, string> = {}
+  await waitLab(
+    async () => {
+      integrationOff = await lab("mcpSettingStatus")
+      offMcp = await lab("mcpStatus")
+      return (
+        integrationOff.selected === "false" &&
+        integrationOff.enabled === "true" &&
+        integrationOff.copyEnabled === "false" &&
+        offMcp.enabled === "false" &&
+        offMcp.running === "false"
+      )
+    },
+    30_000,
+    "Agent Manager MCP toggled off from Integrations and server stopped",
+  )
+  await sleep(400)
+  const integrationOffShot = join(screenshotsDir, "agent-manager-mcp-integrations-off.png")
+  await capture(integrationOffShot)
+
+  await lab("mcpToggle")
+  await waitLab(
+    async () => {
+      integration = await lab("mcpSettingStatus")
+      mcp = await lab("mcpStatus")
+      return (
+        integration.selected === "true" &&
+        integration.enabled === "true" &&
+        integration.copyEnabled === "true" &&
+        mcp.enabled === "true" &&
+        mcp.running === "true" &&
+        (mcp.registered ?? "").split("\n").includes(projectDir)
+      )
+    },
+    90_000,
+    "Agent Manager MCP re-enabled from Integrations and registered with core",
+  )
   await lab("settingsOk")
+  console.log(
+    `[agent-manager-mcp-child] re-enabled mcp=${JSON.stringify({ enabled: mcp.enabled, running: mcp.running, registered: mcp.registered })}`,
+  )
 
   let mcpId = 0
   async function mcpPost(payload: unknown) {
@@ -1042,6 +1074,16 @@ try {
     },
     90_000,
     "MCP worktree starting prompt transcript",
+  )
+
+  let worktreeCoreMcp: Record<string, string> = {}
+  await waitLab(
+    async () => {
+      worktreeCoreMcp = await lab("coreMcpStatus", wtPath)
+      return (worktreeCoreMcp.servers ?? "").includes("kilo-jetbrains-agent-manager|connected")
+    },
+    30_000,
+    "Kilo core runtime knows the Agent Manager MCP server in the new worktree",
   )
 
   const workflowRun = await tool("agent_manager_workflow_run", {
@@ -1134,18 +1176,34 @@ try {
   const workflows: string[] = (workflowList?.workflows ?? []).map((entry: any) => String(entry?.name ?? ""))
   const summary = await fetch(`${origin}/__e2e/summary`).then((res) => res.json() as Promise<Record<string, unknown>>)
   const checks = {
-    settingVisibleOffByDefault:
-      advOff.visible === "true" && advOff.hasSection === "true" && advOff.selected === "false",
-    serverOffByDefault: offStatus.enabled === "false" && offStatus.running === "false",
-    toggleAcceptedInSettings: advOn.selected === "true",
-    serverRunningAfterApply: mcp.enabled === "true" && mcp.running === "true",
+    serverOnByDefaultAndRegistered:
+      defaultMcp.enabled === "true" &&
+      defaultMcp.running === "true" &&
+      (defaultMcp.registered ?? "").split("\n").includes(projectDir),
+    coreKnowsMcpByDefault: (coreMcp.servers ?? "").includes("kilo-jetbrains-agent-manager|connected"),
+    coreKnowsWorktreeMcpByDefault: (worktreeCoreMcp.servers ?? "").includes("kilo-jetbrains-agent-manager|connected"),
+    integrationShowsDefaultOn:
+      integrationDefault.visible === "true" &&
+      integrationDefault.hasSection === "true" &&
+      integrationDefault.hasDescription === "true" &&
+      integrationDefault.selected === "true" &&
+      integrationDefault.copyEnabled === "true",
+    toggleWorksInIntegrations:
+      integrationOff.selected === "false" &&
+      integrationOff.enabled === "true" &&
+      integrationOff.copyEnabled === "false" &&
+      offMcp.enabled === "false" &&
+      offMcp.running === "false" &&
+      integration.selected === "true" &&
+      mcp.enabled === "true" &&
+      mcp.running === "true",
     registeredWithCli: (mcp.registered ?? "").split("\n").includes(projectDir),
-    mcpConfigSnippetAvailable: (mcp.config ?? "").includes("Bearer "),
+    mcpConfigSnippetAvailable: (defaultMcp.config ?? "").includes("Bearer "),
     mcpConfigCopied:
-      copied.includes(mcp.url ?? "") &&
+      copied.includes(defaultMcp.url ?? "") &&
       copied.includes("Authorization") &&
-      copied.includes(mcp.token ?? "") &&
-      copied === mcp.config,
+      copied.includes(defaultMcp.token ?? "") &&
+      copied === defaultMcp.config,
     initializeProtocol: initialized?.protocolVersion === "2025-06-18",
     toolsListed: [
       "agent_manager_worktree_create",
@@ -1208,8 +1266,8 @@ try {
     agentManagerRowsShown:
       (rowsAfter.visible ?? "").includes(wtPath) && (rowsAfter.visible ?? "").includes("Hosted environment workspace"),
     modelGatewayUsed: Number(summary.chatRequests ?? 0) >= 2,
-    settingOffScreenshot: existsSync(settingOffShot),
-    settingOnScreenshot: existsSync(settingOnShot),
+    integrationOnScreenshot: existsSync(integrationOnShot),
+    integrationOffScreenshot: existsSync(integrationOffShot),
     rowsScreenshot: existsSync(rowsShot),
     transcriptScreenshot: existsSync(transcriptShot),
   }
@@ -1244,7 +1302,19 @@ try {
     workflows,
     cloudCreates: creates.map((entry) => entry.input),
     summary,
-    screenshots: { off: settingOffShot, on: settingOnShot, rows: rowsShot, transcript: transcriptShot },
+    defaultMcp,
+    coreMcp,
+    worktreeCoreMcp,
+    integrationDefault,
+    integrationOff,
+    offMcp,
+    integrationsAfter: integration,
+    screenshots: {
+      integrationOn: integrationOnShot,
+      integrationOff: integrationOffShot,
+      rows: rowsShot,
+      transcript: transcriptShot,
+    },
   }
   await writeFile(join(outputDir, "child-result.json"), JSON.stringify(result, null, 2))
   console.log(`[agent-manager-mcp-child] checks=${JSON.stringify(checks)}`)
