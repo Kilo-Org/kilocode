@@ -41,7 +41,28 @@ Set the API key as an environment variable:
 export RUNAIAPI_API_KEY=your-api-key
 ```
 
-Then define the provider in your `kilo.json` config file (`~/.config/kilo/kilo.json` or `./kilo.json`), following the [OpenAI-compatible providers](/docs/ai-providers/openai-compatible) guide for the full custom provider format, with `https://runaiapi.com/api/v1` as the base URL. Model IDs are listed by the gateway at `https://runaiapi.com/api/v1/models`, and current pricing is published at [https://runaiapi.com/pricing.json](https://runaiapi.com/pricing.json).
+Then define the provider in your `kilo.json` config file (`~/.config/kilo/kilo.json` or `./kilo.json`). The `env` field is what tells Kilo to read the key from `RUNAIAPI_API_KEY`; without it, the exported variable is ignored:
+
+```jsonc
+{
+  "provider": {
+    "runaiapi": {
+      "env": ["RUNAIAPI_API_KEY"],
+      "models": {
+        "your-model-id": {
+          "name": "Your Model",
+          "limit": { "context": 128000, "output": 4096 }
+        }
+      },
+      "options": {
+        "baseURL": "https://runaiapi.com/api/v1"
+      }
+    }
+  }
+}
+```
+
+Replace `your-model-id` with a model ID from the gateway, listed at `https://runaiapi.com/api/v1/models`, and set `limit` to that model's context and output sizes. Current pricing is published at [https://runaiapi.com/pricing.json](https://runaiapi.com/pricing.json). See the [OpenAI-compatible providers](/docs/ai-providers/openai-compatible) guide for the full custom provider format.
 
 {% /tab %}
 {% /tabs %}
