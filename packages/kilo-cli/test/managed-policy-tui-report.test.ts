@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -147,8 +147,10 @@ describe("CLI/TUI managed-policy normalized report", () => {
     expect(() => createTuiReport(input({ run: run({ binarySha256: "not-a-digest" }) }))).toThrow()
   })
 
-  test("rejects missing artifacts, missing evidence, and incomplete run metadata", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kilo-tui-evidence-"))
+  test("rejects missing artifacts, missing evidence, incomplete metadata, and escaped or non-file paths", () => {
+    const parent = mkdtempSync(join(tmpdir(), "kilo-tui-evidence-"))
+    const dir = join(parent, "artifacts")
+    mkdirSync(dir)
     try {
       const report = createTuiReport(input({ artifactsDir: dir }))
       expect(() => validateTuiEvidence(report, dir)).toThrow(TuiEvidenceError)
@@ -161,6 +163,24 @@ describe("CLI/TUI managed-policy normalized report", () => {
       materialize(dir, ["screenshots/bin-01.png"], "")
       expect(() => validateTuiEvidence(report, dir)).toThrow("Empty artifact referenced by report")
       materialize(dir, ["screenshots/bin-01.png"])
+
+      const outside = join(parent, "outside.png")
+      writeFileSync(outside, "outside")
+      const escaped = createTuiReport(input({ artifactsDir: dir, logs: ["../outside.png"] }))
+      expect(() => validateTuiEvidence(escaped, dir)).toThrow("escapes the artifacts directory")
+      const absolute = createTuiReport(input({ artifactsDir: dir, logs: [outside] }))
+      expect(() => validateTuiEvidence(absolute, dir)).toThrow("Invalid artifact path")
+
+      mkdirSync(join(dir, "logs/nested"), { recursive: true })
+      const directoryEntry = createTuiReport(input({ artifactsDir: dir, logs: ["logs/nested"] }))
+      expect(() => validateTuiEvidence(directoryEntry, dir)).toThrow("Artifact is not a regular file")
+      symlinkSync(outside, join(dir, "logs/outside-link.txt"))
+      const outsideLink = createTuiReport(input({ artifactsDir: dir, logs: ["logs/outside-link.txt"] }))
+      expect(() => validateTuiEvidence(outsideLink, dir)).toThrow("resolves outside the artifacts directory")
+      symlinkSync(join(dir, "logs/launch-x.txt"), join(dir, "logs/inside-link.txt"))
+      const insideLink = createTuiReport(input({ artifactsDir: dir, logs: ["logs/inside-link.txt"] }))
+      expect(() => validateTuiEvidence(insideLink, dir)).toThrow("Artifact is not a regular file")
+      expect(() => validateTuiEvidence(report, join(parent, "missing"))).toThrow("Missing artifacts directory")
 
       const noShot = createTuiReport(
         input({
@@ -184,7 +204,7 @@ describe("CLI/TUI managed-policy normalized report", () => {
       const unknownImage = createTuiReport(input({ artifactsDir: dir, run: run({ image: "" }) }))
       expect(() => validateTuiEvidence(unknownImage, dir)).toThrow("image")
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(parent, { recursive: true, force: true })
     }
   })
 
@@ -203,7 +223,7 @@ describe("CLI/TUI managed-policy normalized report", () => {
     }
   })
 
-  test("finalizes cleanup on container reports and writes fallback reports when missing or invalid", async () => {
+  test("finalizes matching container reports with host artifact paths and falls back when missing or invalid", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kilo-tui-report-"))
     try {
       const file = join(dir, "report.json")
@@ -250,11 +270,16 @@ describe("CLI/TUI managed-policy normalized report", () => {
         screenshots: ["screenshots/BIN-01-neutral-failed.png"],
       })
 
-      await writeManagedPolicyReport(file, createTuiReport(input({ artifactsDir: dir })))
+      const containerReport = createTuiReport(
+        input({ artifactsDir: "/artifacts", cases: cases().slice(0, 2), selector: ["BIN-01-neutral", "CFG-01-byok"] }),
+      )
+      await writeManagedPolicyReport(file, containerReport)
       const kept = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
       expect(kept.source).toBe("container")
       expect(kept.report.cleanup).toEqual({ status: "clean" })
       expect(kept.report).toMatchObject({ run: run() })
+      expect(kept.report.artifacts.directory).toBe(dir)
+      expect(kept.report.artifacts.report).toBe(join(dir, "report.json"))
       expect(kept.report.provenance.digests).toEqual({
         cli: SHA,
         driver: "b".repeat(64),
@@ -267,21 +292,106 @@ describe("CLI/TUI managed-policy normalized report", () => {
       expect(missingEvidence.report.cases.every((row) => row.status === "not_run")).toBe(true)
       expect(managedPolicyExitCode(missingEvidence.report)).toBe(MANAGED_POLICY_EXIT_CODES.failed)
 
-      const failedCleanup = await finalizeTuiReport(file, fallbackInput, {
-        status: "failed",
-        detail: "docker rm failed",
-      })
-      expect(failedCleanup.source).toBe("fallback")
-      expect(finalExitCode(failedCleanup.report, { code: 0, interrupted: false })).toBe(
-        MANAGED_POLICY_EXIT_CODES.failed,
-      )
-
       await Bun.write(file, "{ not valid json")
       const repaired = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
       expect(repaired.source).toBe("fallback")
       const loaded = await readManagedPolicyReport(file)
       expect(loaded.cases.every((row) => row.status === "not_run")).toBe(true)
       expect(loaded.cleanup).toEqual({ status: "clean" })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("rejects container reports that omit cases or disagree with host metadata", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kilo-tui-report-"))
+    try {
+      const file = join(dir, "report.json")
+      materialize(dir, ["logs/launch-x.txt", "screenshots/bin-01.png", "screenshots/cfg-01.png"])
+      const selected = input({ artifactsDir: dir, cases: cases().slice(0, 2) })
+      const fallbackInput = input({
+        artifactsDir: dir,
+        cases: fallbackTuiCases(
+          [
+            { id: "BIN-01-neutral", title: "Neutral baseline", group: "BIN" },
+            { id: "CFG-01-byok", title: "BYOK restriction", group: "CFG" },
+          ],
+          "Run did not complete",
+        ),
+        logs: ["logs/launch-x.txt"],
+        screenshots: ["screenshots/bin-01.png", "screenshots/cfg-01.png"],
+      })
+      const check = async (label: string, factory: () => TuiReportInput) => {
+        await writeManagedPolicyReport(file, createTuiReport(factory()))
+        const result = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
+        expect(result.source, label).toBe("fallback")
+        expect(result.report.cases.every((row) => row.status === "not_run"), label).toBe(true)
+      }
+      await check("subset", () => ({ ...selected, cases: cases().slice(0, 1) }))
+      await check("superset", () => ({ ...selected, cases: cases() }))
+      await check("binary sha", () => ({
+        ...selected,
+        run: run({ binarySha256: "c".repeat(64) }),
+      }))
+      await check("mode", () => ({ ...selected, run: run({ mode: "zsh" }) }))
+      await check("target", () => ({ ...selected, run: run({ target: "linux-x64" }) }))
+      await check("platform", () => ({ ...selected, run: run({ platform: "linux/amd64" }) }))
+      await check("image", () => ({ ...selected, run: run({ image: "other:tag" }) }))
+      await check("run selectors", () => ({ ...selected, run: run({ selectors: ["BIN-01-neutral"] }) }))
+      await check("selector", () => ({ ...selected, selector: ["BIN-01-neutral"] }))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("fails the run on cleanup failure even when every selected case passed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kilo-tui-report-"))
+    try {
+      materialize(dir, ["screenshots/bin-01.png"])
+      const passCases: TuiCaseResult[] = [
+        {
+          id: "BIN-01-neutral",
+          title: "Neutral baseline",
+          group: "BIN",
+          result: "passed",
+          attribution: "none",
+          screenshots: ["screenshots/bin-01.png"],
+          observed: "finished",
+        },
+        {
+          id: "SH-07-shell-rule-order-allow-then-deny",
+          title: "No TUI surface",
+          group: "SHELL",
+          result: "not_applicable",
+          attribution: "n/a",
+          screenshots: [],
+        },
+      ]
+      const selector = ["BIN-01-neutral", "SH-07-shell-rule-order-allow-then-deny"]
+      const passInput = input({
+        artifactsDir: dir,
+        cases: passCases,
+        selector,
+        run: run({ selectors: selector }),
+        logs: [],
+      })
+      const clean = createTuiReport({ ...passInput, cleanup: { status: "clean" } })
+      expect(managedPolicyExitCode(clean)).toBe(MANAGED_POLICY_EXIT_CODES.passed)
+      expect(managedPolicyExitCode({ ...clean, cleanup: { status: "failed" } })).toBe(
+        MANAGED_POLICY_EXIT_CODES.failed,
+      )
+      const file = join(dir, "report.json")
+      await writeManagedPolicyReport(file, createTuiReport(passInput))
+      const failed = await finalizeTuiReport(file, passInput, {
+        status: "failed",
+        detail: "docker rm failed",
+      })
+      expect(failed.source).toBe("container")
+      expect(failed.report.cleanup).toEqual({ status: "failed", detail: "docker rm failed" })
+      expect(managedPolicyExitCode(failed.report)).toBe(MANAGED_POLICY_EXIT_CODES.failed)
+      expect(finalExitCode(failed.report, { code: 0, interrupted: false })).toBe(
+        MANAGED_POLICY_EXIT_CODES.failed,
+      )
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

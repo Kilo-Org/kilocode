@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, rmSync } from "node:fs"
+import type { ModelStep, PolicyMode } from "@kilocode/kilo-e2e/managed-policy/fixture"
 import type { UiScenario } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import { hasDollar, footer } from "./assertions"
 import { cleanupFixture, setupFixture } from "./fixture"
@@ -15,6 +16,25 @@ import {
 } from "./tmux"
 import type { TuiCaseResult } from "./report"
 
+export type UiFixture = {
+  stop: () => void
+  env: Record<string, string>
+  workspace: string
+  browserLog: string
+  setScript: (script: ModelStep[]) => void
+  setPolicy: (policy: PolicyMode) => number
+  authorizeBrowser: (url: string, outcome: "approve" | "deny") => string
+  policyFetches: () => number[]
+}
+
+export type UiRuntime = {
+  setup?: (input: Parameters<typeof setupFixture>[0]) => Promise<{ root: string; fixture: UiFixture }>
+  cleanup?: (ctx: { root: string; fixture: { stop: () => void } } | undefined) => void
+  launch?: (fx: UiFixture) => Promise<Tui>
+  reloadPolicy?: (tui: Tui, fx: UiFixture, revision: number) => Promise<void>
+  waitTimeout?: number
+}
+
 class NotApplicable extends Error {}
 
 function recordCase(cases: TuiCaseResult[], item: TuiCaseResult) {
@@ -22,8 +42,13 @@ function recordCase(cases: TuiCaseResult[], item: TuiCaseResult) {
   console.log(`[policy-tui] ${item.id}: ${item.result}${item.error ? ` — ${item.error.split("\n").at(0)}` : ""}`)
 }
 
-export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[]) {
-  let ctx: Awaited<ReturnType<typeof setupFixture>> | undefined
+export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], runtime: UiRuntime = {}) {
+  const setup = runtime.setup ?? setupFixture
+  const cleanup = runtime.cleanup ?? cleanupFixture
+  const launch = runtime.launch ?? launchTui
+  const reload = runtime.reloadPolicy ?? reloadPolicy
+  const waitTimeout = runtime.waitTimeout ?? 10000
+  let ctx: { root: string; fixture: UiFixture } | undefined
   let tui: Tui | undefined
   const shots: string[] = []
   const observed: string[] = []
@@ -48,7 +73,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[]) {
     orgSwitch: scenario.orgSwitch,
   })
   try {
-    ctx = await setupFixture({
+    ctx = await setup({
       options: scenario.fixture,
       profile: scenario.profile,
       policy: { kind: "document" },
@@ -57,7 +82,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[]) {
     const fx = ctx.fixture
     fx.setScript([{ kind: "text", text: `Finished ${scenario.id}.`, usage: { input: 2_000_000, output: 1_500_000 } }])
     fx.setPolicy(scenario.policy)
-    tui = await launchTui(fx)
+    tui = await launch(fx)
 
     if (scenario.action === "providers") {
       const text = await openSlashFull(tui, "/connect", /Connect an integration|Connect a provider|Kilo Gateway/i, "Connect provider dialog")
@@ -88,15 +113,18 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[]) {
       }
     } else if (scenario.action === "shield") {
       await enterCommand(tui, "/auto-approve")
+      const tooltip = scenario.expect.tooltip
       const text = await waitFor(
         () => tui!.screen(),
-        (value) => /Auto-approve|manual approvals|unavailable|unrestricted|not allow/i.test(value),
-        10000,
+        tooltip
+          ? (value) => tooltip.test(value)
+          : (value) => /Auto-approve|manual approvals|unavailable|unrestricted|not allow/i.test(value),
+        waitTimeout,
         "auto-approve policy surface",
-      ).catch(() => tui!.screen())
+      )
       observed.push(text.slice(0, 1400))
-      if (scenario.expect.tooltip && !scenario.expect.tooltip.test(text)) {
-        throw new Error(`Expected ${scenario.expect.tooltip} in TUI auto-approve surface; text:\n${text.slice(-1200)}`)
+      if (tooltip && !tooltip.test(text)) {
+        throw new Error(`Expected ${tooltip} in TUI auto-approve surface; text:\n${text.slice(-1200)}`)
       }
       await shoot(scenario.id)
       await closeDialog(tui)
@@ -213,7 +241,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[]) {
         await shoot(scenario.id)
         if (scenario.resolvePolicy) {
           const revision = fx.setPolicy(scenario.resolvePolicy)
-          await reloadPolicy(tui, fx, revision)
+          await reload(tui, fx, revision)
           await waitFor(
             () => tui!.screen(),
             (value) => !pattern.test(value),
@@ -307,6 +335,6 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[]) {
     } catch {
       // TUI cleanup is best effort
     }
-    cleanupFixture(ctx)
+    cleanup(ctx)
   }
 }

@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import {
   createManagedPolicyReport,
   readManagedPolicyReport,
@@ -99,15 +99,35 @@ export function validateTuiEvidence(report: ManagedPolicyReport, artifactsDir: s
   if (!run.binarySha256 || !isDigest(run.binarySha256)) {
     throw new TuiEvidenceError("Report binary SHA-256 is not a hex digest")
   }
+  let root: string
+  try {
+    root = realpathSync(artifactsDir)
+  } catch {
+    throw new TuiEvidenceError(`Missing artifacts directory: ${artifactsDir}`)
+  }
   const referenced = [...new Set([...report.artifacts.screenshots, ...report.artifacts.logs])]
   for (const path of referenced) {
-    let size = 0
+    if (!path || isAbsolute(path)) throw new TuiEvidenceError(`Invalid artifact path: ${path}`)
+    const candidate = resolve(root, path)
+    const within = relative(root, candidate)
+    if (within === "" || within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
+      throw new TuiEvidenceError(`Artifact path escapes the artifacts directory: ${path}`)
+    }
+    let real: string
     try {
-      size = statSync(join(artifactsDir, path)).size
+      real = realpathSync(candidate)
     } catch {
       throw new TuiEvidenceError(`Missing artifact referenced by report: ${path}`)
     }
-    if (size === 0) throw new TuiEvidenceError(`Empty artifact referenced by report: ${path}`)
+    const realWithin = relative(root, real)
+    if (realWithin === "" || realWithin === ".." || realWithin.startsWith(`..${sep}`) || isAbsolute(realWithin)) {
+      throw new TuiEvidenceError(`Artifact resolves outside the artifacts directory: ${path}`)
+    }
+    const entry = lstatSync(candidate)
+    if (entry.isSymbolicLink() || !entry.isFile()) {
+      throw new TuiEvidenceError(`Artifact is not a regular file: ${path}`)
+    }
+    if (entry.size === 0) throw new TuiEvidenceError(`Empty artifact referenced by report: ${path}`)
   }
   for (const entry of report.cases) {
     if (entry.status !== "passed") continue
@@ -193,10 +213,37 @@ export function fallbackTuiCases(
   }))
 }
 
-async function existingTuiReport(file: string, artifactsDir: string): Promise<ManagedPolicyReport | undefined> {
+function sameValues(left: readonly string[], right: readonly string[]) {
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+function validateExistingReport(existing: ManagedPolicyReport, input: TuiReportInput): void {
+  validateTuiEvidence(existing, input.artifactsDir)
+  const actual = existing.cases.map((entry) => entry.id)
+  const expected = input.cases.map((entry) => entry.id)
+  if (new Set(actual).size !== actual.length) throw new TuiEvidenceError("Report contains duplicate case IDs")
+  if (!sameValues([...actual].sort(), [...expected].sort())) {
+    throw new TuiEvidenceError("Report cases do not match the selected cases")
+  }
+  const run = (existing as ManagedPolicyReport & { run?: Partial<TuiRun> }).run
+  if (!run) throw new TuiEvidenceError("Report is missing required run metadata")
+  if (run.binarySha256 !== input.run.binarySha256) throw new TuiEvidenceError("Report binary SHA-256 differs from host")
+  if (run.mode !== input.run.mode) throw new TuiEvidenceError("Report shell mode differs from host")
+  if (run.target !== input.run.target) throw new TuiEvidenceError("Report target differs from host")
+  if (run.platform !== input.run.platform) throw new TuiEvidenceError("Report platform differs from host")
+  if (run.image !== input.run.image) throw new TuiEvidenceError("Report image differs from host")
+  if (!sameValues(run.selectors ?? [], input.run.selectors)) {
+    throw new TuiEvidenceError("Report selectors differ from host")
+  }
+  if (!sameValues(existing.selector, input.selector ?? input.run.selectors)) {
+    throw new TuiEvidenceError("Report selector differs from host")
+  }
+}
+
+async function existingTuiReport(file: string, input: TuiReportInput): Promise<ManagedPolicyReport | undefined> {
   try {
     const existing = await readManagedPolicyReport(file)
-    validateTuiEvidence(existing, artifactsDir)
+    validateExistingReport(existing, input)
     return existing
   } catch {
     return undefined
@@ -208,13 +255,18 @@ export async function finalizeTuiReport(
   input: TuiReportInput,
   cleanup: ManagedPolicyCleanup,
 ): Promise<{ report: ManagedPolicyReport; source: "container" | "fallback" }> {
-  const existing = await existingTuiReport(file, input.artifactsDir)
+  const existing = await existingTuiReport(file, input)
   if (existing) {
     const digests = input.digests
       ? { ...existing.provenance.digests, ...input.digests }
       : existing.provenance.digests
     const report = validateManagedPolicyReport({
       ...existing,
+      artifacts: {
+        ...existing.artifacts,
+        directory: input.artifactsDir,
+        report: join(input.artifactsDir, "report.json"),
+      },
       provenance: {
         ...existing.provenance,
         digests,

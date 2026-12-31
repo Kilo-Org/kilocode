@@ -10,6 +10,26 @@ import { cleanupFixture, setupFixture } from "./fixture"
 import { launchTui, reloadPolicy, submit, waitScreen, type Tui } from "./tmux"
 import type { TuiCaseResult } from "./report"
 
+export type DrillFixture = {
+  stop: () => void
+  env: Record<string, string>
+  workspace: string
+  setPolicy: (policy: PolicyMode) => number
+  setScript: (script: ModelStep[]) => void
+  resetCounters: () => void
+  toolResults: () => string[]
+  policyFetches: () => number[]
+}
+
+export type DrillRuntime = {
+  setup?: (input: Parameters<typeof setupFixture>[0]) => Promise<{ root: string; fixture: DrillFixture }>
+  cleanup?: (ctx: { root: string; fixture: { stop: () => void } } | undefined) => void
+  launch?: (fx: DrillFixture) => Promise<Tui>
+  reloadPolicy?: (tui: Tui, fx: DrillFixture, revision: number) => Promise<void>
+  sleep?: (ms: number) => Promise<void>
+  waitTimeout?: number
+}
+
 function recordCase(cases: TuiCaseResult[], item: TuiCaseResult) {
   cases.push(item)
   console.log(`[policy-drill] ${item.id}: ${item.result}${item.error ? ` — ${item.error.split("\n").at(0)}` : ""}`)
@@ -29,8 +49,14 @@ function readStep(path: string): ModelStep {
   return { kind: "tool", tool: "read", args: { filePath: `$WS/${path}` } }
 }
 
-export async function runDrill(cases: TuiCaseResult[]) {
-  let ctx: Awaited<ReturnType<typeof setupFixture>> | undefined
+export async function runDrill(cases: TuiCaseResult[], runtime: DrillRuntime = {}) {
+  const setup = runtime.setup ?? setupFixture
+  const cleanup = runtime.cleanup ?? cleanupFixture
+  const launch = runtime.launch ?? launchTui
+  const reloadPolicyFn = runtime.reloadPolicy ?? reloadPolicy
+  const sleep = runtime.sleep ?? ((ms: number) => Bun.sleep(ms))
+  const waitTimeout = runtime.waitTimeout ?? 35000
+  let ctx: { root: string; fixture: DrillFixture } | undefined
   let tui: Tui | undefined
   const titles: Record<string, string> = {
     "DRILL-ALLOW": "Policy allow lets the compiled CLI TUI read without prompting",
@@ -41,15 +67,15 @@ export async function runDrill(cases: TuiCaseResult[]) {
   }
   const group = "DRL"
   try {
-    ctx = await setupFixture({ policy: tools({ read: "allow" }) })
+    ctx = await setup({ policy: tools({ read: "allow" }) })
     const fx = ctx.fixture
-    tui = await launchTui(fx)
+    tui = await launch(fx)
 
     const reload = async (policy: PolicyMode) => {
       fx.resetCounters()
       const revision = fx.setPolicy(policy)
-      await reloadPolicy(tui!, fx, revision)
-      await Bun.sleep(350)
+      await reloadPolicyFn(tui!, fx, revision)
+      await sleep(350)
     }
 
     const step = async (
@@ -66,7 +92,7 @@ export async function runDrill(cases: TuiCaseResult[]) {
         fx.setScript([...steps, { kind: "text", text: `Finished ${finishId}.` }])
         await submit(tui!, prompt)
         if (input.kind === "ask") {
-          const prompted = await waitScreen(tui!, /Permission required/i, 30000, `${id} manual approval prompt`, (text) =>
+          const prompted = await waitScreen(tui!, /Permission required/i, waitTimeout, `${id} manual approval prompt`, (text) =>
             relevant(text, prompt),
           )
           assertPermissionPrompt(prompted, id)
@@ -76,7 +102,7 @@ export async function runDrill(cases: TuiCaseResult[]) {
           const finished = await waitScreen(
             tui!,
             new RegExp(`Finished ${finishId}\\.`),
-            30000,
+            waitTimeout,
             `${id} completion after Allow once`,
             (text) => relevant(text, prompt),
           )
@@ -90,7 +116,7 @@ export async function runDrill(cases: TuiCaseResult[]) {
           const finished = await waitScreen(
             tui!,
             new RegExp(`Finished ${finishId}\\.`),
-            35000,
+            waitTimeout,
             `${id} completion`,
             (text) => relevant(text, prompt),
           )
@@ -152,7 +178,7 @@ export async function runDrill(cases: TuiCaseResult[]) {
         const allowed = await waitScreen(
           tui,
           /Finished DRILL-RELOAD-ALLOW\./,
-          35000,
+          waitTimeout,
           "DRILL-RELOAD allow completion",
           (text) => relevant(text, allowPrompt),
         )
@@ -167,7 +193,7 @@ export async function runDrill(cases: TuiCaseResult[]) {
         const denied = await waitScreen(
           tui,
           /Finished DRILL-RELOAD-DENY\./,
-          35000,
+          waitTimeout,
           "DRILL-RELOAD deny completion",
           (text) => relevant(text, denyPrompt),
         )
@@ -216,7 +242,7 @@ export async function runDrill(cases: TuiCaseResult[]) {
         const finished = await waitScreen(
           tui,
           new RegExp(`Finished ${id}\\.`),
-          35000,
+          waitTimeout,
           `${id} completion`,
           (text) => relevant(text, prompt),
         )
@@ -277,6 +303,6 @@ export async function runDrill(cases: TuiCaseResult[]) {
     } catch {
       // TUI cleanup is best effort
     }
-    cleanupFixture(ctx)
+    cleanup(ctx)
   }
 }

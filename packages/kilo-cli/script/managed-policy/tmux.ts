@@ -27,6 +27,12 @@ export function prepareArtifactDirs() {
   mkdirSync(logsDir, { recursive: true })
 }
 
+export function logContent(text: string) {
+  return text.trim().length > 0 ? text : "(empty terminal capture)\n"
+}
+
+export type LaunchFixture = Pick<ManagedPolicyFixture, "env" | "workspace">
+
 export function run(command: string[], options: { cwd?: string; env?: Record<string, string | undefined> } = {}) {
   const proc = Bun.spawnSync(command, {
     cwd: options.cwd,
@@ -113,7 +119,7 @@ export type Tui = {
 
 let socketSeq = 0
 
-export async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, string> = {}): Promise<Tui> {
+export async function launchTui(fx: LaunchFixture, extra: Record<string, string> = {}): Promise<Tui> {
   const socket = `lab${++socketSeq}`
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
@@ -124,10 +130,25 @@ export async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, 
     COLORTERM: "truecolor",
     SHELL: extra.SHELL ?? shellPath,
   }
-  const conf = join(outputRoot, `tmux-${socket}.conf`)
-  const capture = () => {
+  const localRoot = process.env.KILO_ARTIFACTS ?? outputRoot
+  const localShots = join(localRoot, "screenshots")
+  const localLogs = join(localRoot, "logs")
+  mkdirSync(localShots, { recursive: true })
+  mkdirSync(localLogs, { recursive: true })
+  const conf = join(localRoot, `tmux-${socket}.conf`)
+  let xterm: ReturnType<typeof Bun.spawn> | undefined
+  const ensureTerminalLive = () => {
+    if (xterm && xterm.exitCode !== null) {
+      throw new Error(`xterm exited before the lab completed (exit code ${xterm.exitCode})`)
+    }
+  }
+  const capturePane = () => {
     const proc = run(["tmux", "-L", socket, "capture-pane", "-p", "-J", "-t", "kilo"], { env })
     return { ok: proc.exit === 0, text: proc.stdout }
+  }
+  const capture = () => {
+    ensureTerminalLive()
+    return capturePane()
   }
   const raw = () => capture().text
   const screen = () => normalize(raw())
@@ -142,13 +163,12 @@ export async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, 
     if (proc.exit !== 0) throw new Error(`tmux send-keys ${name} failed: ${proc.stderr}`)
   }
 
-  let xterm: ReturnType<typeof Bun.spawn> | undefined
   const stop = async (debug = false) => {
     if (debug) {
       try {
-        const debugCapture = capture()
-        writeFileSync(join(logsDir, `launch-${socket}.txt`), debugCapture.text)
-        run(["scrot", "-o", join(shotsDir, `launch-${socket}.png`)], { env })
+        const debugCapture = capturePane()
+        writeFileSync(join(localLogs, `launch-${socket}.txt`), logContent(debugCapture.text))
+        run(["scrot", "-o", join(localShots, `launch-${socket}.png`)], { env })
       } catch {
         // launch debug capture is best effort
       }
@@ -218,6 +238,7 @@ export async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, 
       "TUI home screen",
     )
     await Bun.sleep(250)
+    ensureTerminalLive()
 
     const handle: Tui = {
       socket,
@@ -231,7 +252,8 @@ export async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, 
       enter: () => key("Enter"),
       escape: () => key("Escape"),
       async click(name) {
-        const file = join(shotsDir, `${name}.png`)
+        ensureTerminalLive()
+        const file = join(localShots, `${name}.png`)
         rmSync(file, { force: true })
         await Bun.sleep(180)
         const proc = run(["scrot", "-o", file], { env })
@@ -240,13 +262,14 @@ export async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, 
         return `screenshots/${name}.png`
       },
       shot(name) {
-        const file = join(shotsDir, `${name}.png`)
+        ensureTerminalLive()
+        const file = join(localShots, `${name}.png`)
         rmSync(file, { force: true })
         const proc = run(["scrot", "-o", file], { env })
         return proc.exit === 0 && existsSync(file) ? `screenshots/${name}.png` : undefined
       },
       log(name, text) {
-        writeFileSync(join(logsDir, `${name}.txt`), text)
+        writeFileSync(join(localLogs, `${name}.txt`), logContent(text))
       },
       stop: () => stop(),
     }
@@ -308,21 +331,32 @@ export async function closeDialog(tui: Tui) {
   await Bun.sleep(180)
 }
 
-export async function reloadPolicy(tui: Tui, fx: ManagedPolicyFixture, revision: number, label = "policy reload") {
-  const deadline = Date.now() + 20000
+export async function reloadPolicy(
+  tui: Tui,
+  fx: Pick<ManagedPolicyFixture, "workspace" | "policyFetches">,
+  revision: number,
+  label = "policy reload",
+  options: { timeout?: number; settle?: number; reload?: () => Promise<void> } = {},
+) {
+  const timeout = options.timeout ?? 20000
+  const settleMs = options.settle ?? 1200
+  const reload = options.reload ?? (async () => {
+    await command(binary, ["reload"], { cwd: fx.workspace, env: tui.env, timeout: 15000 })
+  })
+  const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
     if (fx.policyFetches().includes(revision)) {
-      await Bun.sleep(300)
+      await Bun.sleep(Math.min(300, timeout))
       return
     }
-    await command(binary, ["reload"], { cwd: fx.workspace, env: tui.env, timeout: 15000 })
-    const settle = Date.now() + 1200
+    await reload()
+    const settle = Date.now() + settleMs
     while (Date.now() < settle) {
       if (fx.policyFetches().includes(revision)) {
-        await Bun.sleep(350)
+        await Bun.sleep(Math.min(350, timeout))
         return
       }
-      await Bun.sleep(80)
+      await Bun.sleep(Math.min(80, timeout))
     }
   }
   throw new Error(`Timed out waiting for ${label}; fetches=${JSON.stringify(fx.policyFetches())}`)

@@ -284,6 +284,7 @@ export function containerOptions(input: ContainerOptionsInput): ContainerRunOpti
           }
         : {}),
       KILO_TARGET: input.target.target,
+      KILO_PLATFORM: input.target.platform,
       KILO_IMAGE: input.image,
       ...(input.commit ? { KILO_COMMIT: input.commit } : {}),
     },

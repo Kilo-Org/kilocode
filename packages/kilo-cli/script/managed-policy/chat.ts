@@ -1,48 +1,91 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import type { FixtureOptions } from "@kilocode/kilo-e2e/managed-policy/fixture"
-import { sideEffect } from "@kilocode/kilo-e2e/managed-policy/fixture"
 import {
-  buildChatScenarios,
-  type ChatScenario,
-} from "@kilocode/kilo-e2e/managed-policy/scenarios"
+  clearPolicyCache,
+  sideEffect,
+  type FixtureOptions,
+  type ModelStep,
+  type PolicyMode,
+} from "@kilocode/kilo-e2e/managed-policy/fixture"
+import { buildChatScenarios, type ChatScenario } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import { escapeRegex, finishedPattern, relevant } from "./assertions"
 import { cleanupFixture, setupFixture } from "./fixture"
-import { clearPolicyCache } from "@kilocode/kilo-e2e/managed-policy/fixture"
-import {
-  launchTui,
-  reloadPolicy,
-  submit,
-  waitFor,
-  waitScreen,
-  type Tui,
-} from "./tmux"
+import { launchTui, reloadPolicy, submit, waitFor, waitScreen, type Tui } from "./tmux"
 import type { TuiCaseResult } from "./report"
 
 const promptReady = /Fix a TODO in the codebase|What is the tech stack of this project\?|Fix broken tests|Ask anything|tab agents|ctrl\+p commands/i
+
+export type ChatFixture = {
+  stop: () => void
+  env: Record<string, string>
+  workspace: string
+  serverBase: string
+  mcpUrl: (name: string) => string
+  setPolicy: (policy: PolicyMode) => number
+  setScript: (script: ModelStep[]) => void
+  resetCounters: () => void
+  toolResults: () => string[]
+  mcpCalls: () => readonly unknown[]
+  missingTools: () => string[]
+  policyFetches: () => number[]
+}
+
+export type ChatRuntime = {
+  setup?: (input: { options?: FixtureOptions; policy?: PolicyMode }) => Promise<{
+    root: string
+    home: string
+    fixture: ChatFixture
+  }>
+  cleanup?: (ctx: { root: string; fixture: { stop: () => void } } | undefined) => void
+  launch?: (fx: ChatFixture) => Promise<Tui>
+  clearPolicyCache?: (home: string) => void
+  reloadPolicy?: (tui: Tui, fx: ChatFixture, revision: number) => Promise<void>
+  sleep?: (ms: number) => Promise<void>
+  timeouts?: Partial<{
+    reload: number
+    detect: number
+    complete: number
+    restart: number
+  }>
+}
 
 function recordCase(cases: TuiCaseResult[], item: TuiCaseResult) {
   cases.push(item)
   console.log(`[policy-tui] ${item.id}: ${item.result}${item.error ? ` — ${item.error.split("\n").at(0)}` : ""}`)
 }
 
-export async function runChatGroup(input: {
-  id: string
-  options: FixtureOptions
-  scenarios: ChatScenario[]
-  cases: TuiCaseResult[]
-}) {
+export async function runChatGroup(
+  input: {
+    id: string
+    options: FixtureOptions
+    scenarios: ChatScenario[]
+    cases: TuiCaseResult[]
+  },
+  runtime: ChatRuntime = {},
+) {
   const { options, scenarios, cases } = input
   if (!scenarios.length) return
-  let ctx: Awaited<ReturnType<typeof setupFixture>> | undefined
+  const setup = runtime.setup ?? setupFixture
+  const cleanup = runtime.cleanup ?? cleanupFixture
+  const launch = runtime.launch ?? launchTui
+  const clearCache = runtime.clearPolicyCache ?? clearPolicyCache
+  const reload = runtime.reloadPolicy ?? reloadPolicy
+  const sleep = runtime.sleep ?? ((ms: number) => Bun.sleep(ms))
+  const timeouts = {
+    reload: runtime.timeouts?.reload ?? 15000,
+    detect: runtime.timeouts?.detect ?? 40000,
+    complete: runtime.timeouts?.complete ?? 30000,
+    restart: runtime.timeouts?.restart ?? 20000,
+  }
+  let ctx: { root: string; home: string; fixture: ChatFixture } | undefined
   let tui: Tui | undefined
   try {
-    let fx
+    let fx: ChatFixture
     try {
-      ctx = await setupFixture({ options, policy: { kind: "document" } })
+      ctx = await setup({ options, policy: { kind: "document" } })
       fx = ctx.fixture
-      clearPolicyCache(ctx.home)
-      tui = await launchTui(fx)
+      clearCache(ctx.home)
+      tui = await launch(fx)
     } catch (error) {
       const message = error instanceof Error ? (error.stack ?? error.message) : String(error)
       for (const meta of scenarios) {
@@ -64,11 +107,11 @@ export async function runChatGroup(input: {
     const restart = async () => {
       await tui?.stop()
       tui = undefined
-      tui = await launchTui(fx)
+      tui = await launch(fx)
       await waitFor(
         () => tui!.screen(),
         (value) => promptReady.test(value),
-        20000,
+        timeouts.restart,
         "prompt ready after restart",
       )
     }
@@ -126,12 +169,12 @@ export async function runChatGroup(input: {
         fx.resetCounters()
         const revision = fx.setPolicy(scenario.policy)
         fx.setScript([...scenario.steps, { kind: "text", text: `Finished ${scenario.id}.` }])
-        await reloadPolicy(tui!, fx, revision)
-        await Bun.sleep(300)
+        await reload(tui!, fx, revision)
+        await sleep(300)
         await waitFor(
           () => tui!.screen(),
           (value) => promptReady.test(value),
-          15000,
+          timeouts.reload,
           "prompt ready after reload",
         )
         const prompt = `E2E ${scenario.id}: ${scenario.prompt ?? scenario.title}`
@@ -140,29 +183,20 @@ export async function runChatGroup(input: {
         if (scenario.expect.kind === "prompt") {
           const before = await waitFor(
             () => relevant(tui!.screen(), prompt),
-            (value) => scenario.expect.match.test(value) || /Allow once/i.test(value),
-            30000,
+            (value) =>
+              /Allow once/i.test(value) &&
+              scenario.expect.match.test(value) &&
+              !(scenario.expect.avoid && scenario.expect.avoid.test(value)),
+            timeouts.detect,
             `${scenario.id} permission prompt`,
           )
-          const promptText = relevant(tui!.screen(), prompt)
-          if (!/Allow once/i.test(promptText)) {
-            throw new Error(`Managed prompt did not offer Allow once; text:\n${promptText.slice(-1200)}`)
-          }
-          if (!scenario.expect.match.test(before)) {
-            throw new Error(
-              `Expected ${scenario.expect.match} in permission prompt; text:\n${promptText.slice(-1200)}`,
-            )
-          }
-          if (scenario.expect.avoid && scenario.expect.avoid.test(before)) {
-            throw new Error(`Unexpected ${scenario.expect.avoid} before approval; text:\n${before.slice(-1200)}`)
-          }
           observed.push(before.slice(0, 1200))
           await safeShoot(scenario.id)
           tui!.enter()
           const after = await waitScreen(
             tui!,
             new RegExp(`Finished ${escapeRegex(scenario.id)}\\.`),
-            40000,
+            timeouts.complete,
             `${scenario.id} completion after Allow once`,
             (value) => relevant(value, prompt),
           )
@@ -186,7 +220,7 @@ export async function runChatGroup(input: {
         }
 
         let missing = false
-        const deadline = Date.now() + 40000
+        const deadline = Date.now() + timeouts.detect
         let matched = false
         let text = ""
         while (Date.now() < deadline) {
@@ -204,10 +238,10 @@ export async function runChatGroup(input: {
             matched = true
             break
           }
-          await Bun.sleep(120)
+          await sleep(120)
         }
         if (missing) {
-          await Bun.sleep(250)
+          await sleep(250)
           const missingText = relevant(tui!.screen(), prompt)
           const notApplicable = scenario.notApplicableWhenMissing === true
           await safeShoot(`${scenario.id}-${notApplicable ? "not-applicable" : "missing-tool"}`)
@@ -229,14 +263,9 @@ export async function runChatGroup(input: {
           throw new Error(`Expected ${scenario.expect.match} did not appear; screen=${text.slice(-1200)}`)
         }
         const finalPattern = finishedPattern(scenario.id)
-        let final = text
-        try {
-          final = await waitScreen(tui!, finalPattern, 30000, `${scenario.id} completion`, (value) =>
-            relevant(value, prompt),
-          )
-        } catch {
-          final = relevant(tui!.screen(), prompt)
-        }
+        const final = await waitScreen(tui!, finalPattern, timeouts.complete, `${scenario.id} completion`, (value) =>
+          relevant(value, prompt),
+        )
         const results = fx.toolResults().join("\n")
         const evidence = [final, results].join("\n")
         const visibleNow = scenario.expect.match.test(evidence)
@@ -315,6 +344,6 @@ export async function runChatGroup(input: {
     } catch {
       // TUI cleanup is best effort
     }
-    cleanupFixture(ctx)
+    cleanup(ctx)
   }
 }

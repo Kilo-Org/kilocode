@@ -35,6 +35,9 @@ describe("CLI/TUI transcript assertions", () => {
       ),
     ).toContain("Blocked by your organization's policy")
     expect(assertAbsent("Finished BIN-01-neutral.", /blocked by your organization/i, "allow")).toContain("Finished")
+    expect(() =>
+      assertAbsent("Blocked by your organization's policy", /blocked by your organization/i, "deny"),
+    ).toThrow("Unexpected /blocked by your organization/i for deny")
     expect(assertPermissionPrompt("Permission required Allow once Reject", "manual ask")).toContain("Allow once")
   })
 

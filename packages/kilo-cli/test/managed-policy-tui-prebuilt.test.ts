@@ -172,6 +172,13 @@ describe("prebuilt artifact validation", () => {
         validateDistribution({ dir: missingCompanion, target: { os: "linux", arch: "x64" } }),
       ).rejects.toMatchObject({ code: "distribution" })
 
+      const emptyCompanion = join(root, "empty-companion")
+      distribution(emptyCompanion)
+      writeFileSync(join(emptyCompanion, "tree-sitter/tree-sitter.wasm"), "")
+      await expect(
+        validateDistribution({ dir: emptyCompanion, target: { os: "linux", arch: "x64" } }),
+      ).rejects.toMatchObject({ code: "distribution" })
+
       const external = join(root, "external-tree-sitter")
       mkdirSync(external)
       writeFileSync(join(external, "tree-sitter.wasm"), "external\n")
@@ -257,6 +264,12 @@ describe("prebuilt artifact validation", () => {
       mkdirSync(incomplete)
       writeFileSync(join(incomplete, "container.js"), "only one\n")
       await expect(validateHelpers({ dir: incomplete })).rejects.toMatchObject({ code: "helper" })
+
+      const emptyHelper = join(root, "empty-helper")
+      mkdirSync(emptyHelper)
+      for (const item of HELPER_FILES) writeFileSync(join(emptyHelper, item.name), `helper ${item.name}\n`)
+      writeFileSync(join(emptyHelper, "mcp-lifecycle-stdio.js"), "")
+      await expect(validateHelpers({ dir: emptyHelper })).rejects.toMatchObject({ code: "helper" })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

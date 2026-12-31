@@ -11,6 +11,7 @@ import {
   type PolicyMode,
   type ProfileOptions,
 } from "@kilocode/kilo-e2e/managed-policy/fixture"
+import { decode } from "./assertions"
 import { binary, command, display, run, waitFor } from "./tmux"
 
 export type FixtureContext = {
@@ -28,37 +29,60 @@ export async function enroll(fx: ManagedPolicyFixture) {
   })
 }
 
-export async function setupFixture(input: {
-  options?: FixtureOptions
-  profile?: ProfileOptions
-  policy?: PolicyMode
-  loginOnly?: boolean
-}): Promise<FixtureContext> {
-  const root = mkdtempSync(join(tmpdir(), "kmp-tui-"))
-  const home = join(root, "home")
-  const workspace = join(root, "workspace")
-  for (const dir of [
-    home,
-    workspace,
-    join(home, "config"),
-    join(home, "cache"),
-    join(home, "state"),
-    join(home, "data"),
-  ]) {
-    mkdirSync(dir, { recursive: true })
-  }
-  prepareWorkspace(workspace, root)
-  Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
+export type FixtureSetupDeps = {
+  makeTempDir?: () => string
+  gitInit?: (workspace: string) => { exitCode: number; stderr: string }
+  startFixture?: (input: { home: string; workspace: string; options?: FixtureOptions }) => ManagedPolicyFixture
+  enroll?: (fx: ManagedPolicyFixture) => Promise<void>
+}
+
+function defaultGitInit(workspace: string) {
+  const proc = Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "pipe" })
+  return { exitCode: proc.exitCode ?? 1, stderr: decode(proc.stderr ?? undefined) }
+}
+
+export async function setupFixture(
+  input: {
+    options?: FixtureOptions
+    profile?: ProfileOptions
+    policy?: PolicyMode
+    loginOnly?: boolean
+  },
+  deps: FixtureSetupDeps = {},
+): Promise<FixtureContext> {
+  const makeTempDir = deps.makeTempDir ?? (() => mkdtempSync(join(tmpdir(), "kmp-tui-")))
+  const gitInit = deps.gitInit ?? defaultGitInit
+  const startFixture = deps.startFixture ?? startManagedPolicyFixture
+  const login = deps.enroll ?? enroll
+  let root: string | undefined
   let fixture: ManagedPolicyFixture | undefined
   try {
-    fixture = startManagedPolicyFixture({ home, workspace, options: input.options })
+    root = makeTempDir()
+    const home = join(root, "home")
+    const workspace = join(root, "workspace")
+    for (const dir of [
+      home,
+      workspace,
+      join(home, "config"),
+      join(home, "cache"),
+      join(home, "state"),
+      join(home, "data"),
+    ]) {
+      mkdirSync(dir, { recursive: true })
+    }
+    prepareWorkspace(workspace, root)
+    const git = gitInit(workspace)
+    if (git.exitCode !== 0) {
+      throw new Error(`git init failed in fixture workspace (exit ${git.exitCode}): ${git.stderr.trim()}`)
+    }
+    fixture = startFixture({ home, workspace, options: input.options })
     fixture.setProfile(input.profile ?? { hasPersonalAccount: true })
     fixture.setPolicy({ kind: "document" })
     fixture.setScript([{ kind: "text", text: "Ready." }])
     if (input.loginOnly) {
       await command(binary, ["account", "login", "--device"], { cwd: workspace, env: fixture.env })
     } else {
-      await enroll(fixture)
+      await login(fixture)
     }
     fixture.setPolicy(input.policy ?? { kind: "document" })
     clearPolicyCache(home)
@@ -70,7 +94,7 @@ export async function setupFixture(input: {
       // fixture cleanup is best effort
     }
     try {
-      rmSync(root, { recursive: true, force: true })
+      if (root) rmSync(root, { recursive: true, force: true })
     } catch {
       // temp cleanup is best effort
     }
@@ -78,7 +102,7 @@ export async function setupFixture(input: {
   }
 }
 
-export function cleanupFixture(ctx: FixtureContext | undefined) {
+export function cleanupFixture(ctx: { root: string; fixture: { stop: () => void } } | undefined) {
   if (!ctx) return
   try {
     ctx.fixture.stop()

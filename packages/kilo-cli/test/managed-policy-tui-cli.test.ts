@@ -245,6 +245,7 @@ describe("CLI/TUI shared Docker container options", () => {
       KILO_DRIVER_SHA: "1".repeat(64),
       KILO_MCP_SHA: "3".repeat(64),
       KILO_TARGET: "linux-arm64",
+      KILO_PLATFORM: "linux/arm64",
       KILO_IMAGE: "kilo-tui-policy-lab:local",
       KILO_COMMIT: "b".repeat(40),
     })
@@ -274,6 +275,12 @@ describe("CLI/TUI shared Docker container options", () => {
       }),
     )
     expect(rootless).not.toContain("--user")
+    expect(
+      containerOptions({
+        ...base(),
+        target: { arch: "x64", target: "linux-x64", platform: "linux/amd64" },
+      }).env?.KILO_PLATFORM,
+    ).toBe("linux/amd64")
     for (const shell of ["zsh", "sh", "dash", "ksh"] as const) {
       const mode = containerOptions({ ...base(), shell, commit: null })
       expect(mode.env?.KILO_MODE).toBe(shell)

@@ -1,5 +1,5 @@
-import type { PolicyMode } from "@kilocode/kilo-e2e/managed-policy/fixture"
-import { footer as footerText, hasDollar, relevant } from "./assertions"
+import type { ModelStep, PolicyMode } from "@kilocode/kilo-e2e/managed-policy/fixture"
+import { footer, hasDollar, relevant } from "./assertions"
 import { cleanupFixture, setupFixture } from "./fixture"
 import {
   closeDialog,
@@ -13,6 +13,25 @@ import {
   type Tui,
 } from "./tmux"
 import type { TuiCaseResult } from "./report"
+
+export type ReloadFixture = {
+  stop: () => void
+  env: Record<string, string>
+  workspace: string
+  browserLog: string
+  setPolicy: (policy: PolicyMode) => number
+  setScript: (script: ModelStep[]) => void
+  policyFetches: () => number[]
+  toolResults: () => string[]
+}
+
+export type ReloadRuntime = {
+  setup?: (input: Parameters<typeof setupFixture>[0]) => Promise<{ root: string; fixture: ReloadFixture }>
+  cleanup?: (ctx: { root: string; fixture: { stop: () => void } } | undefined) => void
+  launch?: (fx: ReloadFixture) => Promise<Tui>
+  reloadPolicy?: (tui: Tui, fx: ReloadFixture, revision: number) => Promise<void>
+  timeouts?: Partial<{ wait: number; prompt: number; turn: number }>
+}
 
 function recordCase(cases: TuiCaseResult[], item: TuiCaseResult) {
   cases.push(item)
@@ -31,8 +50,18 @@ function policy(configuration?: Record<string, true>, tools?: Record<string, unk
 export async function runReloadCase(
   entry: { id: string; title: string },
   cases: TuiCaseResult[],
+  runtime: ReloadRuntime = {},
 ) {
-  let ctx: Awaited<ReturnType<typeof setupFixture>> | undefined
+  const setup = runtime.setup ?? setupFixture
+  const cleanup = runtime.cleanup ?? cleanupFixture
+  const launch = runtime.launch ?? launchTui
+  const reload = runtime.reloadPolicy ?? reloadPolicy
+  const timeouts = {
+    wait: runtime.timeouts?.wait ?? 10000,
+    prompt: runtime.timeouts?.prompt ?? 30000,
+    turn: runtime.timeouts?.turn ?? 40000,
+  }
+  let ctx: { root: string; fixture: ReloadFixture } | undefined
   let tui: Tui | undefined
   const id = entry.id
   const shots: string[] = []
@@ -44,7 +73,7 @@ export async function runReloadCase(
   }
   const expectDollars = async (visible: boolean, label: string) => {
     const line = await waitFor(
-      () => footerText(tui!.raw()),
+      () => footer(tui!.raw()),
       (value) => hasDollar(value) === visible,
       15000,
       label,
@@ -52,16 +81,16 @@ export async function runReloadCase(
     return line
   }
   try {
-    ctx = await setupFixture({
+    ctx = await setup({
       options: { byok: id === "RL-01-reload-policy-ui" },
       policy: policy(),
     })
     const fx = ctx.fixture
-    tui = await launchTui(fx)
+    tui = await launch(fx)
     const prompt = `E2E ${id}: reload probe`
     fx.setScript([
       { kind: "tool", tool: "read", args: { filePath: "$WS/src/allowed.txt" } },
-      { kind: "text", text: `Finished ${id}.` },
+      { kind: "text", text: `Finished ${id}.`, usage: { input: 2_000_000, output: 1_500_000 } },
     ])
 
     if (id === "RL-01-reload-policy-ui") {
@@ -70,7 +99,7 @@ export async function runReloadCase(
       await safeShoot(`${id}-before`)
       await closeDialog(tui)
       const revision = fx.setPolicy(policy({ disable_client_byok: true }))
-      await reloadPolicy(tui, fx, revision)
+      await reload(tui, fx, revision)
       const after = await openSlashFull(tui, "/connect", /Connect an integration|Connect a provider/i, "provider dialog after reload")
       observed.push(after.slice(0, 1200))
       await safeShoot(`${id}-after`)
@@ -80,31 +109,33 @@ export async function runReloadCase(
       }
     } else if (id === "RL-02-reload-dollars") {
       await submit(tui, prompt)
-      await waitScreen(tui, new RegExp(`Finished ${id}\\.`), 40000, "dollar probe turn", (text) =>
+      await waitScreen(tui, new RegExp(`Finished ${id}\\.`), timeouts.turn, "dollar probe turn", (text) =>
         relevant(text, prompt),
       )
       observed.push(`before: ${await expectDollars(true, "session cost before reload")}`)
       await safeShoot(`${id}-before`)
       const hidden = fx.setPolicy(policy({ hide_session_dollar_values: true }))
-      await reloadPolicy(tui, fx, hidden)
+      await reload(tui, fx, hidden)
       observed.push(`hidden: ${await expectDollars(false, "session cost hidden after reload")}`)
       await safeShoot(`${id}-hidden`)
       const restored = fx.setPolicy(policy())
-      await reloadPolicy(tui, fx, restored)
+      await reload(tui, fx, restored)
       observed.push(`restored: ${await expectDollars(true, "session cost restored after reload")}`)
       await safeShoot(`${id}-restored`)
     } else if (id === "RL-03-policy-revision-mid-prompt") {
       const ask = fx.setPolicy(policy(undefined, { read: "ask" }))
-      await reloadPolicy(tui, fx, ask)
+      await reload(tui, fx, ask)
       await submit(tui, prompt)
-      await waitScreen(tui, /Permission required/i, 30000, "permission prompt", (text) => relevant(text, prompt))
+      await waitScreen(tui, /Permission required/i, timeouts.prompt, "permission prompt", (text) =>
+        relevant(text, prompt),
+      )
       await safeShoot(`${id}-prompt`)
       const revised = fx.setPolicy(policy(undefined, { read: "allow" }))
       tui.enter()
       const final = await waitScreen(
         tui,
         new RegExp(`Finished ${id}\\.`),
-        30000,
+        timeouts.prompt,
         "revision probe completion",
         (text) => relevant(text, prompt),
       )
@@ -121,29 +152,28 @@ export async function runReloadCase(
       observed.push("policy revision changed while approval was pending; stale approval was refused")
       await safeShoot(`${id}-result`)
     } else if (id === "RL-04-reload-unrestricted") {
+      const revocation = /Your organization does not allow unrestricted mode\./i
       const revoked = fx.setPolicy(policy(undefined, undefined, { unrestricted_mode: "deny" }))
-      await reloadPolicy(tui, fx, revoked)
+      await reload(tui, fx, revoked)
       await enterCommand(tui, "/auto-approve")
       const restricted = await waitFor(
         () => tui!.screen(),
-        (text) => /unrestricted|Auto-approve/i.test(text),
-        10000,
-        "unrestricted auto-approve surface",
+        (text) => revocation.test(text),
+        timeouts.wait,
+        "unrestricted auto-approve restriction",
       )
       observed.push(restricted.slice(0, 1200))
       await safeShoot(`${id}-restricted`)
-      if (!/Your organization does not allow unrestricted mode\./i.test(restricted)) {
-        throw new Error(`Expected unrestricted-mode message; text:\n${restricted.slice(-1200)}`)
-      }
       await closeDialog(tui)
       const restored = fx.setPolicy(policy())
-      await reloadPolicy(tui, fx, restored)
+      await reload(tui, fx, restored)
       await enterCommand(tui, "/auto-approve")
+      const allowed = /Auto-approve enabled\. Permission requests are approved automatically\./i
       const after = await waitFor(
         () => tui!.screen(),
-        (text) => /Auto-approve/i.test(text),
-        10000,
-        "auto-approve after restore",
+        (text) => allowed.test(text) && !revocation.test(text),
+        timeouts.wait,
+        "restored auto-approve surface without restriction",
       )
       observed.push(`restored: ${after.slice(0, 800)}`)
       await safeShoot(`${id}-restored`)
@@ -180,6 +210,6 @@ export async function runReloadCase(
     } catch {
       // TUI cleanup is best effort
     }
-    cleanupFixture(ctx)
+    cleanup(ctx)
   }
 }

@@ -11,6 +11,8 @@ import {
   buildUiScenarios,
   listManagedPolicyScenarios,
   type ChatScenario,
+  type ManagedPolicyCatalogEntry,
+  type UiScenario,
 } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import { managedPolicyExitCode, writeManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
 import { runChatGroup } from "./chat"
@@ -26,6 +28,12 @@ import {
 } from "./report"
 import { command, mode, outputRoot, prepareArtifactDirs, binary } from "./tmux"
 import { runUiCase } from "./ui"
+
+export function platformFromTarget(target: string) {
+  const [os, arch] = target.split("-")
+  if (!os || !arch) return target
+  return `${os}/${arch === "x64" ? "amd64" : arch}`
+}
 
 function sha256File(path: string) {
   try {
@@ -55,8 +63,25 @@ function selectedEntries() {
   return listManagedPolicyScenarios(tokens)
 }
 
-async function runCatalog(cases: TuiCaseResult[]) {
-  const entries = selectedEntries()
+export type CatalogRunOptions = {
+  entries?: readonly ManagedPolicyCatalogEntry[]
+  runners?: {
+    runUiCase?: (scenario: UiScenario, cases: TuiCaseResult[]) => Promise<void>
+    runReloadCase?: (entry: { id: string; title: string }, cases: TuiCaseResult[]) => Promise<void>
+    runChatGroup?: (input: {
+      id: string
+      options: ReturnType<typeof v2FixtureOptionsForCase>
+      scenarios: ChatScenario[]
+      cases: TuiCaseResult[]
+    }) => Promise<void>
+  }
+}
+
+export async function runCatalog(cases: TuiCaseResult[], options: CatalogRunOptions = {}) {
+  const entries = options.entries ?? selectedEntries()
+  const executeUi = options.runners?.runUiCase ?? runUiCase
+  const executeReload = options.runners?.runReloadCase ?? runReloadCase
+  const executeChat = options.runners?.runChatGroup ?? runChatGroup
   const chatById = new Map(
     buildChatScenarios(MANAGED_POLICY_CONTEXT_TOKENS).map((item) => [item.id, item] as const),
   )
@@ -68,7 +93,7 @@ async function runCatalog(cases: TuiCaseResult[]) {
     scenarios: ChatScenario[]
   }
   const chatBuckets = new Map<string, ChatBucket>()
-  const ordered: typeof entries = []
+  const ordered: ManagedPolicyCatalogEntry[] = []
 
   for (const entry of entries) {
     const support = v2CaseSupport(entry.id)
@@ -132,18 +157,18 @@ async function runCatalog(cases: TuiCaseResult[]) {
     if (entry.group !== "CFG") continue
     const ui = uiById.get(entry.id)!
     const temp: TuiCaseResult[] = []
-    await runUiCase(ui, temp)
+    await executeUi(ui, temp)
     for (const item of temp) results.set(item.id, item)
   }
   for (const entry of ordered) {
     if (entry.group !== "RELOAD") continue
     const temp: TuiCaseResult[] = []
-    await runReloadCase(entry, temp)
+    await executeReload(entry, temp)
     for (const item of temp) results.set(item.id, item)
   }
   for (const bucket of chatBuckets.values()) {
     const temp: TuiCaseResult[] = []
-    await runChatGroup({
+    await executeChat({
       id: "chat",
       options: bucket.options,
       scenarios: bucket.scenarios,
@@ -223,6 +248,7 @@ async function main() {
   const mcpSha = /^[0-9a-f]{64}$/.test(process.env.KILO_MCP_SHA ?? "")
     ? process.env.KILO_MCP_SHA!
     : sha256File("/artifacts/driver/mcp-lifecycle-stdio.js")
+  const target = process.env.KILO_TARGET ?? `${process.platform}-${process.arch}`
   const run: TuiRun = {
     mode,
     selectors: drill
@@ -235,8 +261,8 @@ async function main() {
     finishedAt: new Date().toISOString(),
     binaryVersion: await binaryVersion(),
     binarySha256: binarySha,
-    target: process.env.KILO_TARGET ?? `${process.platform}-${process.arch}`,
-    platform: process.env.KILO_TARGET ?? `${process.platform}/${process.arch}`,
+    target,
+    platform: process.env.KILO_PLATFORM ?? platformFromTarget(target),
     bun: Bun.version,
     image: process.env.KILO_IMAGE ?? "unknown",
     display: "1440x900x24 Xvfb",
@@ -269,4 +295,4 @@ async function main() {
   process.exit(managedPolicyExitCode(report))
 }
 
-await main()
+if (import.meta.main) await main()

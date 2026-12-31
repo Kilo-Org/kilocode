@@ -291,7 +291,10 @@ export async function validateDistribution(input: {
   const companions = distributionFiles(input.target.os)
   for (const file of companions) {
     const path = join(input.dir, file)
-    await regular(path, `Incomplete CLI distribution: missing ${file}`, "distribution")
+    const entry = await regular(path, `Incomplete CLI distribution: missing ${file}`, "distribution")
+    if (entry.size === 0) {
+      throw new PrebuiltError("distribution", `Incomplete CLI distribution: empty ${file}`)
+    }
     await contained(root, path, `CLI distribution file ${file}`)
   }
   return { ...validated, companions: [...companions] }
@@ -319,8 +322,10 @@ export async function validateHelpers(input: {
   await directory(input.dir, "Prepared helper input directory", "helper")
   const entries = await Promise.all(
     HELPER_FILES.map(async (item) => {
-      await regular(join(input.dir, item.name), `Missing helper input ${item.name}`, "helper")
-      return [item.key, await sha256(join(input.dir, item.name))] as const
+      const path = join(input.dir, item.name)
+      const entry = await regular(path, `Missing helper input ${item.name}`, "helper")
+      if (entry.size === 0) throw new PrebuiltError("helper", `Helper input ${item.name} is empty`)
+      return [item.key, await sha256(path)] as const
     }),
   )
   const digests = Object.fromEntries(entries) as HelperDigests
