@@ -5,6 +5,7 @@ package ai.kilocode.backend.rpc
 import ai.kilocode.backend.app.AccountSuperseded
 import ai.kilocode.backend.app.KiloAppState
 import ai.kilocode.backend.app.KiloBackendAppService
+import ai.kilocode.backend.mcp.KiloAgentManagerMcpService
 import ai.kilocode.backend.telemetry.KiloBackendTelemetry
 import ai.kilocode.backend.app.LoadError
 import ai.kilocode.backend.app.LoadFailure
@@ -17,6 +18,7 @@ import ai.kilocode.backend.workspace.KiloWorktreeIndexSettings
 import ai.kilocode.jetbrains.api.model.KiloProfile200Response
 import ai.kilocode.log.KiloLog
 import ai.kilocode.log.LogConfig
+import ai.kilocode.rpc.dto.AgentManagerMcpStatusDto
 import ai.kilocode.rpc.dto.ConfigPatchDto
 import ai.kilocode.rpc.KiloAppRpcApi
 import ai.kilocode.rpc.dto.DeviceAuthDto
@@ -190,6 +192,12 @@ class KiloAppRpcApiImpl internal constructor(
             }
         }
     }
+
+    override suspend fun agentManagerMcpStatus(): AgentManagerMcpStatusDto =
+        service<KiloAgentManagerMcpService>().status()
+
+    override suspend fun setAgentManagerMcp(enabled: Boolean): AgentManagerMcpStatusDto =
+        service<KiloAgentManagerMcpService>().setEnabled(enabled)
 
     override suspend fun backendLogFile(): LogFileDto? = withContext(Dispatchers.IO) {
         val path = KiloLog.logFile()

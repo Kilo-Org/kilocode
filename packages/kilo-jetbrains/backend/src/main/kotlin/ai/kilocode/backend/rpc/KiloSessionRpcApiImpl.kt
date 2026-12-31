@@ -10,6 +10,7 @@ import ai.kilocode.backend.app.KiloBackendActivityManager
 import ai.kilocode.backend.app.KiloBackendChatManager
 import ai.kilocode.backend.app.KiloBackendSessionManager
 import ai.kilocode.backend.cli.KiloCliDataParser
+import ai.kilocode.backend.mcp.KiloAgentManagerMcpService
 import ai.kilocode.backend.workspace.KiloBackendWorkspaceManager
 import ai.kilocode.log.ChatLogSummary
 import ai.kilocode.rpc.KiloSessionRpcApi
@@ -106,10 +107,22 @@ class KiloSessionRpcApiImpl internal constructor(
     override suspend fun recent(directory: String, limit: Int): SessionListDto =
         ready { withContext(Dispatchers.IO) { sessions.recent(directory, limit) } }
 
+    private suspend fun syncMcp(directory: String) {
+        if (directory.isBlank() || HostedIDs.isWorkspace(directory)) return
+        try {
+            service<KiloAgentManagerMcpService>().awaitDirectory(directory)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("Agent Manager MCP registration failed for $directory", e)
+        }
+    }
+
     override suspend fun create(directory: String): SessionDto {
         app.requireReady()
         requireLocalDir(directory, "create")
         log.info("create session: directory=$directory")
+        syncMcp(directory)
         val session = workspaces.get(directory).createSession()
         log.info("create session: id=${session.id}, directory=$directory")
         return session
@@ -227,6 +240,7 @@ class KiloSessionRpcApiImpl internal constructor(
     override suspend fun prompt(id: String, directory: String, prompt: PromptDto) = submit {
         log.info("prompt RPC: session=$id, dir=$directory, parts=${prompt.parts.size}")
         if (hosted.isHosted(id)) return@submit hosted.prompt(id, organization(), prompt)
+        syncMcp(directory)
         chat.prompt(id, directory, prompt)
     }
 
@@ -239,6 +253,7 @@ class KiloSessionRpcApiImpl internal constructor(
     ) = submit {
         log.info("command RPC: session=$id, dir=$directory, command=$command, parts=${prompt.parts.size}")
         if (hosted.isHosted(id)) return@submit hosted.command(id, organization(), command, arguments, prompt)
+        syncMcp(directory)
         chat.command(id, directory, command, arguments, prompt)
     }
 

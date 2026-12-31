@@ -1,5 +1,6 @@
 package ai.kilocode.client.app
 
+import ai.kilocode.rpc.dto.AgentManagerMcpStatusDto
 import ai.kilocode.rpc.KiloAppRpcApi
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.ConfigPatchDto
@@ -161,6 +162,12 @@ class ManualRetentionRealCliTest {
         suspend fun patchRetention(policy: RetentionPatchDto) {
             updateConfig(ConfigPatchDto(retention = policy))
         }
+
+        override suspend fun agentManagerMcpStatus(): AgentManagerMcpStatusDto =
+            error("agentManagerMcpStatus is a tripwire for the retention harness")
+
+        override suspend fun setAgentManagerMcp(enabled: Boolean): AgentManagerMcpStatusDto =
+            error("setAgentManagerMcp is a tripwire for the retention harness")
 
         override suspend fun updateConfig(patch: ConfigPatchDto): KiloAppStateDto {
             val retention = patch.retention

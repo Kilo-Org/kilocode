@@ -151,6 +151,18 @@ class KiloWorkspaceService internal constructor(
         }
     }
 
+    /** Resolve [hint] to an existing backend directory, or null when the backend cannot validate it. */
+    suspend fun resolveDirectoryOrNull(projectId: ProjectId?, hint: String): String? {
+        return try {
+            call { resolveDirectory(projectId, hint) }?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LOG.warn("Failed to resolve directory for hint=$hint", e)
+            null
+        }
+    }
+
     /** Trigger a full reload of workspace data for [directory]. */
     fun reload(directory: String) {
         cs.launch {
