@@ -93,7 +93,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
             "/repo/.kilo/worktrees/feature-x",
             parentBranch = "main",
         ))
-        assertEquals("feature/x -> main", worktree.description)
+        assertEquals("feature/x → main", worktree.description)
         assertTrue(worktree.search.contains("main"))
 
         val origin = local(WorktreeDto(
@@ -105,7 +105,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
             remote = "origin",
             parentBranchRecorded = true,
         ))
-        assertEquals("feature/y -> base-only", origin.description)
+        assertEquals("feature/y → base-only", origin.description)
 
         val detached = local(WorktreeDto(
             "/repo/.kilo/worktrees/detached",
