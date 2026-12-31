@@ -75,6 +75,7 @@ async function getProjectIdFromGit(directory: string): Promise<string | undefine
       stdin: "ignore",
       stdout: "pipe",
       stderr: "ignore",
+      windowsHide: true,
     })
     const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
     return code === 0 ? text.trim() : undefined
