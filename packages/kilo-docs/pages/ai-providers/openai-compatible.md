@@ -127,6 +127,30 @@ You can also set the API key via an environment variable instead of putting it i
 }
 ```
 
+**Example: configuring Vuto 2 with `VUTO_API_KEY`**
+
+```jsonc
+{
+  "provider": {
+    "vuto": {
+      "npm": "@ai-sdk/openai-compatible",
+      "env": ["VUTO_API_KEY"],
+      "models": {
+        "vuto-2": {
+          "name": "Vuto 2",
+          "limit": { "context": 524288, "output": 16384 },
+        },
+      },
+      "options": {
+        "baseURL": "https://vuto.ai/v2",
+      },
+    },
+  },
+}
+```
+
+See the [Vuto developer docs](https://vuto.ai/developers) for API keys and endpoint details.
+
 {% /tab %}
 {% /tabs %}
 
