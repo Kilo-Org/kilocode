@@ -118,7 +118,7 @@ const toolLayer = (directory: string) => {
   )
 }
 
-function installManagedPolicy(layers: readonly PolicyLayer[], configuration?: PolicyConfiguration) {
+function installManagedPolicy(layers: readonly PolicyLayer[], directory: string, configuration?: PolicyConfiguration) {
   return Effect.acquireUseRelease(
     Effect.sync(() =>
       Bun.serve({
@@ -152,7 +152,7 @@ function installManagedPolicy(layers: readonly PolicyLayer[], configuration?: Po
           }),
         }
         const ctx = {
-          location: { directory: "/project" },
+          location: { directory },
           provider: { transform: () => Effect.void, reload: () => Effect.void },
           permission: {
             hook: (_name: "evaluate", fn: (event: never) => Effect.Effect<void>) =>
@@ -255,7 +255,7 @@ const seeded = (
       Effect.andThen(
         Effect.gen(function* () {
           yield* prepareSession(tmp.path, rules)
-          yield* installManagedPolicy(layers, configuration)
+          yield* installManagedPolicy(layers, tmp.path, configuration)
           const registry = yield* registerFileTools()
           yield* body(tmp.path, registry)
         }).pipe(Effect.provide(toolLayer(tmp.path))),
@@ -347,7 +347,7 @@ describe("organization policy built-in tool enforcement", () => {
             "+changed",
             "*** End Patch",
           ].join("\n")
-          expect(yield* executeTool(registry, call("patch", { patchText: patch }))).toMatchObject({ status: "error" })
+          expect(yield* executeTool(registry, call("patch", { patchText: patch }))).toMatchObject(blockedByOrg)
           expect(yield* readFile(path.join(directory, "allowed.txt"))).toBe("allowed\n")
           expect(yield* readFile(path.join(directory, "blocked.txt"))).toBe("blocked\n")
           expect(yield* executeTool(registry, call("write", { path: "blocked-new.txt", content: "x" }))).toMatchObject(
@@ -454,7 +454,7 @@ describe("organization policy built-in tool enforcement", () => {
         const external = path.join(outside.path, "outside.txt")
         yield* seed(outside.path, { "outside.txt": "outside\n" })
         yield* prepareSession(tmp.path, allowReadEdit)
-        yield* installManagedPolicy([{ schema_version: 2, tools: { external_directory: "deny" } }])
+        yield* installManagedPolicy([{ schema_version: 2, tools: { external_directory: "deny" } }], tmp.path)
         const registry = yield* registerFileTools()
         expect(yield* executeTool(registry, call("read", { path: external }))).toMatchObject(blockedByOrg)
         expect(
@@ -475,7 +475,7 @@ describe("organization policy built-in tool enforcement", () => {
     withTempDir((tmp) =>
       Effect.gen(function* () {
         yield* prepareSession(tmp.path, [affect("subagent", "*", "allow")])
-        yield* installManagedPolicy([{ schema_version: 2, tools: { subagent: "deny" } }])
+        yield* installManagedPolicy([{ schema_version: 2, tools: { subagent: "deny" } }], tmp.path)
         const permission = yield* Permission.Service
         expect(
           yield* permission.ask({
@@ -493,7 +493,7 @@ describe("organization policy built-in tool enforcement", () => {
     withTempDir((tmp) =>
       Effect.gen(function* () {
         yield* prepareSession(tmp.path, [affect("subagent", "*", "allow")])
-        yield* installManagedPolicy([{ schema_version: 2, tools: { task: "deny" } }])
+        yield* installManagedPolicy([{ schema_version: 2, tools: { task: "deny" } }], tmp.path)
         const permission = yield* Permission.Service
         const denied = yield* permission
           .assert({ sessionID, agent, action: "subagent", resources: ["general"] })
@@ -515,19 +515,22 @@ describe("organization policy built-in tool enforcement", () => {
           affect("edit", "*", "allow"),
           affect("external_directory", "*", "allow"),
         ])
-        yield* installManagedPolicy([
-          {
-            schema_version: 2,
-            tools: {
-              read: "allow",
-              grep: "ask",
-              glob: "deny",
-              webfetch: "allow",
-              edit: "ask",
-              external_directory: "ask",
+        yield* installManagedPolicy(
+          [
+            {
+              schema_version: 2,
+              tools: {
+                read: "allow",
+                grep: "ask",
+                glob: "deny",
+                webfetch: "allow",
+                edit: "ask",
+                external_directory: "ask",
+              },
             },
-          },
-        ])
+          ],
+          tmp.path,
+        )
         const permission = yield* Permission.Service
         const ask = (action: string) =>
           permission.ask({ sessionID, agent, action, resources: ["src/file.ts"] })
@@ -545,11 +548,12 @@ describe("organization policy built-in tool enforcement", () => {
         expect(yield* block("webfetch")).toBeInstanceOf(Permission.BlockedError)
         // Absent organization tools leave the local allow in place.
         expect(yield* ask("websearch")).toMatchObject({ effect: "allow" })
-        // Unattended automation cannot settle a managed ask.
+        // Unattended automation cannot settle a managed ask even when unattended rules would allow it.
         const unattended = yield* permission
           .assert({ sessionID, agent, action: "grep", resources: ["src/file.ts"] })
-          .pipe(Effect.provideService(Permission.Unattended, []), Effect.flip)
+          .pipe(Effect.provideService(Permission.Unattended, [affect("grep", "*", "allow")]), Effect.flip)
         expect(unattended).toBeInstanceOf(Permission.BlockedError)
+        expect(unattended).toMatchObject({ reason: "Blocked by your organization's policy" })
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )
@@ -575,7 +579,9 @@ describe("organization policy built-in tool enforcement", () => {
         yield* prepareSession(tmp.path)
         const saved = yield* PermissionSaved.Service
         yield* saved.add({ projectID: Project.ID.global, action: "read", resources: ["*"] })
-        yield* installManagedPolicy([{ schema_version: 2, tools: {} }], { disable_auto_approve: true })
+        yield* installManagedPolicy([{ schema_version: 2, tools: {} }], tmp.path, {
+          disable_auto_approve: true,
+        })
         const permission = yield* Permission.Service
         expect(
           yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] }),
@@ -588,7 +594,7 @@ describe("organization policy built-in tool enforcement", () => {
     withTempDir((tmp) =>
       Effect.gen(function* () {
         yield* prepareSession(tmp.path, [affect("read", "*", "allow")])
-        yield* installManagedPolicy([{ schema_version: 2, unrestricted_mode: "deny", tools: {} }])
+        yield* installManagedPolicy([{ schema_version: 2, unrestricted_mode: "deny", tools: {} }], tmp.path)
         const permission = yield* Permission.Service
         expect(
           yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] }),

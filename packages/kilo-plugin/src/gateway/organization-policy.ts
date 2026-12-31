@@ -1,6 +1,5 @@
 import { KiloPermissionPolicy } from "@kilocode/gateway-core"
 import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
-import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { Wildcard } from "@opencode/core/util/wildcard"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
@@ -116,17 +115,6 @@ export function byokBlocked(snapshot: OrganizationPolicySnapshot, now = Date.now
   if (snapshot.state === "unavailable") return true
   if (snapshot.expiresAt !== undefined && now >= snapshot.expiresAt) return true
   return snapshot.state === "active" && snapshot.flags.disableClientByok
-}
-
-/**
- * Whether a snapshot permits automatic approval of ordinary asks: personal work is unrestricted, while an
- * unverified or expired snapshot fails closed and an active policy must allow unrestricted/auto-approve work.
- */
-export function autoApproveAllowed(snapshot: OrganizationPolicySnapshot, now = Date.now()): boolean {
-  if (snapshot.state === "personal") return true
-  if (snapshot.state === "unavailable") return false
-  if (snapshot.expiresAt !== undefined && now >= snapshot.expiresAt) return false
-  return snapshot.unrestricted
 }
 
 export function flagsOf(policy: KiloPermissionPolicy.MemberPolicy): OrganizationPolicyFlags {
@@ -245,18 +233,8 @@ export function evaluate(snapshot: OrganizationPolicySnapshot, event: Permission
 
 function restrictAutoApproval(event: PermissionEvaluation, prohibited: boolean, absent: boolean) {
   if (!prohibited || event.effect !== "allow") return
-  const rules = event.configured ?? event.rules
-  if (rules === undefined) {
-    if (absent) event.effect = "ask"
-    return
-  }
-  const allowed =
-    PermissionPolicy.evaluateAll(
-      PermissionPolicy.fromRules(rules),
-      event.action,
-      event.resources,
-    ) === "allow"
-  if (!allowed) event.effect = "ask"
+  if (event.configuredAllowed === true) return
+  if (event.configuredAllowed === false || absent) event.effect = "ask"
 }
 
 const policyOs =
