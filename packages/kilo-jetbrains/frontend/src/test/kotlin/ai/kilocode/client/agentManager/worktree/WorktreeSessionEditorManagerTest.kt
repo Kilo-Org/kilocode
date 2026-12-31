@@ -199,7 +199,7 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         rpc.session = session("ses_intended", updated = 1.0)
         val payload = PendingPrompt("fix this checkout", "plan", "kilo", "gpt-5", "high")
         edt {
-            controller.onSelect = { id ->
+            controller.onSelect = { id, _ ->
                 if (!controller.isPending(id)) {
                     assertEquals(checkout.id, id)
                     assertEquals(payload, service<PendingWorktreePrompt>().peek(checkout.path)?.prompt)
@@ -895,6 +895,78 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         edt { manager.start() }
         waitUntil { rpc.prompts.size == 1 }
         assertEquals("initial prompt", rpc.prompts.single().third.parts.first().text)
+    }
+
+    fun `test failed hidden startup retries when the editor is shown`() {
+        queue()
+        rpc.listThrows = IllegalStateException("list unavailable")
+        val manager = manager()
+        edt { manager.start() }
+        flush()
+        assertTrue(rpc.prompts.isEmpty())
+
+        rpc.listThrows = null
+        edt { manager.retryStartIfNeeded() }
+        waitUntil { rpc.prompts.size == 1 }
+        assertEquals("initial prompt", rpc.prompts.single().third.parts.first().text)
+    }
+
+    fun `test failed first session creation retries on show`() {
+        queue()
+        rpc.createThrows = IllegalStateException("create unavailable")
+        val manager = manager()
+        edt { manager.start() }
+        flush()
+        assertTrue(rpc.prompts.isEmpty())
+
+        rpc.createThrows = null
+        edt { manager.retryStartIfNeeded() }
+        waitUntil { rpc.prompts.size == 1 }
+    }
+
+    fun `test retry requested during in-flight startup runs after failure`() {
+        queue()
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        installListFailOnce(gate, started)
+        val manager = manager()
+        edt { manager.start() }
+        await(started)
+        edt { manager.retryStartIfNeeded() }
+        gate.complete(Unit)
+        waitUntil { rpc.prompts.size == 1 }
+        assertEquals("initial prompt", rpc.prompts.single().third.parts.first().text)
+        assertEquals(1, rpc.creates)
+    }
+
+    fun `test migration restart during in-flight startup runs after failure`() {
+        queue()
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        installListFailOnce(gate, started)
+        val manager = manager()
+        migration._state.value = MigrationUiState.Needed(detection())
+        flush()
+        edt { manager.start() }
+        await(started)
+        migration._state.value = MigrationUiState.Hidden
+        flush()
+        gate.complete(Unit)
+        waitUntil { rpc.prompts.size == 1 }
+        assertEquals("initial prompt", rpc.prompts.single().third.parts.first().text)
+    }
+
+    fun `test retry start ignores a live session`() {
+        rpc.listed += session("ses_1", 1.0)
+        val manager = manager()
+        edt { manager.start() }
+        flush()
+        val lists = rpc.lists.size
+
+        edt { manager.retryStartIfNeeded() }
+        flush()
+
+        assertEquals(lists, rpc.lists.size)
     }
 
     fun `test editor opening failure retains prompt for reopen`() {
@@ -1970,6 +2042,21 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         val api = object : KiloSessionRpcApi by rpc {
             override suspend fun prompt(id: String, directory: String, prompt: PromptDto) =
                 rpc.prompt(id, directory, prompt).also { sent?.complete(Unit) }
+        }
+        sessions = KiloSessionService(project, coroutines.scope, api)
+    }
+
+    private fun installListFailOnce(gate: CompletableDeferred<Unit>, started: CompletableDeferred<Unit>) {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val api = object : KiloSessionRpcApi by rpc {
+            override suspend fun list(directory: String): SessionListDto {
+                if (calls.incrementAndGet() == 1) {
+                    started.complete(Unit)
+                    gate.await()
+                    throw IllegalStateException("list unavailable")
+                }
+                return rpc.list(directory)
+            }
         }
         sessions = KiloSessionService(project, coroutines.scope, api)
     }

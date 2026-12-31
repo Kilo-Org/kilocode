@@ -8,6 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
     ca-certificates \
+    dash \
     dbus-x11 \
     fontconfig \
     fonts-dejavu-core \
@@ -16,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-unifont \
     git \
     imagemagick \
+    ksh \
     openbox \
     scrot \
     tmux \

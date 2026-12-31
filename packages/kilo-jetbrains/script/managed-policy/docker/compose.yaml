@@ -5,7 +5,7 @@ services:
     image: kilo-policy-lab:local
     init: true
     ports:
-      - "127.0.0.1:6080:6080"
+      - "127.0.0.1:${KILO_LAB_VNC_PORT:-6080}:6080"
     volumes:
       - kilo-policy-lab-state:/state
       - ${KILO_LAB_REPO:-../../../../..}:/work:ro
@@ -13,6 +13,8 @@ services:
     environment:
       KILO_LAB_STATE: /state
       KILO_LAB_WORK: /work
+      KILO_LAB_VNC_HOST_PORT: ${KILO_LAB_VNC_PORT:-6080}
+      KILO_LAB_VNC_BIND: ${KILO_LAB_VNC_BIND:-0.0.0.0}
 volumes:
   kilo-policy-lab-state:
     name: kilo-policy-lab-state

@@ -22,6 +22,46 @@ describe("desktop account documentation", () => {
     expect(quickstart).toContain("**Skip** remains available while authorization isn't ready")
   })
 
+  it("documents browser-first organization authorization and device-code fallback", () => {
+    const quickstart = read("quickstart.md")
+    const start = quickstart.indexOf("**Organization authorization required**")
+    const end = quickstart.indexOf("\n- **Organization access blocked**", start)
+
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+
+    const authorization = quickstart.slice(start, end)
+
+    expect(authorization).toContain("Kilo opens your browser")
+    expect(authorization).toContain(
+      "shows **Copy link**, **Open browser**, and **Cancel**, with no confirmation code",
+    )
+    expect(authorization).toContain("falls back to a device code")
+    expect(authorization).toContain("shows the confirmation code, copy controls, a countdown")
+  })
+
+  it("documents agent-opened tabs, approval, placement, focus, limits, and recursion", () => {
+    const quickstart = read("quickstart.md")
+    const start = quickstart.indexOf("### Agent-opened tabs")
+    const end = quickstart.indexOf("\n### Save and reuse layouts", start)
+
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+
+    const agentTabs = quickstart.slice(start, end)
+
+    expect(agentTabs).toContain("Open an agent tab without starting work")
+    expect(agentTabs).toContain("with a draft message already in the input")
+    expect(agentTabs).toContain("Start a peer agent tab")
+    expect(agentTabs).toContain("immediately start another agent tab with an initial prompt")
+    expect(agentTabs).toContain("The approval card shows the proposed tab's initial prompt and where it will open")
+    expect(agentTabs).toContain("a new side-by-side tab group by default, or a tab in the active group")
+    expect(agentTabs).toContain("doesn't move focus away from the chat you're working in by default")
+    expect(agentTabs).toContain("Use **Focus tab** to jump to the new agent tab")
+    expect(agentTabs).toContain("Each chat has a limit on how many agent tabs can be active at once")
+    expect(agentTabs).toContain("Subagents and peer-agent tabs can't open or start further agent tabs")
+  })
+
   it("documents account selection, policy locks, authorization, and recovery states", () => {
     const general = read("settings/general.md")
 
@@ -33,9 +73,9 @@ describe("desktop account documentation", () => {
     expect(general).toContain("blocked access message")
     expect(general).toContain("**Unavailable account**")
     expect(general).toContain("**Unavailable organization context**")
-    expect(general).toContain("**Open Browser** link")
-    expect(general).toContain("confirmation code with copy controls")
-    expect(general).toContain("a countdown")
+    expect(general).toContain("shows **Copy link**, **Open browser**, and **Cancel**, with no confirmation code")
+    expect(general).toContain("falls back to a device code")
+    expect(general).toContain("shows the confirmation code, copy controls, a countdown")
     const start = general.indexOf("### Organization policy and account access")
     const end = general.indexOf("\n## Appearance", start)
     expect(start).toBeGreaterThanOrEqual(0)

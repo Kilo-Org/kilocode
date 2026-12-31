@@ -21,7 +21,7 @@ Sign in to your **Kilo account** to use frontier models, credits, and organizati
 
 Sign-in isn't complete until the account profile loads and organization access is ready. **Continue** is held while organization authorization is required, organization access is blocked, organization context is unavailable, or organization loading fails, so you can't continue onboarding with an account that can't run requests.
 
-- **Organization authorization required** — If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo prompts you to authorize it. Complete the prompt in your browser, or enter the confirmation code shown in Kilo when the flow uses a device code. Kilo shows the confirmation code, copy controls, a countdown, and **Cancel** while it waits for approval.
+- **Organization authorization required** — If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo prompts you to authorize it. By default, Kilo opens your browser to approve access through a loopback redirect. While it waits, the prompt shows **Copy link**, **Open browser**, and **Cancel**, with no confirmation code. If the browser can't reach the loopback redirect, Kilo falls back to a device code and shows the confirmation code, copy controls, a countdown, and **Cancel** until you approve it in your browser.
 - **Organization access blocked** — If the selected organization's access is blocked, Kilo shows a blocked access message and **Continue** stays unavailable.
 - **Organization context unavailable** — If Kilo can't load your organization context, select **Retry** to try again. You can also retry when loading fails.
 - **Loading fails** — If loading your profile or organization context fails, **Continue** stays unavailable until a retry succeeds.
@@ -34,9 +34,13 @@ A Kilo account is also required to use [conda environments](/docs/desktop/featur
 
 ### 3. Choose an autonomy level
 
-Choose **High autonomy** to leave existing permission overrides unchanged and otherwise use Kilo's defaults, or **Review first** to add permission prompts for file edits and commands, including commands that read `.env` files or print environment variables. High autonomy isn't auto-approve: the separate **Approval mode** control determines how permission requests are answered.
+Choose **High autonomy** to write no permission rules and leave existing permission overrides unchanged, or **Review first** to write a permission preset to your global Kilo config, which is shared with the Kilo CLI and VS Code extension. **Review first** adds permission prompts for file edits and commands, including commands that read `.env` files or print environment variables. It replaces matching existing permission rules, including extra patterns in pattern maps such as `bash` and `read`; when existing rules differ, Kilo warns you before replacing them. Permission keys outside the preset stay unchanged. High autonomy isn't auto-approve: the separate **Approval mode** control determines how permission requests are answered.
 
-### 4. Create a workspace
+### 4. Local model (optional)
+
+On supported NVIDIA RTX GPUs on Windows and Linux, onboarding offers an optional **Local model** step. Select **Install in the background** to start downloading a recommended model from the public NVIDIA catalog and continue setup while it downloads, or select **Skip** to continue without a local model. **Continue** becomes available after the download starts, and also when no model fits your hardware. If the catalog fails to load, retry or skip the step. See [Local inference](/docs/desktop/features/local-inference) for details.
+
+### 5. Create a workspace {% #5-create-a-workspace %}
 
 A workspace groups one or more folders on your machine. The primary folder is the session's working directory; the agent can also access the other folders. A workspace isn't a filesystem sandbox.
 
@@ -61,7 +65,7 @@ The sidebar on the left manages your sessions and workspaces.
 - **New session** (⌘N on macOS, Ctrl+Shift+N on Windows/Linux) opens the New Session page in the workspace selected in the sidebar.
 - **Search** (⌘K / Ctrl+Shift+K) finds past sessions and workspaces.
 - **Saved** lists the chats you've bookmarked and the text you've saved. See [Reading and Saved](/docs/desktop/features/reading#save-text-and-bookmark-chats).
-- **Workspace filter** — choose **All workspaces**, **No workspace** (sessions that aren't in a workspace), or a single workspace. You can also create a [**New workspace**](#4-create-a-workspace) here.
+- **Workspace filter** — choose **All workspaces**, **No workspace** (sessions that aren't in a workspace), or a single workspace. You can also create a [**New workspace**](#5-create-a-workspace) here.
 - **Session list options** {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} — organize the list:
   - **Grouping**: **Status**, **Workspace**, **Updated**, or **Workspace Board** (one section per [workspace board](/docs/desktop/features/workspace-board) column).
   - **Ordering**: **Updated** or **Title**.
@@ -113,13 +117,15 @@ The controls around the input let you:
 
 Below the input, an open chat shows where its changes go: **Local** or the name of its worktree. You choose this when you [start the session](#start-a-session).
 
+After a chat has run, the footer also shows a circular context meter with the used percentage, session input and output token totals, and the session cost in USD. The meter shows **Unknown** instead of a percentage when the context window is unknown and uses warning styling above 85% full. Selecting the meter opens a popover with the used and total context (or **Unknown**), a progress bar, a **Token usage** breakdown (**Input**, **Output**, **Reasoning**, **Cache read**, **Cache write**), session and last-turn cost, and per-model cost shares with input and output tokens and cost. A new chat shows no usage before its first message.
+
 ### Send your first message
 
 Enter your message and send it to start the conversation. See [What you can ask](/docs/desktop/what-you-can-ask) for prompts to get you started. The input grows as you type, up to half the chat's height. Once it's full, drag the handle on its top edge to make it taller, up to 70% of the chat; double-click the handle to reset it.
 
 Enter sends by default; you can switch to ⌘↩ (macOS) or Ctrl+Enter (Windows/Linux) in [Shortcuts](/docs/desktop/settings/general#shortcuts).
 
-While the agent is working, you can keep typing and select **Queue** (or press your send key) to line up your next message. Queued messages appear above the input and are sent one at a time when the agent finishes. Select **Send now** on a queued message to stop the agent's current turn and send that message next. **Stop generating** pauses the queue. Queued messages and anything you've typed but not sent stay with the session when you switch sessions, move a tab into its own window, or reload the window. They're cleared when you quit Kilo Desktop.
+While the agent is working, you can keep typing and select **Queue** (or press your send key) to line up your next message. Queued messages appear above the input and are sent one at a time when the agent finishes. Select **Send now** on a queued message to stop the agent's current turn and send that message next. **Stop generating** stops the response and all running subagents, and pauses the queue. Queued messages and anything you've typed but not sent stay with the session when you switch sessions, move a tab into its own window, or reload the window. They're cleared when you quit Kilo Desktop.
 
 Hover a queued message for more controls:
 
@@ -202,6 +208,25 @@ By default, each tab group you open is added next to the others, and the tab gro
 Select {% svgIcon src="/docs/img/desktop/bot.svg" /%} **Agents** at the top right of a session to see its chats. **Open** lists chats that have a tab; select one to jump to it, or to its window if you popped it out. **Closed** lists chats whose tab you closed; select one to reopen it as a tab. Select **New agent** to start another chat.
 
 A tab's icon shows its status: pulsing blue while it works, amber when it needs you, and a yellow dot when it has finished while you were looking elsewhere.
+
+### Agent-opened tabs
+
+The agent can open other agent tabs in the current session without you opening them yourself:
+
+- **Open an agent tab without starting work** — the agent can open a new agent tab with an empty input, or with a draft message already in the input. The tab opens in a new side-by-side tab group by default, or as a tab in the active group.
+- **Start a peer agent tab** — the agent can ask to open and immediately start another agent tab with an initial prompt. Kilo Desktop asks for approval first. The approval card shows the proposed tab's initial prompt and where it will open (a new side-by-side tab group by default, or a tab in the active group). Select **Approve** to start it or **Cancel** to decline.
+
+Opening an agent tab doesn't move focus away from the chat you're working in by default. Use **Focus tab** to jump to the new agent tab. Each chat has a limit on how many agent tabs can be active at once, and the agent can't open more until you close one. Subagents and peer-agent tabs can't open or start further agent tabs.
+
+### Subagents
+
+When the agent delegates part of a task, each delegation row in the chat represents a subagent. Select a delegation row to open a live, read-only **Subagent** pane in a tab titled with the task. The pane shows the subagent's conversation and the prompt the subagent is waiting on, and reports when the conversation cannot be restored.
+
+Above the message box, the **Subagents** strip shows how many subagents are running. Select it to jump to the first running subagent's row, even if that row is scrolled away or folded.
+
+Stop a single subagent and any subagents it started from its delegation row. **Stop generating** stops the response and all running subagents.
+
+Permission and question prompts raised by a subagent are labeled with the subagent's task. Answer them in the chat's message box or in the subagent's pane.
 
 ### Save and reuse layouts
 

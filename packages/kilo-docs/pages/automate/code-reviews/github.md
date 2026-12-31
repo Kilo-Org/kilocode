@@ -101,7 +101,7 @@ Turn automated reviews on or off for an individual repository to override the in
 
 ### The GitHub App is missing permissions
 
-1. Go to your GitHub Settings → Applications → KiloConnect → Configure
+1. Go to your GitHub Settings → Applications → Kilo GitHub App → Configure
 2. Verify the app has the required permissions listed above
 3. If permissions were changed, you may need to re-authorize
 

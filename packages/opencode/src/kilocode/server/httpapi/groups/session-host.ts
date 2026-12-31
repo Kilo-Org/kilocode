@@ -25,6 +25,8 @@ import {
   WorkspaceChangeScope,
   WorkspaceChanges,
   WorkspaceChangesRefresh,
+  WorkspaceEnvironmentListInput,
+  WorkspaceEnvironmentPage,
   WorkspaceListInput,
   WorkspacePullRequestDiff,
   WorkspacePullRequestDiffFileResult,
@@ -66,6 +68,7 @@ export const SessionHostPaths = {
   workspaceContinue: `${root}/workspace/continue`,
   workspaceProfiles: `${root}/workspace/profiles`,
   workspaceRepositories: `${root}/workspace/repositories`,
+  workspaceEnvironments: `${root}/workspace/environments`,
   workspaceRepositoryCatalog: `${root}/workspace/repositories/catalog`,
   workspaceProfilePersonalDefault: `${root}/workspace/profiles/personal-default`,
   workspaceProfilePersonalDefaultDetail: `${root}/workspace/profiles/personal-default/:profileID`,
@@ -200,6 +203,17 @@ const WorkspaceRepositoriesQuery = WorkspaceRepositoryListInput.mapFields((field
 
 const WorkspaceRepositoryCatalogQuery = WorkspaceRepositoryCatalogInput.mapFields(
   (fields) => ({ ...fields, personal: PersonalQuery }),
+  { unsafePreserveChecks: true },
+)
+
+const WorkspaceEnvironmentsQuery = WorkspaceEnvironmentListInput.mapFields(
+  (fields) => ({
+    ...fields,
+    page: Schema.optional(
+      Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 })),
+    ),
+    personal: PersonalQuery,
+  }),
   { unsafePreserveChecks: true },
 )
 
@@ -351,7 +365,7 @@ export const SessionHostApi = HttpApi.make("session-host")
             identifier: "sessionHost.createWorkspace",
             summary: "Create a hosted workspace",
             description:
-              "Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.",
+              "Create a hosted workspace and, optionally, its initial turn, explicit profile, saved environment, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty additional repository selection, send the organization and integrationID from the repository catalog; an environment cannot be combined with additional repositories. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.",
           }),
         ),
         HttpApiEndpoint.post("continueWorkspace", SessionHostPaths.workspaceContinue, {
@@ -388,6 +402,18 @@ export const SessionHostApi = HttpApi.make("session-host")
             summary: "List eligible additional workspace repositories",
             description:
               "Passively list authorized repositories for a GitHub primary in the selected organization. Preserve the returned integrationID for subsequent pages and create. Only a successful supported catalog response enables additional repositories.",
+          }),
+        ),
+        HttpApiEndpoint.get("listWorkspaceEnvironments", SessionHostPaths.workspaceEnvironments, {
+          query: WorkspaceEnvironmentsQuery,
+          success: described(WorkspaceEnvironmentPage, "Compatible saved workspace environments"),
+          error: SessionErrors,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "sessionHost.listWorkspaceEnvironments",
+            summary: "List compatible saved workspace environments",
+            description:
+              "Passively list display-safe saved environments compatible with the selected personal or organization scope and primary repository. An unsupported, stale, or unauthorized contract fails closed without returning environment configuration or changing Cloud state.",
           }),
         ),
         HttpApiEndpoint.get("listWorkspaceRepositoryCatalog", SessionHostPaths.workspaceRepositoryCatalog, {

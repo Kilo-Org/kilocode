@@ -170,6 +170,32 @@ describe("docker argument assembly", () => {
     ])
   })
 
+  test("emits network, capability, and security option flags", () => {
+    expect(
+      containerRunArgs({
+        image: "kilo:local",
+        network: "none",
+        capDrop: ["ALL"],
+        securityOpt: ["no-new-privileges"],
+      }),
+    ).toEqual([
+      "run",
+      "--rm",
+      "--init",
+      "--network",
+      "none",
+      "--cap-drop",
+      "ALL",
+      "--security-opt",
+      "no-new-privileges",
+      "kilo:local",
+    ])
+    expect(() => containerRunArgs({ image: "img", network: "bad network" })).toThrow(DockerError)
+    expect(() => containerRunArgs({ image: "img", capDrop: ["ALL;rm"] })).toThrow(DockerError)
+    expect(() => containerRunArgs({ image: "img", securityOpt: [""] })).toThrow(DockerError)
+    expect(() => containerRunArgs({ image: "img", securityOpt: ["--privileged"] })).toThrow(DockerError)
+  })
+
   test("omits user on rootless daemons and honors explicit overrides", () => {
     const rootless = containerRunArgs({
       image: "kilo:local",

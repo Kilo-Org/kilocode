@@ -230,6 +230,8 @@ class SessionController(
     // DISCONNECTED -> READY on their initial connection, which history recovery already covers.
     private var lastAppStatus: KiloAppStatusDto? = null
     private var seenReady = false
+    private var lastScope: Pair<String?, String?>? = null
+    private var seenScope = false
     // Whether a READY workspace has been seen, and the previous workspace status. A later
     // non-READY -> READY edge means the CLI reconnected, so recents that failed or went stale during
     // the gap must be refetched even though they already reached a terminal state.
@@ -1231,7 +1233,7 @@ class SessionController(
         assertEdt()
         val permission = (model.state as? SessionState.AwaitingPermission)?.permission
             ?.takeIf { it.id == requestId }
-            ?.takeUnless { it.managed != null && it.state == PermissionRequestState.RESPONDING } ?: return
+            ?.takeUnless { it.manual && it.state == PermissionRequestState.RESPONDING } ?: return
         if (!permission.accepts(reply, rules != null, automatic)) {
             updatePermission(requestId, PermissionRequestState.ERROR, KiloBundle.message("session.permission.refused"))
             return
@@ -1490,6 +1492,10 @@ class SessionController(
                         recoverOnReconnect()
                     }
                     if (state.status == KiloAppStatusDto.READY) seenReady = true
+                    val scope = state.profile?.let { it.email to it.currentOrgId }
+                    val switched = seenScope && lastScope != scope
+                    lastScope = scope
+                    seenScope = true
                     val refreshed = model.app.policy != state.policy
                     model.app = state
                     model.version = app.version
@@ -1499,7 +1505,7 @@ class SessionController(
                     }
                     syncModelSelection()
                     syncConnectionState(refreshed)
-                    if (refreshed || prevStatus != state.status) refreshVisibility()
+                    if (refreshed || prevStatus != state.status || switched) refreshVisibility()
                     refreshAccountOverlay()
                 }
             }
@@ -2384,11 +2390,12 @@ class SessionController(
                 if (current is SessionState.Error && event.reason != "completed") return
                 val finish = model.messages().lastOrNull { it.info.role == "assistant" }?.info?.finish
                 val ended = if (current is SessionState.Error) null else TurnOutcome.classify(event.reason, finish)
+                val detail = event.error?.trim()?.takeIf { it.isNotEmpty() && ended == Outcome.FAILED }
                 if (event.reason == "completed") {
                     capture("Task Completed", sessionProps(event.sessionID) + mapOf("finish" to (finish ?: "none")))
                 }
                 when {
-                    ended != null -> model.setState(SessionState.TurnEnded(ended, finish))
+                    ended != null -> model.setState(SessionState.TurnEnded(ended, finish, detail))
                     event.reason == "completed" -> {
                         model.setState(SessionState.Idle)
                     }
@@ -2784,10 +2791,10 @@ class SessionController(
     @RequiresEdt
     private fun enqueue(perm: Permission) {
         // Core can upgrade a pending request in place. A late machine refusal must not undo it.
-        if (pending[perm.id]?.managed != null && perm.managed == null) return
+        if (pending[perm.id]?.manual == true && !perm.manual) return
         pending[perm.id] = perm
         val current = model.state as? SessionState.AwaitingPermission ?: return
-        if (current.permission.id == perm.id && current.permission.managed != perm.managed) {
+        if (current.permission.id == perm.id && current.permission.approvalKey != perm.approvalKey) {
             model.setState(SessionState.AwaitingPermission(perm))
         }
     }
@@ -3789,7 +3796,10 @@ class SessionController(
                 out.add("[error]")
                 out.add("[${state.message}]")
             }
-            is SessionState.TurnEnded -> out.add("[${state.outcome.name.lowercase()}]")
+            is SessionState.TurnEnded -> {
+                out.add("[${state.outcome.name.lowercase()}]")
+                state.detail?.takeIf { it.isNotBlank() }?.let { out.add("[$it]") }
+            }
             is SessionState.LoginRequired -> {
                 out.add("[login-required]")
                 out.add("[${state.message}]")
@@ -3956,7 +3966,7 @@ private fun ConfigWarningDto.toDetailLine(): String {
 
 private fun toPermission(dto: PermissionRequestDto, hosted: Boolean): Permission {
     val ref = dto.tool?.let { ToolCallRef(it.messageID, it.callID) }
-    val state = dto.metadata["state"]?.takeIf { dto.managed == null }?.let { raw ->
+    val state = dto.metadata["state"]?.takeIf { dto.managed == null && dto.approval == null }?.let { raw ->
         PermissionRequestState.values().firstOrNull { item -> item.name.equals(raw, ignoreCase = true) }
     } ?: PermissionRequestState.PENDING
     val diffs = dto.fileDiffs.map {
@@ -3999,6 +4009,7 @@ private fun toPermission(dto: PermissionRequestDto, hosted: Boolean): Permission
         state = state,
         hosted = hosted,
         managed = dto.managed,
+        approval = dto.approval,
     )
 }
 

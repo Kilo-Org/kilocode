@@ -37,7 +37,7 @@ bun run schema:check
 | `src/process.ts` | Subprocess invocation with timeout and cancellation. |
 | `src/git.ts` | Deterministic git fixture. |
 | `src/docker.ts` | Host-side Docker runner contract: target/platform mapping, image cache, container args/mounts/ports/user, signals, cleanup, and exit propagation. |
-| `src/managed-policy/scenarios.ts` | Shared 102-case managed-policy catalog, 11-case zsh selectors, and list helpers. |
+| `src/managed-policy/scenarios.ts` | Shared 106-case managed-policy catalog, 11-case zsh selectors, and list helpers. |
 | `src/managed-policy/selector.ts` | Scenario selector parsing, validation, and filtering. |
 | `src/managed-policy/fixture.ts` | Loopback managed-policy account/policy/model/MCP fixture and workspace setup. |
 | `src/managed-policy/report.ts` | Normalized managed-policy `report.json` schema/validation, exit codes, and VS Code `results.json` compatibility. |
@@ -107,3 +107,16 @@ Every descriptor origin must be an explicit loopback origin (`localhost`, `127.0
 ## Consumers
 
 Cloud and IDE consumers should implement against `schema/*.v<version>.json` rather than importing this package's runtime. The schemas are the stable wire contract; any breaking field change requires a new schema version and a new generated document.
+
+## Managed-policy boundary fixtures
+
+`src/managed-policy/fixture.ts` is a test-only boundary fixture for the managed-policy harnesses. It is never imported by shipping packages. Tests reach its loopback issuer, profile, policy, cloud-session, and model endpoints through process-boundary contracts rather than production test switches:
+
+- `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, and `XDG_*` directories isolate settings, credentials, state, and cache per fixture.
+- A PATH browser shim records browser opens instead of launching a real browser.
+- `KILO_CONFIG_CONTENT` supplies ordinary provider/model configuration; `applyPatch` selects the GPT-family `kilo/gpt-5-codex` model through that configuration and the fixture's global `config/kilo/kilo.json`, advertises the patch model in the catalog only for those sessions, and leaves other fixtures on `kilo/kilo-auto/free`.
+- `KILO_MODELS_URL` and `KILO_AI_GATEWAY_URL` point model and gateway lookups at the loopback fixture.
+- `KILO_CLI_UTS_ENVIRONMENT=development` with loopback-only `KILO_CLI_UTS_DEV_*` and `KILO_API_URL` endpoints exercises the documented development account contract.
+- `KILO_ACCOUNT_BACKEND=file` uses the documented Linux file-custody user setting so synthetic credentials never touch a host keyring.
+
+Harnesses must not depend on test-only branches in production code; daemon lifecycle runs from the isolated profile.

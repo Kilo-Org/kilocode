@@ -8,8 +8,11 @@ import { afterAll } from "bun:test"
 import { remove as cleanup } from "./kilocode/cleanup" // kilocode_change
 
 // Set XDG env vars FIRST, before any src/ imports
-const dir = path.join(os.tmpdir(), "opencode-test-data-" + process.pid)
-await fs.mkdir(dir, { recursive: true })
+// kilocode_change start - canonicalize Windows 8.3 temp paths before exposing HOME
+const raw = path.join(os.tmpdir(), "opencode-test-data-" + process.pid)
+await fs.mkdir(raw, { recursive: true })
+const dir = process.platform === "win32" ? await fs.realpath(raw) : raw
+// kilocode_change end
 afterAll(async () => {
   const { AppRuntime } = await import("../src/effect/app-runtime")
   await AppRuntime.dispose()
@@ -47,7 +50,8 @@ process.env["KILO_SNAPSHOT_MATERIALIZE_IDLE_MS"] ??= "0" // kilocode_change - sn
 // This prevents tests from picking up real user configs/skills from ~/.claude/skills
 const testHome = path.join(dir, "home")
 await fs.mkdir(testHome, { recursive: true })
-process.env["KILO_TEST_HOME"] = testHome
+process.env["HOME"] = testHome // kilocode_change
+process.env["USERPROFILE"] = testHome // kilocode_change
 
 // Set test managed config directory to isolate tests from system managed settings
 const testManagedConfigDir = path.join(dir, "managed")

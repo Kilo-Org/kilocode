@@ -56,6 +56,9 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   const profileSummary = spec.components?.schemas?.SessionHostWorkspaceProfileSummary?.properties
   if (profileSummary?.description) profileSummary.description = nullable(profileSummary.description)
 
+  const environmentSummary = spec.components?.schemas?.SessionHostWorkspaceEnvironmentSummary?.properties
+  if (environmentSummary?.description) environmentSummary.description = nullable(environmentSummary.description)
+
   const profilePage = spec.components?.schemas?.SessionHostWorkspaceProfilePage?.properties
   for (const field of [
     "personalDefaultProfileID",

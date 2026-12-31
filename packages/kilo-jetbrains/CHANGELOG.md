@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.10.1
+
+### Patch Changes
+
+- [#17537](https://github.com/Kilo-Org/kilocode/pull/17537) [`9958128`](https://github.com/Kilo-Org/kilocode/commit/99581282253acc0d7b2e87ae1d87164ac9dfc011) - Only show Agent Manager worktree error badges for failures visible in the main session.
+
 ## 7.11.0
 
 ### Minor Changes
@@ -861,6 +867,89 @@
 - [#12059](https://github.com/Kilo-Org/kilocode/pull/12059) [`8ea3f10`](https://github.com/Kilo-Org/kilocode/commit/8ea3f10495e28c8a131b805d51f8f7524895148b) - Increase spacing before non-initial user prompts in the JetBrains session transcript.
 
 ## [Unreleased]
+
+## [7.2.1] - 2026-12-28
+
+### Added
+
+- Hosted Kilo Cloud sessions in Agent Manager, sharing the worktree editor chrome with local sessions, including session rows, date groups, badges, busy spinners, and refresh from the row menu.
+- Cloud workspace management: create, switch, and delete Cloud workspaces, remember the profile per repository, and apply organization profile defaults.
+- Cloud sessions can review workspace changes (committed, uncommitted, and pull-request-published diffs) in the native diff editor and show linked pull request status.
+- Select a saved Cloud environment when creating a Cloud workspace, including an explicit None choice, with the remembered selection scoped and kept mutually exclusive with additional repositories.
+- Agent Manager sections: group worktrees into color-coded sections you can drag to reorder, move worktrees into a section from the row menu, and pick a section when creating a worktree or Cloud workspace.
+- Voice dictation input in the prompt, showing a live microphone waveform and a Stop button, then inserting the transcript into your draft; dictation is also available in the worktree and Cloud workspace creation dialogs.
+- Transcript find: search the session transcript with match highlighting and next/previous navigation that keeps working while a response is streaming.
+- Worktrees are organized in a shared active tree with an **Update from Base** action, and questions appear in the prompt navigator.
+- JetBrains now honors organization-managed permissions, including one-time approvals, organization policy notices, policy-aware profile selection, and organization-bound credentials for organization-scoped Cloud sessions and workspaces.
+- Run IntelliJ Shell Script and Compound configurations directly from Agent Manager worktrees, and add authorized GitHub repositories to eligible organization Cloud workspaces from a searchable picker.
+- Copy Markdown link addresses from the JetBrains chat context menu, and have transcript messages labeled for screen readers.
+- A banner lets you renew organization access directly from a hosted session.
+- Managed audio transcription works again for signed-in users on CLI-backed clients.
+
+### Fixed
+
+- Fixed freezes and crashes reported from IDE logs, including hosted workspace freezes, uninitialized editor background lookups, and Markdown and overlay hover.
+- Restore saved chat history and live responses in Cloud v2 sessions, and keep Cloud workspace status up to date during refreshes without stale updates reappearing after sign-out.
+- Prevent IDE freezes during chat question updates and errors when deleting worktrees from Agent Manager; scope worktree deletion so agents in other worktrees keep running.
+- Keep the selected model provider when reopening a chat, switch to the correct new session after answering a plan follow-up, and show rejected permission or question replies with retry.
+- A failed hosted turn now shows its sanitized failure details in the outcome footer when no transcript failure card or terminal explains it; a failed subagent session no longer marks its whole Agent Manager worktree as errored.
+- Creating a local or Cloud worktree only moves focus to its new editor when the editor and Agent Manager selection did not change during creation; otherwise the current editor and selection keep focus.
+- Keep the prompt navigator popup scrolled to the hovered row instead of jumping back toward the top, and keep Cloud workspace status badges and section headers consistent.
+- Keep Kilo sign-in active with short-lived managed credentials, preserve the selected and default organization, and show the correct account balance throughout profile, status, and account flows.
+- Surface account authorization, keyring, and login failures with their useful server-provided details; restore signed-out anonymous Kilo Gateway access to free models.
+- Enforce organization-managed MCP and shell policy, including in experimental code mode and for PowerShell aliases, with DPoP nonce retries for account requests.
+- Use signed macOS Kilo Core binaries and public platform APIs so runtime verification and Marketplace plugin verification pass.
+
+### Changed
+
+- Bundled Kilo Core CLI updated to 7.11.3, including the managed account and UTS-only authentication architecture.
+- Claims and charges are settled from `usage.cost` with upstream cost used only for BYOK requests; Mercury autocomplete models are retired and Codestral is the default autocomplete model.
+- Pinned Kilo Core runtime updated through 7.8.28, 7.8.30, 7.8.31, 7.8.40, 7.9.0, 7.10.0, and 7.11.3 across the RC series.
+
+## [7.2.1-rc.28] - 2026-12-26
+
+### Added
+
+- Select a saved Cloud environment when creating a Cloud workspace in the JetBrains plugin, including an explicit None choice, with the remembered selection scoped and kept mutually exclusive with additional repositories.
+
+### Fixed
+
+- A failed hosted turn now shows its sanitized failure details in the outcome footer when no transcript failure card or terminal explains it; the compact retry footer stays when one already does.
+- Creating a local or Cloud worktree only moves focus to its new editor when the editor and Agent Manager selection did not change during creation; otherwise the current editor and selection keep focus.
+
+## [7.2.1-rc.27] - 2026-12-23
+
+### Added
+
+- Saved workspace environments are now exposed to hosted sessions, so a create request can select a saved environment instead of always starting from scratch.
+- Managed audio transcription works again for signed-in users on CLI-backed clients.
+- Organization policy approvals now distinguish organization-mandated approvals from local approvals that only need policy revalidation, so each one shows the right explanation and choices.
+
+### Fixed
+
+- A failed subagent session no longer marks its whole Agent Manager worktree as errored when the main session is healthy, and worktree status badges and the Agents tab attention dot reflect only root-session failures.
+- The account popup and file editor no longer rely on internal IDE APIs that blocked plugin verification.
+
+### Changed
+
+- Bundled Kilo Core CLI updated to 7.11.3.
+
+## [7.2.1-rc.25] - 2026-12-23
+
+### Added
+
+- Saved workspace environments are now exposed to hosted sessions, so a create request can select a saved environment instead of always starting from scratch.
+- Managed audio transcription works again for signed-in users on CLI-backed clients.
+- Organization policy approvals now distinguish organization-mandated approvals from local approvals that only need policy revalidation, so each one shows the right explanation and choices.
+
+### Fixed
+
+- A failed subagent session no longer marks its whole Agent Manager worktree as errored when the main session is healthy, and worktree status badges and the Agents tab attention dot reflect only root-session failures.
+- The account popup and file editor no longer rely on internal IDE APIs that blocked plugin verification.
+
+### Changed
+
+- Bundled Kilo Core CLI updated to 7.11.3.
 
 ## [7.2.1-rc.24] - 2026-12-22
 

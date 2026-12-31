@@ -31,7 +31,8 @@ sealed class SessionState {
         val policy: Boolean = false,
     ) : SessionState()
 
-    data class TurnEnded(val outcome: Outcome, val finish: String? = null) : SessionState()
+    /** [detail] carries the public failure message from a failed turn close when one is available. */
+    data class TurnEnded(val outcome: Outcome, val finish: String? = null, val detail: String? = null) : SessionState()
 
     /** [signedOut] is set when a stored login was rejected, rather than nobody being signed in. */
     data class LoginRequired(val message: String, val signedOut: Boolean = false) : SessionState()

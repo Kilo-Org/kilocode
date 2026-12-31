@@ -73,8 +73,11 @@ Full lifecycle rules, anti-patterns, and required stress/leak tests for streamin
 | Full build | `bun run build` (`./gradlew buildPlugin`) |
 | Run split-mode sandbox | `./gradlew --no-configuration-cache runIdeSplitMode` |
 | Marketplace build | `script/build-version.sh <version>` |
+| Managed-policy E2E (Docker + VNC) | `bun run e2e:jetbrains -- --list`, `bun run e2e:jetbrains -- --accept-consent -- <selectors>` |
 
 Full build/run/debug workflow, sandbox recovery, dev storage isolation, CLI pin modes: `jetbrains-dev` skill.
+
+For the headless managed-policy Docker/VNC lab, selectors, artifacts, exit codes, explicit `--accept-consent` allowlist, and VNC fallback, load the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`); the lab is standalone and not wired into `.github/workflows`. Generic sandbox runs keep manual consent and never auto-accept agreements.
 
 ## Skill and Command Index
 
@@ -84,6 +87,7 @@ Full build/run/debug workflow, sandbox recovery, dev storage isolation, CLI pin 
 | Chat session UI, SessionModel/Controller, session tests | `jetbrains-session` skill (`.kilo/skills/jetbrains-session/SKILL.md`) |
 | Split-mode/RPC, module placement, threading, services, serialization, IntelliJ source lookup | `jetbrains-arch` skill (`.kilo/skills/jetbrains-arch/SKILL.md`) |
 | Build, sandbox runs, debugging, dev storage, CLI pin basics | `jetbrains-dev` skill (`.kilo/skills/jetbrains-dev/SKILL.md`) |
+| Headless managed-policy E2E (Docker/VNC), selectors, artifacts, explicit consent workflow | `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`) |
 | Icons / SVG assets | `icon-jetbrains` skill (`.kilo/skills/icon-jetbrains/SKILL.md`) — always load for icon work |
 | CLI pin/unpin/regen (one-shot, cleans artifacts) | `jetbrains-cli-pin` skill (`.kilo/skills/jetbrains-cli-pin/SKILL.md`) |
 | Plugin release (version, changelog, publish) | `/release-jetbrains` command (`.kilo/command/release-jetbrains.md`) |

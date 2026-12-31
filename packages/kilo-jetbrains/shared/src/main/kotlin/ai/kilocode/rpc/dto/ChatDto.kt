@@ -232,11 +232,13 @@ sealed class ChatEventDto {
         val sessionID: String,
     ) : ChatEventDto()
 
+    /** [error] is the public, sanitized failure detail Cloud attaches to a failed turn close. */
     @Serializable
     @SerialName("session.turn.close")
     data class TurnClose(
         val sessionID: String,
         val reason: String,
+        val error: String? = null,
     ) : ChatEventDto()
 
     @Serializable
@@ -404,11 +406,29 @@ data class PermissionRequestDto(
     // Verbatim skill-shell commands (metadata.commands) the prompt must display; empty for non-skill requests.
     val skillCommands: List<String> = emptyList(),
     val managed: ManagedPermissionDto? = null,
+    val approval: PermissionApprovalDto? = null,
 )
 
 // Presence requires a human even if the revision cannot be read. Zero is a valid revision.
 @Serializable
 data class ManagedPermissionDto(val revision: Long?)
+
+// Core approval provenance and capabilities; unknown/missing capabilities fail closed.
+@Serializable
+data class PermissionApprovalDto(
+    val provenance: String = "",
+    val capabilities: PermissionApprovalCapabilitiesDto = PermissionApprovalCapabilitiesDto(),
+    val revalidation: PermissionApprovalRevalidationDto? = null,
+)
+
+@Serializable
+data class PermissionApprovalCapabilitiesDto(
+    val always: Boolean = false,
+    val automatic: Boolean = false,
+)
+
+@Serializable
+data class PermissionApprovalRevalidationDto(val revision: Long? = null)
 
 @Serializable
 data class PermissionRuleDecisionDto(

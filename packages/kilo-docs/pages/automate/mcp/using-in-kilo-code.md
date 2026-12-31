@@ -29,7 +29,7 @@ You can manage existing MCP servers from the Kilo Code settings UI:
 
 From here you can browse the Marketplace to install servers, view server status, toggle servers on or off, sign in to OAuth-enabled servers or reset their sign-in, remove servers, and edit existing servers. Editing a local server lets you change its **Command**, **Arguments** (one per line), and **Environment Variables**. Editing a remote server lets you change its **Server URL** and **OAuth** settings.
 
-To add a custom server, or to configure HTTP headers for a remote server, edit a Kilo config file directly under the top-level `mcp` key (or ask the agent to add it for you). For project-specific servers, edit `./kilo.json` or `./kilo.jsonc` if your project already has one; otherwise use `./.kilo/kilo.json` or `./.kilo/kilo.jsonc` for a cleaner setup. For servers you want in every workspace, use `~/.config/kilo/kilo.json` or `~/.config/kilo/kilo.jsonc`.
+To add a custom server, or to configure HTTP headers for a remote server, edit a Kilo config file directly under the top-level `mcp` key (or ask the agent to add it for you). For project-specific servers, prefer `kilo.jsonc` in your project root or `.kilo/` (legacy `.kilocode/` is also supported); `kilo.json` and `opencode.json`/`opencode.jsonc` files remain supported if your project already uses them. For servers you want in every workspace, use `~/.config/kilo/kilo.jsonc` (or `~/.config/kilo/kilo.json`).
 
 ### Config Format
 
@@ -76,12 +76,14 @@ Remote servers support OAuth 2.0 authentication. If the server supports it, Kilo
 {% /tab %}
 {% tab label="CLI" %}
 
-The CLI accepts several config filenames. The recommended file is `kilo.json`:
+The CLI creates and reads `kilo.jsonc` by default. It also supports these config files and locations:
 
-| Scope | Recommended Path | Also supported |
+| Scope | Locations | Supported files |
 |---|---|---|
-| **Global** | `~/.config/kilo/kilo.json` | `kilo.jsonc`, `opencode.json`, `opencode.jsonc`, `config.json` |
-| **Project** | `./kilo.json` or `./.kilo/kilo.json` | `kilo.jsonc`, `opencode.jsonc`, `opencode.json` |
+| **Global** | `~/.config/kilo/`, `~/.kilo/`, and legacy `~/.kilocode/` | `kilo.jsonc` (default), `kilo.json`, `opencode.jsonc`, `opencode.json`, `config.json` |
+| **Project** | Project root, `.kilo/`, and legacy `.kilocode/` | `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` |
+
+`config.json` is only read from `~/.config/kilo/`; it is not loaded from `~/.kilo/` or `~/.kilocode/`.
 
 {% /tab %}
 {% /tabs %}

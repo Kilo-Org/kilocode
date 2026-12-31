@@ -8,15 +8,16 @@ description: "Run models on your own machine with the local model server in Kilo
 Run models on your own machine through a managed local model server, so you can work with a model without sending your prompts to a hosted provider.
 
 {% callout type="info" %}
-The local model server doesn't require a Kilo account. Downloading models from the catalog requires an [Anaconda account](/docs/desktop/settings/general#account).
+The local model server doesn't require a Kilo account. Downloading models from the Anaconda catalog requires an [Anaconda account](/docs/desktop/settings/general#account). The NVIDIA catalog is public and doesn't require an account.
 {% /callout %}
 
 ## Set up a local model
 
 Turn the server on and add a model from the [Local Model Server](/docs/desktop/settings/ai#local-model-server) settings:
 
-- **Download one from the catalog.** Select **Add model → Anaconda** to browse the Anaconda model catalog. Kilo Desktop recommends models that suit your hardware, estimates how well each one runs, and downloads the file for you.
-- **Import a GGUF file.** Select **Add model → Local GGUF** to add a `.gguf` file that's already on your disk.
+- **Download one from the catalog.** Select **Add model → Catalog → Anaconda** to browse the Anaconda model catalog. Kilo Desktop recommends models that suit your hardware, estimates how well each one runs, and downloads the file for you.
+- **Download an NVIDIA model.** On supported NVIDIA RTX GPUs on Windows and Linux, select **Add model → Catalog → NVIDIA** to browse the public NVIDIA catalog, backed by NVIDIA's local inference recipes. NVIDIA models run with those recipes, which supply automatic defaults for `llama.cpp` flags, context length, and sampling; your changes override the recipe values, and matching **Extra Arguments** override the recipe flags.
+- **Import a GGUF file.** Select **Add model → Import → Local GGUF** to add a `.gguf` file that's already on your disk.
 
 Eligible models downloaded with Anaconda Desktop may also be imported automatically. The settings cover the full set of server and per-model options.
 

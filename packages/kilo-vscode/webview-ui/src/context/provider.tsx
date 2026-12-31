@@ -21,6 +21,8 @@ interface ProviderContextValue {
   defaults: Accessor<Record<string, string>>
   organizationId: Accessor<string | null | undefined>
   ready: Accessor<boolean>
+  /** A provider catalog read is in flight or has not settled yet. */
+  loading: Accessor<boolean>
   defaultSelection: Accessor<ModelSelection>
   models: Accessor<EnrichedModel[]>
   findModel: (selection: ModelSelection | null) => EnrichedModel | undefined
@@ -49,6 +51,7 @@ export const ProviderProvider: ParentComponent = (props) => {
   const [defaults, setDefaults] = createSignal<Record<string, string>>({})
   const [organizationId, setOrganizationId] = createSignal<string | null>()
   const [ready, setReady] = createSignal(false)
+  const [loading, setLoading] = createSignal(true)
   const [defaultSelection, setDefaultSelection] = createSignal<ModelSelection>(KILO_AUTO)
   const [authMethods, setAuthMethods] = createSignal<Record<string, ProviderAuthMethod[]>>({})
   const [authStates, setAuthStates] = createSignal<Record<string, ProviderAuthState>>({})
@@ -86,6 +89,7 @@ export const ProviderProvider: ParentComponent = (props) => {
     if (message.type === "providersReset") {
       // A different project is shown now, so no row from the previous read may survive.
       batch(() => {
+        setLoading(true)
         setReady(false)
         setOrganizationId(undefined)
         setProviders({})
@@ -106,6 +110,7 @@ export const ProviderProvider: ParentComponent = (props) => {
     }
     if (message.type === "providersLoading") {
       batch(() => {
+        setLoading(true)
         setReady(false)
         setOrganizationId(undefined)
         setProviders((prev) => {
@@ -127,6 +132,7 @@ export const ProviderProvider: ParentComponent = (props) => {
     if (message.type !== "providersLoaded") return
 
     batch(() => {
+      setLoading(false)
       setProviders(message.providers)
       setConnected(message.connected)
       setDefaults(message.defaults)
@@ -177,6 +183,7 @@ export const ProviderProvider: ParentComponent = (props) => {
     defaults,
     organizationId,
     ready,
+    loading,
     defaultSelection,
     models,
     findModel,

@@ -5253,6 +5253,11 @@ export type SessionHostProfile = {
   overrides?: SessionHostProfileOverrides
 }
 
+export type SessionHostWorkspaceEnvironmentSelection = {
+  id: string
+  configurationRevision: number
+}
+
 export type SessionHostAgent = {
   mode: string
   model: string
@@ -5262,6 +5267,7 @@ export type SessionHostAgent = {
 export type SessionHostCreateWorkspaceInput = {
   repository: SessionHostRepository
   profile?: SessionHostProfile
+  environment?: SessionHostWorkspaceEnvironmentSelection
   prompt?: string
   agent: SessionHostAgent
   operationKey: string
@@ -5352,6 +5358,25 @@ export type SessionHostWorkspaceRepositoryPage = {
     fullName: string
     private: boolean
   }>
+  nextPage?: number
+}
+
+export type SessionHostWorkspaceEnvironmentRepository = {
+  platform: "github" | "gitlab" | "bitbucket"
+  repoFullName: string
+}
+
+export type SessionHostWorkspaceEnvironmentSummary = {
+  id: string
+  name: string
+  description: string | null
+  configurationRevision: number
+  repositories: Array<SessionHostWorkspaceEnvironmentRepository>
+}
+
+export type SessionHostWorkspaceEnvironmentPage = {
+  hostedEnvironmentsVersion: 1
+  environments: Array<SessionHostWorkspaceEnvironmentSummary>
   nextPage?: number
 }
 
@@ -20612,6 +20637,62 @@ export type SessionHostListWorkspaceRepositoriesResponses = {
 
 export type SessionHostListWorkspaceRepositoriesResponse =
   SessionHostListWorkspaceRepositoriesResponses[keyof SessionHostListWorkspaceRepositoriesResponses]
+
+export type SessionHostListWorkspaceEnvironmentsData = {
+  body?: never
+  path?: never
+  query: {
+    organizationID?: string
+    personal?: "true"
+    primaryRepo: string
+    page?: string
+  }
+  url: "/kilocode/session-host/workspace/environments"
+}
+
+export type SessionHostListWorkspaceEnvironmentsErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+  /**
+   * SessionHostPaymentRequiredError
+   */
+  402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
+  /**
+   * UpstreamError
+   */
+  502: UpstreamError
+  /**
+   * ServiceUnavailableError
+   */
+  503: ServiceUnavailableError
+}
+
+export type SessionHostListWorkspaceEnvironmentsError =
+  SessionHostListWorkspaceEnvironmentsErrors[keyof SessionHostListWorkspaceEnvironmentsErrors]
+
+export type SessionHostListWorkspaceEnvironmentsResponses = {
+  /**
+   * Compatible saved workspace environments
+   */
+  200: SessionHostWorkspaceEnvironmentPage
+}
+
+export type SessionHostListWorkspaceEnvironmentsResponse =
+  SessionHostListWorkspaceEnvironmentsResponses[keyof SessionHostListWorkspaceEnvironmentsResponses]
 
 export type SessionHostListWorkspaceRepositoryCatalogData = {
   body?: never

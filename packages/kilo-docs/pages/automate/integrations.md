@@ -5,7 +5,7 @@ description: "Overview of Kilo Code integrations"
 
 # Kilo Code Integrations
 
-Kilo Integrations lets you connect GitHub or GitLab for repository workflows and DoltHub for Dolt-versioned data. Once connected, Kilo can access authorized resources securely, enabling features like **Code Reviews**, **Cloud Agents**, **Kilo Deploy**, and data workflows through **Kilo Connect**.
+Kilo Integrations lets you connect GitHub, GitLab, and Bitbucket Cloud for repository workflows, Slack and Linear for chat and issue workflows, and DoltHub for Dolt-versioned data. Existing Discord connections remain visible, but Discord is not available for new installations. Once connected, Kilo can access authorized resources securely, enabling features like **Code Reviews**, **Cloud Agents**, **Kilo Deploy**, and data workflows through **Kilo Connect**.
 
 ## Supported Platforms
 
@@ -13,22 +13,29 @@ Kilo Integrations lets you connect GitHub or GitLab for repository workflows and
 |---|---|---|
 | GitHub | GitHub App | [GitHub Setup](#connecting-github) |
 | GitLab | OAuth or PAT | [GitLab Setup](#connecting-gitlab) |
+| Bitbucket Cloud | Workspace Access Token or OAuth | [Bitbucket Setup](#bitbucket) |
+| Slack | Slack OAuth | [Slack Setup](/docs/code-with-ai/platforms/slack#setup) |
+| Linear | Linear OAuth | [Linear Setup](/docs/code-with-ai/platforms/linear#setup) |
 | DoltHub | OAuth | [DoltHub Setup](#connecting-dolthub) |
+| Discord | Existing connections only | Not available for new installations; existing connections remain visible |
 
 ## What You Can Do With Integrations
 
-- **Connect GitHub, GitLab, or DoltHub to Kilo Code** in a few clicks
+- **Connect GitHub, GitLab, Bitbucket Cloud, Slack, Linear, or DoltHub to Kilo Code** in a few clicks
 - **Enable advanced features** like Cloud Agents, Code Reviews, and Kilo Deploy
-- **Authorize GitHub or GitLab repository access** so Kilo can analyze and work with your code
+- **Authorize GitHub, GitLab, or Bitbucket repository access** so Kilo can analyze and work with your code
 - **Query Dolt-versioned data** and authorize DoltHub access for Gas Town Wasteland
 
 ## Prerequisites
 
 Before connecting:
 
-- You must have a **GitHub** or **GitLab** account.
+- You need an account for each platform you want to connect: **GitHub**, **GitLab**, **Bitbucket Cloud**, **Slack**, **Linear**, or **DoltHub**.
 - For GitHub: You need permission to install GitHub Apps for the repositories you want Kilo to access.
 - For GitLab: You need **Maintainer** role (or higher) on the projects you want to connect.
+- For Bitbucket Cloud: You need a **Bitbucket Premium** workspace with permission to manage its integration. Bitbucket Cloud is available for Kilo organization accounts only. For Code Reviews, you need a **Workspace Access Token** with the required permissions; see the [Bitbucket Cloud Code Reviews setup guide](/docs/automate/code-reviews/bitbucket#prerequisites).
+- For Slack: You need a Slack workspace where you can install the Kilo app.
+- For Linear: You need a Linear workspace where you can install integrations.
 - For DoltHub: You need a DoltHub account to authorize the OAuth connection.
 - For a Kilo organization, adding a GitHub integration requires the **Owner** or **Admin** role, in addition to permission to install the app on GitHub.
 
@@ -43,7 +50,7 @@ Go to your **Personal** or **Organization Dashboard**, and navigate to the [Inte
 ### 2. Start the Connection Flow
 
 1. Click **Configure** on the GitHub panel.
-2. You'll be redirected to GitHub to authorize the **KiloConnect** App.
+2. You'll be redirected to GitHub to authorize the **Kilo GitHub App**.
 3. Select the GitHub account or organization you want to connect.
 
 ### 3. Choose Repository Access
@@ -209,7 +216,7 @@ From the **Integrations** page, open DoltHub to:
 ### GitHub
 
 **"I don't see my repositories."**
-Ensure the KiloConnect App is installed for the correct GitHub org and that repo access includes the repositories you need.
+Ensure the Kilo GitHub App is installed for the correct GitHub org and that repo access includes the repositories you need.
 
 **"My organization blocks third-party apps."**
 You may need an admin to approve installing GitHub Apps.

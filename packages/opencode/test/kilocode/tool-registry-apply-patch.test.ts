@@ -37,6 +37,19 @@ describe("apply_patch model selection", () => {
     }
   })
 
+  test("ignores KILO_E2E_LLM_URL when selecting patch tooling", () => {
+    const previous = process.env.KILO_E2E_LLM_URL
+    process.env.KILO_E2E_LLM_URL = "http://127.0.0.1:9999/api/v1"
+    try {
+      expect(KiloToolRegistry.usePatch({ modelID: "routed-model", family: "claude" })).toBe(false)
+      expect(KiloToolRegistry.usePatch({ modelID: "routed-model", family: "gpt" })).toBe(true)
+      expect(KiloToolRegistry.usePatch({ modelID: "gpt-5-codex", family: "gpt" })).toBe(true)
+    } finally {
+      if (previous === undefined) delete process.env.KILO_E2E_LLM_URL
+      else process.env.KILO_E2E_LLM_URL = previous
+    }
+  })
+
   it.live("uses family metadata when filtering editing tools", () =>
     provideTmpdirInstance(
       () =>
@@ -58,4 +71,32 @@ describe("apply_patch model selection", () => {
       { git: true },
     ),
   )
+
+  it.live("ignores KILO_E2E_LLM_URL when filtering editing tools", () => {
+    const previous = process.env.KILO_E2E_LLM_URL
+    const restore = Effect.sync(() => {
+      if (previous === undefined) delete process.env.KILO_E2E_LLM_URL
+      else process.env.KILO_E2E_LLM_URL = previous
+    })
+    process.env.KILO_E2E_LLM_URL = "http://127.0.0.1:9999/api/v1"
+    return provideTmpdirInstance(
+      () =>
+        Effect.gen(function* () {
+          const agents = yield* Agent.Service
+          const agent = yield* agents.get("build")
+          const registry = yield* ToolRegistry.Service
+          const tools = yield* registry.tools({
+            providerID: ProviderV2.ID.make("kilo"),
+            modelID: ModelV2.ID.make("routed-model"),
+            family: "claude",
+            agent,
+          })
+          const ids = tools.map((tool) => tool.id)
+
+          expect(ids).toContain("edit")
+          expect(ids).not.toContain("apply_patch")
+        }).pipe(Effect.ensuring(restore)),
+      { git: true },
+    )
+  })
 })

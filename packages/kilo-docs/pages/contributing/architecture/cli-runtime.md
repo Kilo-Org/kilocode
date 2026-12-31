@@ -140,7 +140,7 @@ Provider auth records use `api`, `oauth`, or `wellknown` variants in `${Global.P
 | Organization catalog | Kilo model fetch includes organization ID when resolved from config, auth, or environment |
 | Model cache | Caches provider model results for five minutes; failed loads invalidate cache for retry |
 | Custom endpoints | Provider config can override endpoint and credential options |
-| Indexing auth | Resolves indexing-specific Kilo config first, then provider config, auth record, provider options, and `KILO_API_KEY` / `KILO_ORG_ID` environment values |
+| Indexing auth | Always resolves managed Kilo indexing auth regardless of indexing config, provider config, auth records, provider options, or environment values |
 
 ### Remote MCP OAuth
 
@@ -196,6 +196,20 @@ Remote HTTP proxy responses can include sync fence metadata. Router waits for ma
 | Opt-out | `KILO_NO_DAEMON` disables automatic attach by clients; explicit daemon commands still manage daemon |
 
 Daemon credentials differ from editor-spawned server credentials. On each start, the daemon generates a random UUID password and stores username `kilo`, that generated password, and its base64 Basic token in `daemon.json` (mode `0600`). A legacy password of `kilo` is treated as a mismatch and forces a restart. Editor clients also generate random passwords per spawned server.
+
+## Environment contracts
+
+Runtime environment variables that alter client behavior are documented product configuration or loopback-only development endpoints. Production endpoints and default daemon auto-attach remain unchanged.
+
+| Variable | Behavior |
+|---|---|
+| `KILO_NO_DAEMON=1` | Opt out of automatic daemon attach; explicit daemon commands still manage the daemon. Unset keeps the default attach behavior. |
+| `KILO_CLI_UTS_ENVIRONMENT=development` | Select the development account environment. Endpoint overrides `KILO_CLI_UTS_DEV_ISSUER`, `KILO_CLI_UTS_DEV_PROFILE`, `KILO_CLI_UTS_DEV_GATEWAY`, and `KILO_API_URL` are validated to loopback HTTP endpoints; production remains the default. |
+| `KILO_ACCOUNT_BACKEND=file` | On Linux only, choose file credential custody for a new sign-in when no backend is saved. See [setup authentication](/docs/getting-started/setup-authentication). |
+| `XDG_DATA_HOME` | On Linux when absolute and on Windows when an absolute local-drive path, stores account state under `$XDG_DATA_HOME/kilo-uts`. macOS always uses `~/Library/Application Support/kilo-uts`; Windows otherwise uses the known Local AppData folder, and Linux defaults to `~/.local/share`. |
+| `KILO_CONFIG_CONTENT`, `KILO_MODELS_URL`, `KILO_AI_GATEWAY_URL` | Standard configuration and provider/gateway endpoint overrides. |
+
+Test harnesses isolate homes with `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, and `XDG_*` directories and a fresh process profile instead of production test switches. The Windows account store follows an absolute `XDG_DATA_HOME` when provided and otherwise resolves the known Local AppData folder. `KILO_E2E_LLM_URL` and `KILO_TEST_HOME` are not supported runtime variables; apply-patch selection comes from model metadata.
 
 ## Persistence
 
@@ -308,7 +322,8 @@ Source development can serve built Console assets from package output or build t
 | Cache | CLI bridge caches worker entry by directory and disposes it with instance |
 | Status | `GET /indexing/status` and `indexing.status` bus event expose progress |
 | Tool | `semantic_search` is registered only after indexing reports readiness |
-| Worktrees | Agent Manager `.kilo/worktrees/` and legacy `.kilocode/worktrees/` paths return disabled status |
+| Worktrees | Linked Agent Manager worktrees under `.kilo/worktrees/` and legacy `.kilocode/worktrees/` index against the primary worktree baseline with a worktree overlay/delta; waits for the primary worktree baseline when unavailable |
+| VS Code project consent | Indexing requires per-project consent before starting, and `semantic_search` visibility follows that consent |
 | Empty VS Code window | Extension sets `KILO_DISABLE_CODEBASE_INDEXING=vscode-no-workspace`; bridge reports disabled status |
 | Embeddings | Supports Kilo, OpenAI, Ollama, OpenAI-compatible, Gemini, Mistral, Vercel AI Gateway, Bedrock, OpenRouter, and Voyage configuration |
 | Vector stores | Supports Qdrant and LanceDB |

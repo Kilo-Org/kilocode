@@ -52,7 +52,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "openrouter/anthropic/claude-sonnet-4-20250514",
+  "model": "openrouter/anthropic/claude-sonnet-4.6",
 }
 ```
 
@@ -70,7 +70,7 @@ The middle-out transform is not exposed as a dedicated UI control in the VS Code
   "provider": {
     "openrouter": {
       "models": {
-        "anthropic/claude-sonnet-4-20250514": {
+        "anthropic/claude-sonnet-4.6": {
           "options": {
             "transforms": ["middle-out"],
           },
@@ -92,7 +92,7 @@ Provider routing is not exposed as dedicated UI controls in the VS Code extensio
   "provider": {
     "openrouter": {
       "models": {
-        "anthropic/claude-sonnet-4-20250514": {
+        "anthropic/claude-sonnet-4.6": {
           "options": {
             "provider": {
               "sort": "price", // "price" | "throughput" | "latency"

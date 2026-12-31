@@ -23,6 +23,9 @@
     "extension:isolated": "bun --cwd packages/kilo-vscode script/launch.ts --isolated",
     "extension:isolated:clean": "bun --cwd packages/kilo-vscode script/launch.ts --isolated --clean",
     "e2e:demo": "bun run --cwd packages/kilo-e2e demo",
+    "e2e:cli": "bun run --cwd packages/opencode e2e:cli",
+    "e2e:jetbrains": "bun run --cwd packages/kilo-jetbrains script/managed-policy/docker/run.ts",
+    "e2e:vscode": "bun run --cwd packages/kilo-vscode script/managed-policy-e2e.ts",
     "dev-setup": "bun run --cwd packages/opencode --conditions=browser src/index.ts dev-setup",
     "dev:local": "bun run packages/opencode/script/dev-local.ts",
     "test:script:ci": "mkdir -p .artifacts/unit && bun test ./script --timeout 30000 --reporter=junit --reporter-outfile=.artifacts/unit/junit.xml"
@@ -55,12 +58,12 @@
       "@solid-primitives/storage": "4.3.3",
       "@tailwindcss/vite": "4.1.11",
       "diff": "8.0.4",
-      "dompurify": "3.4.17",
+      "dompurify": "3.5.1",
       "drizzle-kit": "1.0.0-rc.2",
       "drizzle-orm": "1.0.0-rc.2",
       "effect": "4.0.0-beta.83",
       "ai": "6.0.235",
-      "cross-spawn": "7.1.0",
+      "cross-spawn": "7.1.2",
       "hono": "4.13.18",
       "hono-openapi": "1.1.2",
       "ipaddr.js": "2.4.0",
@@ -149,7 +152,7 @@
   "overrides": {
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.2",
     "effect": "catalog:",
     "@effect/platform-node-shared": "4.0.0-beta.74",
     "path-to-regexp": ">=8.4.0",
@@ -161,7 +164,13 @@
     "fastify": "^5.12.7",
     "vite": "7.3.8",
     "diff": "8.0.4",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
+    "domutils": "^4.1.2",
+    "es-toolkit": "^1.54.0",
+    "http-cache-semantics": "^4.3.0",
+    "parse5": "^8.1.1",
+    "tar": "^8.1.9",
+    "ws": "^8.23.3",
     "katex": "0.19.0",
     "happy-dom": ">=21.0.4",
     "@opentui/core": "catalog:",
@@ -204,7 +213,8 @@
       "undici": "^6.29.1"
     },
     "node-gyp": {
-      "undici": "^6.29.1"
+      ".": "^13.2.0",
+      "undici": "^8.12.3"
     },
     "@effect/platform-node": {
       "undici": "^8.12.3"
@@ -226,7 +236,7 @@
     "serialize-javascript": "^7.1.3",
     "@vscode/vsce": {
       "@azure/identity": "^4.14.1",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "@hey-api/json-schema-ref-parser": {
       "js-yaml": "^4.3.2"
@@ -269,38 +279,39 @@
       "glob": "^14.0.2"
     },
     "vite-plugin-icons-spritesheet": {
-      "glob": "^14.0.2"
+      "glob": "^14.0.2",
+      "node-html-parser": "^9.0.22"
     },
     "@npmcli/map-workspaces": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "@vscode/test-cli": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "mocha": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "test-exclude": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "@npmcli/arborist": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "@ts-morph/common": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "@tufjs/models": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     },
     "ignore-walk": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.16"
     }
   },
   "patchedDependencies": {
@@ -319,7 +330,7 @@
     "virtua@0.49.1": "patches/virtua@0.49.1.patch",
     "@ff-labs/fff-bun@0.9.4": "patches/@ff-labs%2Ffff-bun@0.9.4.patch",
     "pacote@21.5.1": "patches/pacote@21.5.1.patch",
-    "mammoth@1.12.0": "patches/mammoth@1.12.0.patch",
+    "mammoth@1.12.3": "patches/mammoth@1.12.3.patch",
     "solid-js@1.9.12": "patches/solid-js@1.9.12.patch",
     "bun-pty@0.4.8": "patches/bun-pty@0.4.8.patch",
     "@anthropic-ai/sandbox-runtime@0.0.63": "patches/@anthropic-ai%2Fsandbox-runtime@0.0.63.patch",
@@ -331,6 +342,6 @@
     "@ai-sdk/groq@3.0.45": "patches/@ai-sdk%2Fgroq@3.0.45.patch",
     "babel-plugin-module-resolver@5.0.2": "patches/babel-plugin-module-resolver@5.0.2.patch"
   },
-  "version": "7.11.2",
+  "version": "7.11.3",
   "peerDependencies": {}
 }

@@ -22,7 +22,7 @@ Automation state and credentials are scoped to owner where supported. Owner is p
 | Dimension | Model |
 |---|---|
 | Owner scope | Personal user owner or organization owner, handled separately where supported |
-| Source-control target | GitHub is primary across automation; GitLab target support exists in selected paths |
+| Source-control target | GitHub is primary across automation; GitLab target support exists in selected paths; Bitbucket Cloud is supported for organization-only Code Reviews |
 | Command ingress | GitHub, Slack, Linear, and Discord command surfaces are distinct from target repository support |
 | Credentials | Web control plane resolves user, bot, or installation token and passes scoped access to Worker or Cloud Agent |
 | Callback auth | Workers use internal secrets, service bindings, or per-run callback secrets depending on flow |
@@ -39,7 +39,7 @@ flowchart LR
   worker["Worker, queue, or Durable Object"]
   agent["Cloud Agent when coding work is needed"]
   output["Callback, status update, or product-facing output"]
-  scm["GitHub or GitLab target repository"]
+  scm["GitHub, GitLab, or Bitbucket Cloud target repository"]
 
   trigger --> web
   trigger --> worker
@@ -89,7 +89,7 @@ Code Review queues pull-request work in database, enforces per-owner concurrency
 | Concern | Behavior |
 |---|---|
 | Trigger | Pull-request webhook or review dispatch |
-| Authorization owner | Per-owner dispatch slots. Organizations: 20. Personal accounts: 3 when remaining credit balance is above $5, otherwise 1. Balance sets the personal tier, not model price. Personal accounts used a default of 1 since concurrency was introduced; balance-based tiers (1 or 3) started on April 29, 2026 in [cloud#2886](https://github.com/Kilo-Org/cloud/pull/2886). |
+| Authorization owner | Per-owner dispatch slots. Organizations: 50. Personal accounts: 3 when remaining credit balance is above $5, otherwise 1. Balance sets the personal tier, not model price. Personal accounts used a default of 1 since concurrency was introduced; balance-based tiers (1 or 3) started on April 29, 2026 in [cloud#2886](https://github.com/Kilo-Org/cloud/pull/2886). |
 | Queue | Reviews wait in database as pending rows |
 | Orchestration | Durable Object keeps Cloud Agent connection alive |
 | Output | Review feedback is posted back to pull request |

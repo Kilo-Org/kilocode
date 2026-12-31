@@ -17,6 +17,8 @@ import ai.kilocode.rpc.dto.HostedWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
 import ai.kilocode.rpc.dto.HostedWorkspaceListDto
@@ -81,6 +83,18 @@ class KiloHostedRpcApiImpl internal constructor(
         scopeFailure(request.account, request.organizationID)?.let { return HostedWorkspaceRepositoryPageDto(failure = it) }
         val result = app.hosted.workspaceRepositories(request)
         return scopeFailure(request.account, request.organizationID)?.let { HostedWorkspaceRepositoryPageDto(failure = it) } ?: result
+    }
+
+    override suspend fun workspaceEnvironments(request: HostedWorkspaceEnvironmentRequestDto): HostedWorkspaceEnvironmentPageDto {
+        app.requireReady()
+        val personal = request.organizationID == null
+        scopeFailure(request.account, request.organizationID, personal = personal)?.let {
+            return HostedWorkspaceEnvironmentPageDto(failure = it)
+        }
+        val result = app.hosted.workspaceEnvironments(request)
+        return scopeFailure(request.account, request.organizationID, personal = personal)?.let {
+            HostedWorkspaceEnvironmentPageDto(failure = it)
+        } ?: result
     }
 
     override suspend fun workspacePullRequest(
@@ -151,6 +165,14 @@ class KiloHostedRpcApiImpl internal constructor(
 
     override suspend fun createWorkspace(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
         app.requireReady()
+        if (request.environment != null && request.additionalRepositoryIDs.isNotEmpty()) {
+            return HostedMutationResultDto(
+                failure = HostedFailureDto(
+                    "hosted_workspace_environment_repository_conflict",
+                    "hosted_workspace_environment_repository_conflict",
+                ),
+            )
+        }
         if (request.personal && (request.organizationID != null || request.additionalRepositoryIDs.isNotEmpty())) {
             return HostedMutationResultDto(
                 failure = HostedFailureDto(
@@ -159,7 +181,7 @@ class KiloHostedRpcApiImpl internal constructor(
                 ),
             )
         }
-        if (!request.personal && request.account == null && request.additionalRepositoryIDs.isEmpty()) {
+        if (!request.personal && request.account == null && request.additionalRepositoryIDs.isEmpty() && request.environment == null) {
             return app.hosted.createWorkspace(request.copy(organizationID = request.organizationID ?: organization()))
         }
         fun scope() = scopeFailure(request.account, request.organizationID, personal = request.personal)

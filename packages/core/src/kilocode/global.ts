@@ -1,6 +1,15 @@
 import fs from "fs/promises"
+import os from "os"
 import path from "path"
 import { randomUUID } from "crypto"
+
+export function homeDir(
+  source: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
+) {
+  const home = platform === "win32" ? source.USERPROFILE || source.HOME : source.HOME || source.USERPROFILE
+  return (home || os.homedir()).trim()
+}
 
 /**
  * Like `fs.mkdir({ recursive: true })` but also repairs broken symlinks and

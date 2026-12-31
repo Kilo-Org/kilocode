@@ -47,3 +47,4 @@ Ready to dig deeper? Check out these guides:
 - [Using MCP in Kilo Code](/docs/automate/mcp/using-in-kilo-code) - Get started with MCP in Kilo Code, including creating simple servers
 - [MCP vs API](/docs/automate/mcp/mcp-vs-api) - Technical advantages compared to traditional APIs
 - [Server Transports](/docs/automate/mcp/server-transports) - Local vs. hosted deployment models
+- [Hosted Kilo MCP Server](/docs/automate/mcp/kilo-mcp-server) - Connect to the hosted Kilo MCP server, its discovery endpoints, and catalog tools

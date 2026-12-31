@@ -7,10 +7,13 @@ import { markPersonal } from "@/kilocode/session-hosting/tenant-binding"
 import {
   HostedFailure,
   StartInput,
+  WorkspaceEnvironmentFailures,
   WorkspacePullRequestResult,
   WorkspaceRepositoryFailures,
   deletionDispatched,
   pullRequestFailure,
+  workspaceEnvironmentFailure,
+  workspaceEnvironmentSelection,
   workspaceRepositoryFailure,
   workspaceRepositorySelection,
   type ContinueWorkspaceInput,
@@ -22,6 +25,7 @@ import {
   type RemoteSessionID,
   type WorkspaceID,
   type WorkspaceChangeScope,
+  type WorkspaceEnvironmentListInput,
   type WorkspaceListInput,
   type WorkspaceProfileDefaultInput,
   type WorkspaceRepositoryCatalogInput,
@@ -92,10 +96,15 @@ function mapFailure(error: HostedFailure) {
   }
 }
 
-function repositoryFailure(error: HostedFailure) {
+function selectionFailure(error: HostedFailure) {
   const reason = error.reason
   if (reason) {
-    switch (WorkspaceRepositoryFailures[reason]) {
+    const status =
+      error.status ??
+      (reason in WorkspaceRepositoryFailures
+        ? WorkspaceRepositoryFailures[reason as keyof typeof WorkspaceRepositoryFailures]
+        : WorkspaceEnvironmentFailures[reason as keyof typeof WorkspaceEnvironmentFailures])
+    switch (status) {
       case 400:
         return new InvalidRequestError({ message: reason, kind: reason })
       case 403:
@@ -119,7 +128,7 @@ function selectedCreateFailure(error: HostedFailure) {
     case "session_create_intent_conflict":
       return new SessionHostCreateConflictError({ code, message: code, retryable: error.retryable })
     default:
-      return repositoryFailure(error)
+      return selectionFailure(error)
   }
 }
 
@@ -310,10 +319,22 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
       if (!provider.listWorkspaceRepositories) {
         return yield* Effect.fail(
-          repositoryFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
+          selectionFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
         )
       }
-      return yield* provider.listWorkspaceRepositories(ctx.query).pipe(Effect.mapError(repositoryFailure))
+      return yield* provider.listWorkspaceRepositories(ctx.query).pipe(Effect.mapError(selectionFailure))
+    })
+
+    const listWorkspaceEnvironments = Effect.fn("SessionHostHttpApi.listWorkspaceEnvironments")(function* (ctx: {
+      query: WorkspaceEnvironmentListInput
+    }) {
+      const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
+      if (!provider.listWorkspaceEnvironments) {
+        return yield* Effect.fail(
+          selectionFailure(workspaceEnvironmentFailure("hosted_workspace_environment_unsupported", 503)),
+        )
+      }
+      return yield* provider.listWorkspaceEnvironments(ctx.query).pipe(Effect.mapError(selectionFailure))
     })
 
     const listWorkspaceRepositoryCatalog = Effect.fn("SessionHostHttpApi.listWorkspaceRepositoryCatalog")(
@@ -322,10 +343,10 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
         const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
         if (!provider.listWorkspaceRepositoryCatalog) {
           return yield* Effect.fail(
-            repositoryFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
+            selectionFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
           )
         }
-        return yield* provider.listWorkspaceRepositoryCatalog(ctx.query).pipe(Effect.mapError(repositoryFailure))
+        return yield* provider.listWorkspaceRepositoryCatalog(ctx.query).pipe(Effect.mapError(selectionFailure))
       },
     )
 
@@ -352,15 +373,21 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       payload: CreateWorkspaceInput
     }) {
       const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
-      const selection = yield* workspaceRepositorySelection(ctx.payload).pipe(Effect.mapError(repositoryFailure))
+      const environment = yield* workspaceEnvironmentSelection(ctx.payload).pipe(Effect.mapError(selectionFailure))
+      const selection = yield* workspaceRepositorySelection(ctx.payload).pipe(Effect.mapError(selectionFailure))
+      if (environment && !provider.listWorkspaceEnvironments) {
+        return yield* Effect.fail(
+          selectionFailure(workspaceEnvironmentFailure("hosted_workspace_environment_unsupported", 503)),
+        )
+      }
       if (selection && !provider.listWorkspaceRepositories) {
         return yield* Effect.fail(
-          repositoryFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
+          selectionFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
         )
       }
       return yield* provider
         .createWorkspace(ctx.payload)
-        .pipe(Effect.mapError(selection ? selectedCreateFailure : mapFailure))
+        .pipe(Effect.mapError(selection || environment ? selectedCreateFailure : mapFailure))
     })
 
     /**
@@ -703,6 +730,7 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       .handle("listWorkspaces", listWorkspaces)
       .handle("listWorkspaceProfiles", listWorkspaceProfiles)
       .handle("listWorkspaceRepositories", listWorkspaceRepositories)
+      .handle("listWorkspaceEnvironments", listWorkspaceEnvironments)
       .handle("listWorkspaceRepositoryCatalog", listWorkspaceRepositoryCatalog)
       .handle("setWorkspacePersonalDefaultProfile", setWorkspacePersonalDefaultProfile)
       .handle("clearWorkspacePersonalDefaultProfile", clearWorkspacePersonalDefaultProfile)

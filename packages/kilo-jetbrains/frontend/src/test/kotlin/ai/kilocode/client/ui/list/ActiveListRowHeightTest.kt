@@ -12,9 +12,12 @@ import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.EmptyIcon
 import com.intellij.util.ui.UIUtil
+import java.awt.Point
+import java.awt.Rectangle
 import java.awt.event.ComponentEvent
 import javax.swing.Icon
 import javax.swing.JPanel
+import javax.swing.JViewport
 
 /**
  * Row height is remeasured from a snapshot of the rows, and a sectioned list also relayouts whenever
@@ -173,6 +176,30 @@ class ActiveListRowHeightTest : BasePlatformTestCase() {
 
         assertEquals(UiStyle.Colors.weak(), unselected.foreground)
         assertEquals(UiStyle.Colors.weak(), selected.foreground)
+    }
+
+    fun `test wrapDescription renderer text never scrolls its ancestor viewport`() {
+        val renderer = ActiveListRenderer(CollectionListModel(), ActiveConfig(height = ActiveRowHeight.PREFERRED, wrapDescription = true))
+        val list = JBList<ActiveItem>()
+        list.setSize(400, 200)
+        val comp = renderer.getListCellRendererComponent(list, wrapRow("body"), 0, false, false)
+        val area = UIUtil.findComponentOfType(comp, JBTextArea::class.java) ?: error("expected a wrapping text area")
+        val content = JPanel(null).apply {
+            add(area)
+            area.bounds = Rectangle(0, 100, 100, 30)
+        }
+        val port = JViewport()
+        port.setView(content)
+        port.setSize(200, 100)
+        content.setSize(200, 1000)
+        port.setViewSize(content.size)
+        port.viewPosition = Point(0, 500)
+
+        // A paint-only renderer's caret visibility pass calls scrollRectToVisible with stale cell
+        // bounds; letting it through would drag the owning list to whatever row last repainted.
+        area.scrollRectToVisible(Rectangle(0, 0, 1, 1))
+
+        assertEquals("renderer text must not move the list viewport", 500, port.viewPosition.y)
     }
 
     fun `test wrapDescription remeasures cached preferred heights when the list narrows`() {

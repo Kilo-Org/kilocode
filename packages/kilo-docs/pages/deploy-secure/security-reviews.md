@@ -96,12 +96,12 @@ Use filters and sorting to focus the list:
 |---|---|
 | Repository | All repositories or one repository in Security Agent scope. |
 | Severity | Critical, High, Medium, Low. |
-| Outcome | Not analyzed, Analysis failed, Exploitable, Not exploitable, Safe to dismiss, Needs review, Triage complete, Fixed, Dismissed. |
+| Outcome | All outcomes (default), Not analyzed, Analyzing, Analysis failed, Exploitable, Not exploitable, Safe to dismiss, Needs review, Triage complete, Fixed, Dismissed. |
 | Sort | Severity descending, severity ascending, or SLA due date when SLA tracking is enabled. |
 
 Each row shows severity, title, package, analysis outcome, remediation status, and next action. Common actions include Analyze, Retry, Review, Fix, View PR, Retry fix, Cancel, and View details.
 
-The Findings page shows current analysis capacity and the last sync time. It displays 20 findings per page and refreshes automatically while analysis or remediation is active.
+The Findings page shows current analysis capacity and the last sync time. It displays 10 findings per page and refreshes automatically while analysis or remediation is active.
 
 ## Inspect a finding
 
@@ -166,8 +166,9 @@ The remediation status tracks Cloud Agent fix attempts:
 |---|---|
 | Queued | The remediation attempt has been accepted and is waiting to run. |
 | Starting | Cloud Agent launch is being prepared. |
-| Running | Cloud Agent is working on the remediation. |
+| In progress | Cloud Agent is working on the remediation. |
 | Cancellation requested | User asked Cloud Agent to stop; cancellation is best effort. |
+| Draft PR opened | Security Agent opened a draft remediation PR for the expected repository and branch. |
 | PR opened | Security Agent verified a remediation PR for the expected repository and branch. |
 | No changes needed | Cloud Agent found no code change to make. Finding remains open. |
 | Blocked | Security Agent or Cloud Agent could not proceed safely. |
@@ -232,7 +233,7 @@ Auto Remediation applies to future findings after their analysis completes. If I
 
 You can retry an attempt that failed, was blocked or cancelled, or ended with no changes needed, provided the finding still passes the safety gates and no PR has opened.
 
-You can cancel a queued or running attempt. Cancellation is best effort. If Cloud Agent opens a verified PR before cancellation completes, Security Agent shows the status as PR opened.
+You can cancel a queued or in-progress attempt. Cancellation is best effort. If Cloud Agent opens a verified PR before cancellation completes, Security Agent shows the status as PR opened.
 
 ## Configure Security Agent
 
@@ -300,7 +301,7 @@ Automation settings include:
 | Auto-remediation | Off | Automatically starts remediation for eligible exploitable findings; successful attempts open PRs. |
 | Auto-remediation minimum severity | High and above | Critical only, High and above, Medium and above, or All severities. |
 | Auto-remediation include existing | Off | Queues already-analyzed eligible findings; duplicate PRs stay suppressed. |
-| Require approval before auto-remediation | Off | Shown only when Auto-remediation is on. Automatic remediation does not start; start remediation manually from a finding to approve it. |
+| Require approval before auto-remediation | On | Shown only when Auto-remediation is on. Automatic remediation does not start; start remediation manually from a finding to approve it. |
 | Auto-dismiss | Off | Automatically dismisses findings that analysis determines are not exploitable and recommends dismissing. |
 | Auto-dismiss confidence threshold | High confidence only | High confidence only, Medium or higher, or Any confidence. |
 
@@ -463,7 +464,7 @@ Personal audit reports are available to the owning user.
 
 Organization audit reports are available to organization owners, admins, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners, admins, or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
 
-Security Agent does not need to be enabled to view an existing report. The report page is available after GitHub integration and the initial Security Agent configuration have been set up. Setup-only states redirect to Settings.
+Security Agent does not need to be enabled to view an existing report. The report page remains accessible before GitHub integration and initial Security Agent setup are complete, without redirecting to Settings, so you can review any recorded historical activity. The Audit report link stays visible in Security Agent navigation and is annotated **Setup required** until setup is complete.
 
 ## Clear orphaned findings
 

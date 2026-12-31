@@ -1,5 +1,6 @@
 package ai.kilocode.client.agentManager.hosted
 
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentSelectionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import com.intellij.openapi.components.PersistentStateComponent
@@ -22,12 +23,30 @@ internal data class StoredSelection(
     var repositories: MutableList<StoredRepository> = ArrayList(),
 )
 
+internal data class StoredEnvironment(
+    var id: String = "",
+    var configurationRevision: Long = 0,
+)
+
+internal data class HostedEnvironmentPreference(
+    val environment: HostedWorkspaceEnvironmentSelectionDto?,
+)
+
+internal data class HostedEnvironmentSave(
+    val account: String,
+    val organizationID: String?,
+    val preference: HostedEnvironmentPreference,
+)
+
 internal interface HostedProfileSelectionStore {
     /** Returns a repository override, or null to use the backend default. */
     suspend fun selected(repositoryUrl: String): String?
 
     /** Returns the additional repositories last used for a successful workspace creation. */
     suspend fun additional(repositoryUrl: String): HostedRepositorySelection? = null
+
+    /** Returns the saved environment or explicit None for this repository and Cloud scope. */
+    suspend fun environment(repositoryUrl: String, account: String, organizationID: String?): HostedEnvironmentPreference? = null
 
     /**
      * Keeps only a non-default override. A future backend implementation may enqueue this write on
@@ -43,6 +62,17 @@ internal interface HostedProfileSelectionStore {
         additional: HostedRepositorySelection?,
     ) {
         remember(repositoryUrl, selectedProfileID, backendDefaultProfileID)
+    }
+
+    /** Saves the profile, additional repositories and scoped environment choice for a successful creation. */
+    fun remember(
+        repositoryUrl: String,
+        selectedProfileID: String?,
+        backendDefaultProfileID: String?,
+        additional: HostedRepositorySelection?,
+        environment: HostedEnvironmentSave?,
+    ) {
+        remember(repositoryUrl, selectedProfileID, backendDefaultProfileID, additional)
     }
 }
 
@@ -71,6 +101,7 @@ internal class HostedProfileSelectionService :
     data class State(
         var profiles: MutableMap<String, String> = LinkedHashMap(),
         var additional: MutableMap<String, StoredSelection> = LinkedHashMap(),
+        var environments: MutableMap<String, StoredEnvironment> = LinkedHashMap(),
     )
 
     @Volatile
@@ -84,6 +115,7 @@ internal class HostedProfileSelectionService :
             state.additional.mapValuesTo(LinkedHashMap()) { (_, saved) ->
                 saved.copy(repositories = saved.repositories.mapTo(ArrayList()) { it.copy() })
             },
+            state.environments.mapValuesTo(LinkedHashMap()) { (_, saved) -> saved.copy() },
         )
     }
 
@@ -92,8 +124,18 @@ internal class HostedProfileSelectionService :
     override suspend fun additional(repositoryUrl: String): HostedRepositorySelection? =
         state.additional[hostedRepositoryKey(repositoryUrl)]?.selection()
 
+    override suspend fun environment(
+        repositoryUrl: String,
+        account: String,
+        organizationID: String?,
+    ): HostedEnvironmentPreference? {
+        val saved = state.environments[environmentKey(repositoryUrl, account, organizationID)] ?: return null
+        val id = saved.id.takeIf { it.isNotBlank() } ?: return HostedEnvironmentPreference(null)
+        return HostedEnvironmentPreference(HostedWorkspaceEnvironmentSelectionDto(id, saved.configurationRevision))
+    }
+
     override fun remember(repositoryUrl: String, selectedProfileID: String?, backendDefaultProfileID: String?) {
-        update(repositoryUrl, selectedProfileID, backendDefaultProfileID, null, false)
+        update(repositoryUrl, selectedProfileID, backendDefaultProfileID, null, false, null)
     }
 
     override fun remember(
@@ -102,7 +144,17 @@ internal class HostedProfileSelectionService :
         backendDefaultProfileID: String?,
         additional: HostedRepositorySelection?,
     ) {
-        update(repositoryUrl, selectedProfileID, backendDefaultProfileID, additional, true)
+        update(repositoryUrl, selectedProfileID, backendDefaultProfileID, additional, true, null)
+    }
+
+    override fun remember(
+        repositoryUrl: String,
+        selectedProfileID: String?,
+        backendDefaultProfileID: String?,
+        additional: HostedRepositorySelection?,
+        environment: HostedEnvironmentSave?,
+    ) {
+        update(repositoryUrl, selectedProfileID, backendDefaultProfileID, additional, true, environment)
     }
 
     private fun update(
@@ -111,6 +163,7 @@ internal class HostedProfileSelectionService :
         backendDefaultProfileID: String?,
         additional: HostedRepositorySelection?,
         updateAdditional: Boolean,
+        environment: HostedEnvironmentSave?,
     ) {
         val key = hostedRepositoryKey(repositoryUrl)
         val id = selectedProfileID?.takeIf { it.isNotBlank() && it != backendDefaultProfileID }
@@ -121,6 +174,20 @@ internal class HostedProfileSelectionService :
             val next = additional?.takeIf { it.repositories.isNotEmpty() }?.stored()
             if (next == null) saved.remove(key) else saved[key] = next
         }
-        state = State(profiles, saved)
+        val environments = LinkedHashMap(state.environments)
+        if (environment != null) {
+            val selection = environment.preference.environment
+            environments[environmentKey(repositoryUrl, environment.account, environment.organizationID)] =
+                if (selection == null) StoredEnvironment()
+                else StoredEnvironment(selection.id, selection.configurationRevision)
+        }
+        state = State(profiles, saved, environments)
     }
 }
+
+private fun environmentKey(repositoryUrl: String, account: String, organizationID: String?): String =
+    listOf(
+        hostedRepositoryKey(repositoryUrl),
+        account.trim().lowercase(),
+        organizationID?.trim()?.lowercase() ?: "personal",
+    ).joinToString("|")

@@ -1,0 +1,58 @@
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { describe, expect, it } from "vitest"
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const readPage = (relative: string) => fs.readFileSync(path.join(root, relative), "utf8")
+
+describe("auto model documentation", () => {
+  const page = readPage("pages/code-with-ai/agents/auto-model.md")
+
+  it("describes server-side per-request platform routing without the retired version gate", () => {
+    expect(page).toContain(
+      "Kilo Gateway resolves requests server-side: the Efficient and Frontier tiers route each request using your session context and the tier's benchmarked model pool, while Free selects a free model per session",
+    )
+    expect(page).toContain(
+      "Routing happens server-side; the client does not perform a static mode lookup. Efficient and Frontier route per request, while Free selects a model per session.",
+    )
+    expect(page).not.toContain("v5.2.3")
+    expect(page).not.toContain("v1.0.15")
+    expect(page).not.toContain("automatic mode-based switching")
+    expect(page).not.toContain("based on your current mode")
+  })
+
+  it("documents custom router entry limits and per-entry thinking variants", () => {
+    expect(page).toContain("up to 20 model entries")
+    expect(page).toContain("Each entry is a gateway model or a client provider/model entry")
+    expect(page).toContain(
+      "Thinking variants are tracked and evaluated per entry and do not consume separate entry slots.",
+    )
+    expect(page).not.toContain("counts as separate entries")
+    expect(page).not.toContain("model and thinking-variant pairs")
+  })
+
+  it("documents benchmark linking, local evals, stale serving, and explicit error behavior", () => {
+    expect(page).toContain(
+      "Client entries can either link to a platform benchmark with the `measuredAs` field (or `--measured-as` on the CLI) or be evaluated locally with `kilo auto eval`.",
+    )
+    expect(page).toContain("Evaluation status is tracked per thinking variant.")
+    expect(page).toContain("An entry with a stale benchmark can keep serving traffic while its re-evaluation runs.")
+    expect(page).toContain("the pool entry used only when routing cannot make a normal decision")
+    expect(page).toContain(
+      "If the selected entry is unservable or the router has a stale engine identity that needs a fresh evaluation, the request fails with an explicit error instead of silently falling back to another model.",
+    )
+    expect(page).not.toContain("New entries are benchmarked before they serve traffic")
+    expect(page).not.toContain("If no entry can serve a request, the request falls back to the router's default model.")
+  })
+})
+
+describe("model access controls auto routing documentation", () => {
+  it("describes custom router entries without treating thinking variants as separate entries", () => {
+    const page = readPage("pages/collaborate/enterprise/model-access-controls.md")
+    expect(page).toContain(
+      "hold pools of up to 20 model entries, with thinking variants tracked and evaluated per entry",
+    )
+    expect(page).not.toContain("model and thinking-variant pairs")
+  })
+})

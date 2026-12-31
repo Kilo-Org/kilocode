@@ -7,7 +7,6 @@
 //
 // Configuration flows through opencode's built-in test affordances:
 //   - KILO_CONFIG_CONTENT      : provider config inline, no files to find
-//   - KILO_TEST_HOME           : pins os.homedir() → tmpdir
 //   - KILO_DISABLE_PROJECT_CONFIG : skip walking up for opencode.json
 //   - KILO_PURE                : skip external plugin discovery + install
 //   - KILO_DISABLE_AUTOUPDATE / AUTOCOMPACT / MODELS_FETCH : no background work
@@ -68,8 +67,8 @@ function forkStderrDrain(stream: ReadableStream<Uint8Array>, into: string[]) {
 
 function isolatedEnv(home: string, configJson: string): Record<string, string> {
   return {
-    KILO_TEST_HOME: home,
     HOME: home,
+    USERPROFILE: home, // kilocode_change
     XDG_CONFIG_HOME: path.join(home, ".config"),
     XDG_DATA_HOME: path.join(home, ".local/share"),
     XDG_STATE_HOME: path.join(home, ".local/state"),

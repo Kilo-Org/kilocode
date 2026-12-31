@@ -48,7 +48,7 @@ function markdown(dir: string): string[] {
   })
 }
 
-const files = markdown(pages)
+const files = [...markdown(pages), path.join(root, "STYLE_GUIDE.md")]
 
 describe("active documentation integrity", () => {
   it("contains no legacy platform metadata or tab labels", () => {
@@ -77,6 +77,15 @@ describe("active documentation integrity", () => {
         if (content.includes(`/docs/${route}`)) violations.push(`${path.relative(root, file)} -> ${route}`)
       }
     }
+
+    expect(violations).toEqual([])
+  })
+
+  it("does not include the retired Kilo Deploy end-of-life partial in active pages", () => {
+    const violations = files.flatMap((file) => {
+      const content = fs.readFileSync(file, "utf8")
+      return content.includes('partial file="deploy-eol.md"') ? [path.relative(root, file)] : []
+    })
 
     expect(violations).toEqual([])
   })
@@ -116,6 +125,30 @@ describe("active documentation integrity", () => {
     expect(fs.existsSync(path.join(pages, "code-with-ai/platforms/vscode/whats-new.md"))).toBe(true)
   })
 
+  it("does not recommend end-of-life Kilo Deploy in the adoption guide", () => {
+    const guide = fs.readFileSync(path.join(pages, "collaborate/adoption-dashboard/improving-your-score.md"), "utf8")
+    expect(guide).not.toMatch(/Kilo Deploy/i)
+  })
+
+  it("documents MCP config file discovery accurately", () => {
+    const guides = [
+      "automate/mcp/using-in-cli.md",
+      "automate/mcp/using-in-kilo-code.md",
+    ]
+    for (const guide of guides) {
+      const content = fs.readFileSync(path.join(pages, guide), "utf8")
+      expect(content, guide).not.toContain("The recommended file is `kilo.json`")
+      expect(content, guide).toContain("`kilo.jsonc` (default)")
+      for (const file of ["kilo.json", "opencode.jsonc", "opencode.json", "config.json"]) {
+        expect(content, `${guide} -> ${file}`).toContain(`\`${file}\``)
+      }
+      expect(content, guide).toContain("`~/.kilo/`")
+      expect(content, guide).toContain("`~/.kilocode/`")
+      expect(content, guide).toContain("legacy `.kilocode/`")
+      expect(content, guide).toContain("`.kilo/`")
+    }
+  })
+
   it("does not reference removed gateway FIM endpoint", () => {
     const violations: string[] = []
     for (const file of files) {
@@ -126,6 +159,46 @@ describe("active documentation integrity", () => {
     }
 
     expect(violations).toEqual([])
+  })
+
+  it("does not advertise an all-repositories mode for GitLab or Bitbucket Cloud", () => {
+    for (const guide of ["automate/code-reviews/gitlab.md", "automate/code-reviews/bitbucket.md"]) {
+      const content = fs.readFileSync(path.join(pages, guide), "utf8")
+      expect(content, guide).not.toMatch(/All repositories or select specific ones|All repositories \*\*/)
+    }
+
+    const github = fs.readFileSync(path.join(pages, "automate/code-reviews/github.md"), "utf8")
+    expect(github).toContain("All repositories or select specific ones")
+  })
+
+  it("documents KILO_DB path selection accurately", () => {
+    const config = fs.readFileSync(path.join(pages, "v2/config.md"), "utf8")
+    expect(config).toContain(
+      "| `KILO_DB` | Selects a SQLite session database. Accepts `:memory:` and resolves relative paths under the data directory. |",
+    )
+    expect(config).not.toMatch(/refuses a custom path to an unconverted v1 store/i)
+  })
+
+  it("documents v2 config reload behavior accurately", () => {
+    const config = fs.readFileSync(path.join(pages, "v2/config.md"), "utf8")
+    const whatsChanged = fs.readFileSync(path.join(pages, "v2/whats-changed.md"), "utf8")
+
+    expect(config).toContain(
+      "Kilo automatically reloads changes saved to the global `kilo.json(c)`. Project config changes are not hot-reloaded; run `/reload` or restart the daemon or server to apply them.",
+    )
+    expect(config).not.toMatch(/Project config is read when the project opens/i)
+    expect(whatsChanged).toContain(
+      "Saving global `kilo.json(c)` reloads server settings and definitions. Project config changes are not hot-reloaded and require `/reload` or restarting the daemon or server.",
+    )
+    expect(whatsChanged).not.toMatch(/project config is read when the project opens/i)
+  })
+
+  it("documents the bash tool fresh-process behavior accurately", () => {
+    const shell = fs.readFileSync(path.join(pages, "automate/extending/shell-integration.md"), "utf8")
+
+    expect(shell).not.toMatch(/persistent shell session/i)
+    expect(shell).toContain("Each command runs in a fresh child process with stdin ignored")
+    expect(shell).toContain("Shell state does not persist between commands.")
   })
 
   it("references existing local images, including PNG files", () => {

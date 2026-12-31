@@ -13,6 +13,7 @@ Kilo Code is highly customizable. Tailor its behavior to match your workflow, te
 
 Configure how Kilo Code behaves and responds:
 
+- [**Marketplace**](/docs/customize/marketplace) - Install agents, skills, MCP servers, and plugins from the Kilo Marketplace
 - [**Custom Modes**](/docs/customize/custom-modes) - Create specialized agents for different tasks (code review, documentation, testing, etc.)
 - [**Custom Rules**](/docs/customize/custom-rules) - Define rules that apply to specific file types or situations
 - [**Custom Instructions**](/docs/customize/custom-instructions) - Add project-specific guidelines and context
@@ -30,7 +31,7 @@ Help Kilo understand your codebase better:
 - [**Codebase Indexing**](/docs/customize/context/codebase-indexing) - Build a semantic index of your code for better context awareness
 - [**Context Condensing**](/docs/customize/context/context-condensing) - Summarize older context to stay within limits
 - [**Memory**](/docs/customize/context/memory) - Store useful project details that Kilo remembers across sessions
-- [**AGENTS.md**](/docs/customize/agents-md) - Store project context, decisions, and important information
+- [**.kilocodeignore**](/docs/customize/context/kilocodeignore) - Control which files Kilo Code can access
 
 ## Getting Started
 

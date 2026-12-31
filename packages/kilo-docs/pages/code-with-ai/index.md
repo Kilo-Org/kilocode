@@ -49,6 +49,7 @@ Core capabilities to boost your productivity:
 - [**Browser Use**](/docs/code-with-ai/features/browser-use) — Automate web interactions
 - [**Enhance Prompt**](/docs/code-with-ai/features/enhance-prompt) — Improve your prompts automatically
 - [**Git Commit Generation**](/docs/code-with-ai/features/git-commit-generation) — AI-powered commit messages
+- [**Gas Town by Kilo**](/docs/code-with-ai/gastown) — Autonomous multi-agent orchestration for your codebase
 
 ## Next Steps
 

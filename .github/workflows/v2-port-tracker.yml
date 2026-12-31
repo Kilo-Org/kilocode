@@ -44,7 +44,7 @@ permissions:
   contents: read
 
 env:
-  V2_PORT_MODEL: ${{ vars.V2_PORT_MODEL || 'kilo/anthropic/claude-sonnet-4.6' }}
+  V2_PORT_MODEL: ${{ vars.V2_PORT_MODEL || 'kilo/deepseek/deepseek-v4.1-flash-1214' }}
   V2_PORT_VARIANT: ${{ vars.V2_PORT_VARIANT || 'high' }}
 
 jobs:
@@ -154,7 +154,7 @@ jobs:
       - name: Install Kilo CLI
         if: steps.gate.outputs.qualifies == 'true'
         run: |
-          npm install -g @kilocode/cli
+          npm install -g @kilocode/cli@7.8.40
           kilo --version
 
       # No GH_TOKEN here on purpose: the agent analyzes untrusted PR text, so it

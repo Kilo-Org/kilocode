@@ -7,6 +7,7 @@ import ai.kilocode.client.session.SessionFileOpener
 import ai.kilocode.client.session.model.Content
 import ai.kilocode.client.session.model.Permission
 import ai.kilocode.client.session.model.PermissionFileDiff
+import ai.kilocode.client.session.model.PermissionProvenance
 import ai.kilocode.client.session.model.PermissionRuleCandidate
 import ai.kilocode.client.session.model.PermissionRuleDecision
 import ai.kilocode.client.session.model.PermissionRequestState
@@ -95,7 +96,7 @@ class PermissionView(
     private val diffRow = Stack.vertical().apply { isVisible = false }
     private val rules = PermissionRulesView(selection) { syncPrimaryText() }.apply { isVisible = false }
     private val managedNote = ApprovalFooterNote()
-    private var managedShown = false
+    private var managedShown: PermissionProvenance? = null
     private val state = JBLabel().apply {
         border = JBUI.Borders.empty(UiStyle.Gap.sm(), 0, 0, 0)
         isVisible = false
@@ -138,7 +139,7 @@ class PermissionView(
             else KiloBundle.message("session.permission.title"),
         )
         syncDescription(description(permission))
-        syncManaged(permission.managed != null)
+        syncApproval(permission.provenance)
 
         val tool = permission.name
         // A skill-shell bash batch shows the verbatim command list (control-char-escaped so the
@@ -186,8 +187,8 @@ class PermissionView(
         disposeDiffs()
         rules.update(emptyList(), reset = true)
         managedNote.updateNote(null)
-        if (managedShown) {
-            managedShown = false
+        if (managedShown != null) {
+            managedShown = null
             setActionLeft(null)
         }
         state.isVisible = false
@@ -196,11 +197,16 @@ class PermissionView(
     }
 
     @RequiresEdt
-    private fun syncManaged(managed: Boolean) {
-        managedNote.updateNote(if (managed) KiloBundle.message("session.permission.managed") else null)
-        if (managed == managedShown) return
-        managedShown = managed
-        setActionLeft(if (managed) managedNote else null)
+    private fun syncApproval(provenance: PermissionProvenance) {
+        val note = when (provenance) {
+            PermissionProvenance.ORGANIZATION_POLICY -> KiloBundle.message("session.permission.managed")
+            PermissionProvenance.ORGANIZATION_MANUAL -> KiloBundle.message("session.permission.manual")
+            PermissionProvenance.LOCAL -> null
+        }
+        managedNote.updateNote(note)
+        if (provenance == managedShown) return
+        managedShown = provenance
+        setActionLeft(if (note != null) managedNote else null)
     }
 
     @RequiresEdt

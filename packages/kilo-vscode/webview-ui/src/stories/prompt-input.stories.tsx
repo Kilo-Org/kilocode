@@ -12,9 +12,10 @@
  */
 
 import type { Meta, StoryObj } from "storybook-solidjs-vite"
-import { type ParentComponent } from "solid-js"
+import { onCleanup, onMount, type ParentComponent } from "solid-js"
 import { StoryProviders, mockSessionValue } from "./StoryProviders"
 import { SessionContext } from "../context/session"
+import { getVSCodeAPI } from "../context/vscode"
 import { PromptInput } from "../components/chat/PromptInput"
 import { SandboxTooltipContent } from "../components/shared/SandboxButton"
 import { contextDrafts } from "../utils/draft-store"
@@ -78,6 +79,68 @@ export const Default200: Story = {
     <PromptProviders>
       <PromptInput />
     </PromptProviders>
+  ),
+}
+
+// ---------------------------------------------------------------------------
+// Stories — organization-locked auto-approve
+// ---------------------------------------------------------------------------
+
+const MANAGED_AUTO_APPROVE_LABEL = "Your organization requires manual approvals. Your saved setting is unchanged."
+
+const ManagedPromptProviders: ParentComponent = (props) => {
+  const api = getVSCodeAPI()
+  const openTooltip = () => {
+    const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${MANAGED_AUTO_APPROVE_LABEL}"]`)
+    if (!button) return false
+    button.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true, pointerType: "mouse" }))
+    return true
+  }
+  onMount(() => {
+    const post = api.postMessage
+    api.postMessage = (message) => {
+      if (message.type !== "requestAutoApproveState") return post(message)
+      queueMicrotask(() =>
+        window.postMessage(
+          {
+            type: "autoApproveState",
+            sessionID: message.sessionID,
+            active: false,
+            blocked: "managed",
+          },
+          "*",
+        ),
+      )
+    }
+    window.postMessage({ type: "ready", serverInfo: { port: 4096 } }, "*")
+    const observer = new MutationObserver(() => {
+      if (openTooltip()) observer.disconnect()
+    })
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["aria-label"],
+    })
+    if (openTooltip()) observer.disconnect()
+    onCleanup(() => {
+      observer.disconnect()
+      api.postMessage = post
+    })
+  })
+  return (
+    <PromptProviders>
+      <div style={{ "padding-top": "120px" }}>{props.children}</div>
+    </PromptProviders>
+  )
+}
+
+export const ManagedAutoApprove: Story = {
+  name: "Organization-locked auto-approve",
+  render: () => (
+    <ManagedPromptProviders>
+      <PromptInput />
+    </ManagedPromptProviders>
   ),
 }
 

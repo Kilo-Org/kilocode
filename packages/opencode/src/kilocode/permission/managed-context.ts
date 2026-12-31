@@ -243,12 +243,13 @@ async function managedSelection(override?: string): Promise<Selection> {
     }
     const key = policyReadKey(version)
     if (!override && cachedPersonal?.key === key && performance.now() < cachedPersonal.expiresAt) {
+      const windowKey = serveAccount.windowScope()
       return attributed(
         { status: "personal" },
         {
           origin: accountLocation().env,
           account: cachedPersonal.sub,
-          current: () => localAccountVersion() === version,
+          current: () => localAccountVersion() === version && serveAccount.windowScope() === windowKey,
         },
       )
     }
@@ -263,6 +264,7 @@ async function managedSelection(override?: string): Promise<Selection> {
     // A window-scoped serve process runs its own organization; the stored selection governs every other process. An
     // unresolved window organization throws, so the selection fails closed instead of using the stored one.
     const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant) : undefined
+    const windowKey = serveAccount.windowScope()
     const policy = own ? own.policy : record?.phase === "active" ? record.policy : undefined
     if (record?.phase === "active" && !policy && record.organizationRequired) {
       cachedPersonal = undefined
@@ -277,7 +279,7 @@ async function managedSelection(override?: string): Promise<Selection> {
         {
           origin: accountLocation().env,
           account: record.grant.sub,
-          current: () => localAccountVersion() === version,
+          current: () => localAccountVersion() === version && serveAccount.windowScope() === windowKey,
         },
       )
     }
@@ -288,7 +290,8 @@ async function managedSelection(override?: string): Promise<Selection> {
       return refusal(org, deny("credential_scope_mismatch"), "invalid")
     }
     const { access: bearer, origin, expiresAt } = await oauth.policy(policy, AbortSignal.timeout(10_000))
-    if (localAccountVersion() !== version || Date.now() >= expiresAt) return unavailable(org, "unavailable")
+    if (localAccountVersion() !== version || serveAccount.windowScope() !== windowKey || Date.now() >= expiresAt)
+      return unavailable(org, "unavailable")
     return {
       status: "managed",
       organization: org,
@@ -547,6 +550,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     return next
   }
   const selection = yield* select(auth, config, override)
+  const windowKey = serveAccount.windowScope()
   observe(auth, selection)
   const state = observeLane(selection)
   if (selection.status !== "selected" && selection.status !== "managed") return selection
@@ -557,7 +561,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     return refusal(org, denial, reason)
   }
   const current = Effect.gen(function* () {
-    if (states.get(lane) !== state) return false
+    if (states.get(lane) !== state || serveAccount.windowScope() !== windowKey) return false
     if (managed) {
       const scope = yield* managedScope(config, override)
       if (
@@ -609,7 +613,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
         origin,
         account,
         expiresAt: use?.expiresAt,
-        current: () => states.get(lane) === state,
+        current: () => states.get(lane) === state && serveAccount.windowScope() === windowKey,
       },
     )
   }
@@ -674,7 +678,10 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     account,
     expiresAt,
     current: () =>
-      states.get(lane) === state && state.stamp === stamp && (!managed || localAccountVersion() === managed.version),
+      states.get(lane) === state &&
+      state.stamp === stamp &&
+      serveAccount.windowScope() === windowKey &&
+      (!managed || localAccountVersion() === managed.version),
   }
   if (policy?.managed) return attributed({ ...snapshot, status: "active", policy }, data)
   return attributed({ ...snapshot, status: "disabled", ...(policy && { policy }) }, data)

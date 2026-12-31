@@ -126,6 +126,18 @@ const DOCS = new Map<string, string[]>([
       "packages/kilo-docs/pages/customize/workflows.md:/docs/img/screenshot-tests/kilo-vscode/visual-regression/settings/agent-behaviour-workflows-chromium-linux.png",
     ],
   ],
+  [
+    "composite-webview--managed-approval",
+    [
+      "packages/kilo-docs/pages/code-with-ai/platforms/vscode/index.md:/docs/img/screenshot-tests/kilo-vscode/visual-regression/composite-webview/managed-approval-chromium-linux.png",
+    ],
+  ],
+  [
+    "prompt-input--managed-auto-approve",
+    [
+      "packages/kilo-docs/pages/code-with-ai/platforms/vscode/index.md:/docs/img/screenshot-tests/kilo-vscode/visual-regression/prompt-input/managed-auto-approve-chromium-linux.png",
+    ],
+  ],
 ])
 
 // Generate one test() per story so Playwright's scheduler can distribute
@@ -153,6 +165,10 @@ for (const story of stories) {
 
     const [component, variant] = story.id.split("--")
     const root = page.locator("#storybook-root")
+    if (story.id === "prompt-input--managed-auto-approve") {
+      // The story opens the locked auto-approve tooltip after the policy state message arrives.
+      await expect(page.locator('[data-component="tooltip"]')).toBeVisible()
+    }
     if (story.id === "agentmanager--diff-panel-with-diffs") {
       // Pierre renders plain text first, then highlights each file asynchronously.
       const highlighted = page

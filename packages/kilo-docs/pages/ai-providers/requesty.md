@@ -51,7 +51,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "requesty/anthropic/claude-sonnet-4-20250514",
+  "model": "requesty/anthropic/claude-sonnet-4-6",
 }
 ```
 

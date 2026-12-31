@@ -214,6 +214,10 @@ class MockCliServer : AutoCloseable {
     @Volatile var hostedRepositories = "{}"
     @Volatile var hostedRepositoriesStatus = 200
     val hostedRepositoryCalls = CopyOnWriteArrayList<PullRequestCall>()
+    @Volatile var hostedEnvironments = "{}"
+    @Volatile var hostedEnvironmentsStatus = 200
+    @Volatile var beforeHostedEnvironmentResponse: (() -> Unit)? = null
+    val hostedEnvironmentCalls = CopyOnWriteArrayList<PullRequestCall>()
     @Volatile var hostedCreate = """{"workspace":{"providerID":"cloud","workspaceID":"wrk_1"},"session":{"providerID":"cloud","sessionID":"ses_cloud"},"messageID":"msg_create","replayed":false}"""
     @Volatile var hostedCreateStatus: Int? = null
     val hostedCreateCalls = CopyOnWriteArrayList<PullRequestCall>()
@@ -285,6 +289,7 @@ class MockCliServer : AutoCloseable {
     @Volatile var sessionVisibilityStatus = 200
     @Volatile var lastVisibilityPath: String? = null
     @Volatile var cloudVisibility = """{"status":"unavailable"}"""
+    @Volatile var cloudVisibilityStatus = 200
     @Volatile var lastCloudVisibilityPath: String? = null
     @Volatile var sessionStatusesStatus = 200
     @Volatile var cloudSessions = """{"cliSessions":[],"nextCursor":null}"""
@@ -879,6 +884,11 @@ class MockCliServer : AutoCloseable {
                     hostedRepositoryCalls.add(PullRequestCall(method, path, body, authorization))
                     respond(output, hostedRepositoriesStatus, hostedRepositories)
                 }
+                bare == "/kilocode/session-host/workspace/environments" && method == "GET" -> {
+                    hostedEnvironmentCalls.add(PullRequestCall(method, path, body, authorization))
+                    beforeHostedEnvironmentResponse?.invoke()
+                    respond(output, hostedEnvironmentsStatus, hostedEnvironments)
+                }
                 bare == "/kilocode/session-host/workspace/profiles/personal-default" && method == "POST" -> {
                     lastHostedProfileDefaultPath = path
                     lastHostedProfileDefaultBody = body
@@ -980,7 +990,7 @@ class MockCliServer : AutoCloseable {
                 }
                 bare.matches(Regex("/kilocode/session-visibility/cloud/[^/]+")) && method == "GET" -> {
                     lastCloudVisibilityPath = path
-                    respond(output, 200, cloudVisibility)
+                    respond(output, cloudVisibilityStatus, cloudVisibility)
                 }
                 bare.matches(Regex("/session/ses_[^/]+")) && method == "DELETE" ->
                     respond(output, sessionDeleteStatus, "true")

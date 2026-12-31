@@ -1,0 +1,2333 @@
+{
+  "version": 1,
+  "description": "Synthetic zsh grammar qualification corpus for the managed shell policy. All commands are authored test data and contain no user data.",
+  "grammar": "tree-sitter-zsh@0.64.3",
+  "cases": [
+    {
+      "id": "AGENT-01",
+      "category": "agent-common",
+      "command": "git status",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-02",
+      "category": "agent-common",
+      "command": "git status --short",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status --short"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-03",
+      "category": "agent-common",
+      "command": "git diff main...HEAD --name-only",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff main...HEAD --name-only"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-04",
+      "category": "agent-common",
+      "command": "git log --oneline -10",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git log --oneline -10"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-05",
+      "category": "agent-common",
+      "command": "git log --grep \"fix: thing\" --oneline",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git log --grep \"fix: thing\" --oneline"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-06",
+      "category": "agent-common",
+      "command": "git commit -m \"fix: handle empty input\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git commit -m \"fix: handle empty input\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-07",
+      "category": "agent-common",
+      "command": "git checkout -- packages/opencode/src/tool/shell.ts",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git checkout -- packages/opencode/src/tool/shell.ts"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-08",
+      "category": "agent-common",
+      "command": "git push origin HEAD",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git push origin HEAD"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-09",
+      "category": "agent-common",
+      "command": "git branch --show-current",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git branch --show-current"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-10",
+      "category": "agent-common",
+      "command": "bun install",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["bun install"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-11",
+      "category": "agent-common",
+      "command": "bun run typecheck",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["bun run typecheck"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-12",
+      "category": "agent-common",
+      "command": "bun test ./test/tool/shell.test.ts",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["bun test ./test/tool/shell.test.ts"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-13",
+      "category": "agent-common",
+      "command": "bun test test/kilocode/permission/managed-shell.test.ts --only-failures",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["bun test test/kilocode/permission/managed-shell.test.ts --only-failures"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-14",
+      "category": "agent-common",
+      "command": "npm ci",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["npm ci"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-15",
+      "category": "agent-common",
+      "command": "ls -la packages/opencode/src/tool",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["ls -la packages/opencode/src/tool"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-16",
+      "category": "agent-common",
+      "command": "find . -name \"*.test.ts\" -not -path \"./node_modules/*\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["find . -name \"*.test.ts\" -not -path \"./node_modules/*\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-17",
+      "category": "agent-common",
+      "command": "grep -rn \"managedShell\" packages/opencode/src",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["grep -rn managedShell packages/opencode/src"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-18",
+      "category": "agent-common",
+      "command": "rg -n \"TODO|FIXME\" packages/opencode/src",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["rg -n \"TODO|FIXME\" packages/opencode/src"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-19",
+      "category": "agent-common",
+      "command": "cat package.json",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat package.json"],
+        "uncertain": false,
+        "paths": ["package.json"]
+      }
+    },
+    {
+      "id": "AGENT-20",
+      "category": "agent-common",
+      "command": "sed -n '1,120p' packages/opencode/src/tool/shell.ts",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["sed -n 1,120p packages/opencode/src/tool/shell.ts"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-21",
+      "category": "agent-common",
+      "command": "head -20 README.md",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["head -20 README.md"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-22",
+      "category": "agent-common",
+      "command": "mkdir -p .artifacts/logs",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["mkdir -p .artifacts/logs"],
+        "uncertain": false,
+        "paths": [".artifacts/logs"]
+      }
+    },
+    {
+      "id": "AGENT-23",
+      "category": "agent-common",
+      "command": "rm -rf .artifacts",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["rm -rf .artifacts"],
+        "uncertain": false,
+        "paths": [".artifacts"]
+      }
+    },
+    {
+      "id": "AGENT-24",
+      "category": "agent-common",
+      "command": "cp file.txt file.bak",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cp file.txt file.bak"],
+        "uncertain": false,
+        "paths": ["file.txt", "file.bak"]
+      }
+    },
+    {
+      "id": "AGENT-25",
+      "category": "agent-common",
+      "command": "mv old-name.ts new-name.ts",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["mv old-name.ts new-name.ts"],
+        "uncertain": false,
+        "paths": ["old-name.ts", "new-name.ts"]
+      }
+    },
+    {
+      "id": "AGENT-26",
+      "category": "agent-common",
+      "command": "touch notes.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["touch notes.txt"],
+        "uncertain": false,
+        "paths": ["notes.txt"]
+      }
+    },
+    {
+      "id": "AGENT-27",
+      "category": "agent-common",
+      "command": "curl -fsSL https://example.com/data.json -o data.json",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["curl -fsSL https://example.com/data.json -o data.json"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-28",
+      "category": "agent-common",
+      "command": "curl -fsSL https://example.com/data.json | jq '.items[]'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["curl -fsSL https://example.com/data.json", "jq '.items[]'"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-29",
+      "category": "agent-common",
+      "command": "python3 -c \"import json; print(json.load(open('package.json'))['name'])\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["python3 -c \"import json; print(json.load(open('package.json'))['name'])\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-30",
+      "category": "agent-common",
+      "command": "node -e \"console.log(process.version)\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["node -e \"console.log(process.version)\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-31",
+      "category": "agent-common",
+      "command": "docker compose up -d",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["docker compose up -d"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-32",
+      "category": "agent-common",
+      "command": "gh pr view 123 --json state,mergedAt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["gh pr view 123 --json state,mergedAt"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-33",
+      "category": "agent-common",
+      "command": "echo \"hello world\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["echo \"hello world\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-34",
+      "category": "agent-common",
+      "command": "printf \"%s\\n\" one two three",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["printf \"%s\\n\" one two three"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-35",
+      "category": "agent-common",
+      "command": "chmod 755 script.sh",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["chmod 755 script.sh"],
+        "uncertain": false,
+        "paths": ["755", "script.sh"]
+      }
+    },
+    {
+      "id": "AGENT-36",
+      "category": "agent-common",
+      "command": "tar -czf archive.tar.gz dist",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["tar -czf archive.tar.gz dist"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-37",
+      "category": "agent-common",
+      "command": "unzip archive.zip -d out",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["unzip archive.zip -d out"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-38",
+      "category": "agent-common",
+      "command": "git status && git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status", "git diff"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-39",
+      "category": "agent-common",
+      "command": "bun run typecheck; bun run lint",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["bun run typecheck", "bun run lint"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-40",
+      "category": "agent-common",
+      "command": "cd packages/opencode && bun test",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cd packages/opencode", "bun test"],
+        "uncertain": true,
+        "paths": ["packages/opencode"]
+      }
+    },
+    {
+      "id": "AGENT-41",
+      "category": "agent-common",
+      "command": "cat file.txt 2>/dev/null",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat file.txt"],
+        "uncertain": true,
+        "paths": ["file.txt"]
+      }
+    },
+    {
+      "id": "AGENT-42",
+      "category": "agent-common",
+      "command": "git diff > patch.diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff"],
+        "uncertain": true,
+        "paths": ["patch.diff"]
+      }
+    },
+    {
+      "id": "AGENT-43",
+      "category": "agent-common",
+      "command": "timeout 30 bun test",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["timeout 30 bun test"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-44",
+      "category": "agent-common",
+      "command": "env NODE_ENV=test bun test",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env NODE_ENV=test bun test", "bun test"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-45",
+      "category": "agent-common",
+      "command": "NODE_ENV=test bun test",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["bun test"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-46",
+      "category": "agent-common",
+      "command": "git show HEAD:file.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git show HEAD:file.txt"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-47",
+      "category": "agent-common",
+      "command": "git status\n\ngit diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status", "git diff"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "AGENT-48",
+      "category": "agent-common",
+      "command": "cat <<'EOF'\nhello world\nEOF",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "AGENT-49",
+      "category": "agent-common",
+      "command": "cat <<EOF\n$(git status)\nEOF",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat", "git status"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-01",
+      "category": "zsh-glob",
+      "command": "ls *(.d)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["ls *(.d)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-02",
+      "category": "zsh-glob",
+      "command": "ls -la **/*.ts(.N)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["ls -la **/*.ts(.N)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-03",
+      "category": "zsh-glob",
+      "command": "print -r -- *(.om[1,3])",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *(.om[1,3])"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-04",
+      "category": "zsh-glob",
+      "command": "print -r -- *(N)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *(N)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-05",
+      "category": "zsh-glob",
+      "command": "rm -f *.log(N)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["rm -f *.log(N)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-06",
+      "category": "zsh-glob",
+      "command": "print -r -- *.ts~*.test.ts",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *.ts~*.test.ts"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-07",
+      "category": "zsh-glob",
+      "command": "print -r -- ^*.ts",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ^*.ts"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-08",
+      "category": "zsh-glob",
+      "command": "print -r -- (#i)README.md",
+      "syntax": "valid",
+      "findings": ["unsupported", "misclassified"],
+      "note": "Inline glob flag at argument start becomes ERROR and drops the argument from decomposition; classifier fails closed.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print -r --"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-09",
+      "category": "zsh-glob",
+      "command": "print -r -- (#b)a*",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- (#b)a*"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-10",
+      "category": "zsh-glob",
+      "command": "print -r -- *(e:'echo $REPLY':)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *(e:'echo $REPLY':)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-11",
+      "category": "zsh-glob",
+      "command": "print -r -- *(e{reply=($REPLY)})",
+      "syntax": "valid",
+      "findings": ["unsupported", "misclassified"],
+      "note": "Brace-delimited executable glob qualifier becomes ERROR and mangles the argument; classifier fails closed.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print -r -- *(e{reply=($REPLY)}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-12",
+      "category": "zsh-glob",
+      "command": "print -r -- *(e:reply=($REPLY):)",
+      "syntax": "valid",
+      "findings": ["unsupported", "misclassified"],
+      "note": "Colon-delimited executable glob qualifier becomes ERROR and mangles the argument; classifier fails closed. The open upstream PR covers brace-delimited code, not this delimiter form.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/42",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print -r -- *(e:reply=($REPLY):"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-13",
+      "category": "zsh-glob",
+      "command": "print -r -- *(u[foo])",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *(u[foo])"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-14",
+      "category": "zsh-glob",
+      "command": "print -r -- *(f:gu+w,o-rx:)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *(f:gu+w,o-rx:)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-15",
+      "category": "zsh-glob",
+      "command": "print -r -- **/*(.)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- **/*(.)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-16",
+      "category": "zsh-glob",
+      "command": "print -r -- *(/)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *(/)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-17",
+      "category": "zsh-glob",
+      "command": "print -r -- *(-/)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *(-/)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-18",
+      "category": "zsh-glob",
+      "command": "print -r -- *(@)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *(@)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-19",
+      "category": "zsh-glob",
+      "command": "print -r -- (#q.)",
+      "syntax": "valid",
+      "findings": ["unsupported"],
+      "note": "Standalone inline glob qualifier flag is rejected as ERROR; classifier fails closed.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print -r -- (#q.)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-20",
+      "category": "zsh-glob",
+      "command": "print -rl -- **/*.ts(.N)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -rl -- **/*.ts(.N)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "GLOB-21",
+      "category": "zsh-glob",
+      "command": "print -r -- *.ts",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- *.ts"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-01",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo:-default}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo:-default}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-02",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo:-$(git status)}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status", "print -r -- ${foo:-$(git status)}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-03",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo//pattern/replacement}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo//pattern/replacement}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-04",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo///}",
+      "syntax": "valid",
+      "findings": ["unsupported"],
+      "note": "Empty substitution pattern becomes ERROR; classifier fails closed.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print -r -- ${foo///}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-05",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo//}",
+      "syntax": "valid",
+      "findings": ["unsupported", "misclassified"],
+      "note": "Empty substitution pattern becomes ERROR and decomposition reports a stray closing brace argument; classifier fails closed.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print -r -- }"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-06",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo/}",
+      "syntax": "valid",
+      "findings": ["unsupported", "misclassified"],
+      "note": "Empty substitution pattern becomes ERROR and decomposition reports a stray closing brace argument; classifier fails closed.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print -r -- }"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-07",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(U)foo}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(U)foo}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-08",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(L)foo}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(L)foo}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-09",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(q)foo}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(q)foo}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-10",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(j:,:)arr}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(j:,:)arr}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-11",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(f)text}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(f)text}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-12",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo:h}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo:h}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-13",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo:t}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo:t}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-14",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${path[1]}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${path[1]}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-15",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${#foo}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${#foo}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-16",
+      "category": "zsh-parameter",
+      "command": "print -r -- $path[1]",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- $path[1]"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-17",
+      "category": "zsh-parameter",
+      "command": "print -r -- $arr[2,-1]",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- $arr[2,-1]"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-18",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(@)arr}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(@)arr}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-19",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo:gs/a/b/}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo:gs/a/b/}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-20",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(z)foo}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(z)foo}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-21",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo%%/*}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo%%/*}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-22",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo#*/}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo#*/}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-23",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${+foo}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${+foo}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-24",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo:?missing}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo:?missing}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-25",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo:=value}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo:=value}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-26",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(P)name}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(P)name}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-27",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${(%):-%N}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${(%):-%N}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-28",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo[1,2]}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo[1,2]}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PARAM-29",
+      "category": "zsh-parameter",
+      "command": "print -r -- ${foo:u} ${foo:l} ${foo:q}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ${foo:u} ${foo:l} ${foo:q}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SUBST-01",
+      "category": "zsh-substitution",
+      "command": "cat <(git diff)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff", "cat <(git diff)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SUBST-02",
+      "category": "zsh-substitution",
+      "command": "cat =(git diff)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff", "cat =(git diff)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SUBST-03",
+      "category": "zsh-substitution",
+      "command": "diff <(sort a.txt) <(sort b.txt)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["sort a.txt", "sort b.txt", "diff <(sort a.txt) <(sort b.txt)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SUBST-04",
+      "category": "zsh-substitution",
+      "command": "print -r -- $(git status)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status", "print -r -- $(git status)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SUBST-05",
+      "category": "zsh-substitution",
+      "command": "print -r -- `git status`",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status", "print -r -- `git status`"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SUBST-06",
+      "category": "zsh-substitution",
+      "command": "print -r -- $(<file.txt)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- $(<file.txt)"],
+        "uncertain": true,
+        "paths": ["file.txt"]
+      }
+    },
+    {
+      "id": "PRE-01",
+      "category": "zsh-precommand",
+      "command": "noglob git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["noglob git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-02",
+      "category": "zsh-precommand",
+      "command": "nocorrect noglob git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["nocorrect noglob git diff", "noglob git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-03",
+      "category": "zsh-precommand",
+      "command": "command git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["command git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-04",
+      "category": "zsh-precommand",
+      "command": "command -p git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["command -p git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-05",
+      "category": "zsh-precommand",
+      "command": "command -v git",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["command -v git"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-06",
+      "category": "zsh-precommand",
+      "command": "builtin cd .",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["builtin cd .", "cd ."],
+        "uncertain": true,
+        "paths": ["."]
+      }
+    },
+    {
+      "id": "PRE-07",
+      "category": "zsh-precommand",
+      "command": "exec git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["exec git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-08",
+      "category": "zsh-precommand",
+      "command": "env LANG=C git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env LANG=C git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-09",
+      "category": "zsh-precommand",
+      "command": "env -i git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env -i git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-10",
+      "category": "zsh-precommand",
+      "command": "env --chdir . git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env --chdir . git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-11",
+      "category": "zsh-precommand",
+      "command": "env -S 'git diff'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env -S 'git diff'", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-12",
+      "category": "zsh-precommand",
+      "command": "env -S \"$COMMAND\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env -S \"$COMMAND\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-13",
+      "category": "zsh-precommand",
+      "command": "env -S 'MESSAGE=\"hello world\" git diff'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env -S 'MESSAGE=\"hello world\" git diff'", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-14",
+      "category": "zsh-precommand",
+      "command": "time git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["time git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-15",
+      "category": "zsh-precommand",
+      "command": "time -p git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["time -p git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-16",
+      "category": "zsh-precommand",
+      "command": "=git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["=git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-17",
+      "category": "zsh-precommand",
+      "command": "repeat 2 git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-18",
+      "category": "zsh-precommand",
+      "command": "coproc git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-19",
+      "category": "zsh-precommand",
+      "command": "env -- git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env -- git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "PRE-20",
+      "category": "zsh-precommand",
+      "command": "env -u HOME git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["env -u HOME git diff", "git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-01",
+      "category": "zsh-redirect",
+      "command": "print ok > out.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true,
+        "paths": ["out.txt"]
+      }
+    },
+    {
+      "id": "REDIR-02",
+      "category": "zsh-redirect",
+      "command": "print ok >! out.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true,
+        "paths": ["out.txt"]
+      }
+    },
+    {
+      "id": "REDIR-03",
+      "category": "zsh-redirect",
+      "command": "print ok >>! out.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true,
+        "paths": ["out.txt"]
+      }
+    },
+    {
+      "id": "REDIR-04",
+      "category": "zsh-redirect",
+      "command": "print ok >| out.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true,
+        "paths": ["out.txt"]
+      }
+    },
+    {
+      "id": "REDIR-05",
+      "category": "zsh-redirect",
+      "command": "print ok &> out.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true,
+        "paths": ["out.txt"]
+      }
+    },
+    {
+      "id": "REDIR-06",
+      "category": "zsh-redirect",
+      "command": "print ok &>> out.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true,
+        "paths": ["out.txt"]
+      }
+    },
+    {
+      "id": "REDIR-07",
+      "category": "zsh-redirect",
+      "command": "print ok 2>&1",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-08",
+      "category": "zsh-redirect",
+      "command": "print ok 2>&-",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-09",
+      "category": "zsh-redirect",
+      "command": "print ok <<< \"hello\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-10",
+      "category": "zsh-redirect",
+      "command": "print ok <<< $'a\\nb'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print ok"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-11",
+      "category": "zsh-redirect",
+      "command": "cat <<EOF\nhello\nEOF",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-12",
+      "category": "zsh-redirect",
+      "command": "cat <<'EOF'\nhello | world\nEOF",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-13",
+      "category": "zsh-redirect",
+      "command": "cat <<A <<B\none\nA\ntwo\nB",
+      "syntax": "valid",
+      "findings": ["unsupported"],
+      "note": "Multiple pending heredocs on one command become ERROR; classifier fails closed.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["cat"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-14",
+      "category": "zsh-redirect",
+      "command": "cat <<-EOF\n\tindented\n\tEOF",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-15",
+      "category": "zsh-redirect",
+      "command": "git >file diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff"],
+        "uncertain": true,
+        "paths": ["file"]
+      }
+    },
+    {
+      "id": "REDIR-16",
+      "category": "zsh-redirect",
+      "command": "git <<EOF diff\nhello\nEOF",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-17",
+      "category": "zsh-redirect",
+      "command": "cat <<A; cat <<B\none\nA\ntwo\nB",
+      "syntax": "valid",
+      "findings": ["unsupported"],
+      "note": "Multiple heredoc-bearing commands separated by semicolon remain unsupported in upstream 0.64.3 and the open upstream PR.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["cat"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-18",
+      "category": "zsh-redirect",
+      "command": "cat <<EOF | grep hi\nhi\nEOF",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat", "grep hi"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "REDIR-19",
+      "category": "zsh-redirect",
+      "command": "cat < input.txt",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cat"],
+        "uncertain": true,
+        "paths": ["input.txt"]
+      }
+    },
+    {
+      "id": "LIST-01",
+      "category": "zsh-list",
+      "command": "print a | print b",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a", "print b"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "LIST-02",
+      "category": "zsh-list",
+      "command": "print a |& print b",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a", "print b"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "LIST-03",
+      "category": "zsh-list",
+      "command": "print a && print b || print c",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a", "print b", "print c"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "LIST-04",
+      "category": "zsh-list",
+      "command": "a | b | c && d",
+      "syntax": "valid",
+      "findings": ["misclassified"],
+      "note": "AST nests a logical list inside an outer pipeline, but policy decomposition still reports all four commands cleanly.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["a", "b", "c", "d"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "LIST-05",
+      "category": "zsh-list",
+      "command": "print a; print b",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a", "print b"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "LIST-06",
+      "category": "zsh-list",
+      "command": "print a &",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "LIST-07",
+      "category": "zsh-list",
+      "command": "print a &!",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "LIST-08",
+      "category": "zsh-list",
+      "command": "print a\nprint b",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a", "print b"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "LIST-09",
+      "category": "zsh-list",
+      "command": "print a | grep a",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a", "grep a"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "LIST-10",
+      "category": "zsh-list",
+      "command": "a && b | c",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["a", "b", "c"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "SYNTAX-01",
+      "category": "zsh-syntax",
+      "command": "() { print -r -- \"$1\"; } one",
+      "syntax": "valid",
+      "findings": ["unsupported"],
+      "note": "Anonymous function invocation rejects the trailing argument as ERROR; classifier fails closed.",
+      "upstream": "https://github.com/georgeharker/tree-sitter-zsh/issues/47",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print -r -- \"$1\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-02",
+      "category": "zsh-syntax",
+      "command": "function greet { print -r -- hello }",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- hello"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-03",
+      "category": "zsh-syntax",
+      "command": "if [[ -f package.json ]]; then print yes; fi",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print yes"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-04",
+      "category": "zsh-syntax",
+      "command": "if [[ -f package.json ]]; then print yes; else print no; fi",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print yes", "print no"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-05",
+      "category": "zsh-syntax",
+      "command": "for f in *.ts\ndo\n  print -- $f\ndone",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -- $f"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-06",
+      "category": "zsh-syntax",
+      "command": "for f in *.ts; print -- $f",
+      "syntax": "valid",
+      "findings": ["unsupported", "misclassified"],
+      "note": "Valid short-form loop is rejected as ERROR and the body command is lost from decomposition; classifier fails closed.",
+      "expect": {
+        "grammar": "error",
+        "commands": [],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-07",
+      "category": "zsh-syntax",
+      "command": "for f (a b) print -- $f",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -- $f"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-08",
+      "category": "zsh-syntax",
+      "command": "repeat 3 { print hi }",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print hi"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-09",
+      "category": "zsh-syntax",
+      "command": "while true; do break; done",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["true", "break"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-10",
+      "category": "zsh-syntax",
+      "command": "case $1 in start) print go ;; *) print stop ;; esac",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print go", "print stop"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-11",
+      "category": "zsh-syntax",
+      "command": "{ print a; print b; }",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a", "print b"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-12",
+      "category": "zsh-syntax",
+      "command": "( print a; print b )",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print a", "print b"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-13",
+      "category": "zsh-syntax",
+      "command": "(git diff)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-14",
+      "category": "zsh-syntax",
+      "command": "foo() { print hi; }",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print hi"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-15",
+      "category": "zsh-syntax",
+      "command": "foo() { print hi; }; foo",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print hi", "foo"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-16",
+      "category": "zsh-syntax",
+      "command": "foo() print hi",
+      "syntax": "valid",
+      "findings": ["unsupported", "misclassified"],
+      "note": "Valid simple-body function definition is rejected as ERROR and decomposed as a fake command; classifier fails closed.",
+      "expect": {
+        "grammar": "error",
+        "commands": ["foo print hi"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-17",
+      "category": "zsh-syntax",
+      "command": "(( x = 1 + 2 ))",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": [],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-18",
+      "category": "zsh-syntax",
+      "command": "(( x += 1 ))",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": [],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-19",
+      "category": "zsh-syntax",
+      "command": "arr=(a b c)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": [],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-20",
+      "category": "zsh-syntax",
+      "command": "arr+=(d)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": [],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-21",
+      "category": "zsh-syntax",
+      "command": "arr[1]=z",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": [],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-22",
+      "category": "zsh-syntax",
+      "command": "typeset -a arr=(a b)",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["typeset -a arr=(a b)"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-23",
+      "category": "zsh-syntax",
+      "command": "export FOO=bar",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["export FOO=bar"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-24",
+      "category": "zsh-syntax",
+      "command": "setopt nullglob",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["setopt nullglob"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-25",
+      "category": "zsh-syntax",
+      "command": "autoload -Uz compinit",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["autoload -Uz compinit"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-26",
+      "category": "zsh-syntax",
+      "command": "alias -g L='| less'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["alias -g L='| less'"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-27",
+      "category": "zsh-syntax",
+      "command": "alias -g L='| less'; print a L",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["alias -g L='| less'", "print a L"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-28",
+      "category": "zsh-syntax",
+      "command": "print {a,b}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print {a,b}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-29",
+      "category": "zsh-syntax",
+      "command": "cp file{,.bak}",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["cp file{,.bak}"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-30",
+      "category": "zsh-syntax",
+      "command": "print -r -- $'a\\nb'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- $'a\\nb'"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-31",
+      "category": "zsh-syntax",
+      "command": "print -r -- \"a $(git status) b\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status", "print -r -- \"a $(git status) b\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-32",
+      "category": "zsh-syntax",
+      "command": "print -r -- 'a $(git status) b'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- 'a $(git status) b'"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-33",
+      "category": "zsh-syntax",
+      "command": "print -r -- a\\ b",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- a\\ b"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-34",
+      "category": "zsh-syntax",
+      "command": "print -r -- ~ ~/project ~user",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["print -r -- ~ ~/project ~user"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-35",
+      "category": "zsh-syntax",
+      "command": "# just a comment",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": [],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-36",
+      "category": "zsh-syntax",
+      "command": "/bin/zsh -c 'print hello'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["/bin/zsh -c 'print hello'"],
+        "uncertain": true,
+        "paths": ["/bin/zsh"]
+      }
+    },
+    {
+      "id": "SYNTAX-37",
+      "category": "zsh-syntax",
+      "command": "/usr/bin/env zsh -c 'print hello'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["/usr/bin/env zsh -c 'print hello'", "zsh -c 'print hello'"],
+        "uncertain": true,
+        "paths": ["/usr/bin/env"]
+      }
+    },
+    {
+      "id": "SYNTAX-38",
+      "category": "zsh-syntax",
+      "command": "bash -c 'print hello'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["bash -c 'print hello'"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-39",
+      "category": "zsh-syntax",
+      "command": "sh -c 'print hello'",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["sh -c 'print hello'"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-40",
+      "category": "zsh-syntax",
+      "command": "source ./script.sh",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["source ./script.sh"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-41",
+      "category": "zsh-syntax",
+      "command": "eval \"git status\"",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["eval \"git status\""],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-42",
+      "category": "zsh-syntax",
+      "command": "trap 'rm -f tmp' EXIT",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["trap 'rm -f tmp' EXIT"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-43",
+      "category": "zsh-syntax",
+      "command": "git status # done",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "SYNTAX-44",
+      "category": "zsh-syntax",
+      "command": "git status \\\n  --short",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status --short"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "SYNTAX-45",
+      "category": "zsh-syntax",
+      "command": "'git' status",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git status"],
+        "uncertain": false
+      }
+    },
+    {
+      "id": "SYNTAX-46",
+      "category": "zsh-syntax",
+      "command": "./scripts/run.sh",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["./scripts/run.sh"],
+        "uncertain": false,
+        "paths": ["./scripts/run.sh"]
+      }
+    },
+    {
+      "id": "SYNTAX-47",
+      "category": "zsh-syntax",
+      "command": "! git diff",
+      "syntax": "valid",
+      "expect": {
+        "grammar": "ok",
+        "commands": ["git diff"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "INVALID-01",
+      "category": "invalid-input",
+      "command": "print $( ",
+      "syntax": "invalid",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "INVALID-02",
+      "category": "invalid-input",
+      "command": "print \"unclosed",
+      "syntax": "invalid",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print \"unclosed"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "INVALID-03",
+      "category": "invalid-input",
+      "command": "print )",
+      "syntax": "invalid",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "INVALID-04",
+      "category": "invalid-input",
+      "command": "print ${foo",
+      "syntax": "invalid",
+      "expect": {
+        "grammar": "error",
+        "commands": ["print"],
+        "uncertain": true
+      }
+    },
+    {
+      "id": "INVALID-05",
+      "category": "invalid-input",
+      "command": "a | b | )",
+      "syntax": "invalid",
+      "expect": {
+        "grammar": "error",
+        "commands": ["a", "b"],
+        "uncertain": true
+      }
+    }
+  ]
+}

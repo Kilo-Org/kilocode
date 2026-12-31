@@ -44,6 +44,41 @@ class HostedDtoTest {
     }
 
     @Test
+    fun `environment DTOs round trip and legacy creates omit the selection field`() {
+        val page = HostedWorkspaceEnvironmentPageDto(
+            environments = listOf(
+                HostedWorkspaceEnvironmentDto(
+                    id = "00000000-0000-4000-8000-000000000001",
+                    name = "Platform",
+                    description = "Default setup",
+                    configurationRevision = 4,
+                    repositories = listOf(HostedWorkspaceEnvironmentRepositoryDto("github", "Kilo-Org/kilocode")),
+                ),
+            ),
+            nextPage = 2,
+        )
+        assertEquals(page, Json.decodeFromString<HostedWorkspaceEnvironmentPageDto>(Json.encodeToString(page)))
+
+        val request = HostedWorkspaceEnvironmentRequestDto("dev@example.com", null, "Kilo-Org/kilocode", page = 2)
+        assertEquals(request, Json.decodeFromString<HostedWorkspaceEnvironmentRequestDto>(Json.encodeToString(request)))
+
+        val legacy = HostedCreateWorkspaceDto(
+            repository = HostedRepositoryDto("github", repo = "Kilo-Org/kilocode"),
+            prompt = "",
+            agent = HostedAgentDto("build", "kilo/gpt-5"),
+            operationKey = "operation",
+            messageID = "message",
+        )
+        assertNull(Json.parseToJsonElement(Json.encodeToString(legacy)).jsonObject["environment"])
+
+        val selected = legacy.copy(
+            environment = HostedWorkspaceEnvironmentSelectionDto("00000000-0000-4000-8000-000000000001", 4),
+        )
+        assertEquals(selected, Json.decodeFromString<HostedCreateWorkspaceDto>(Json.encodeToString(selected)))
+        assertTrue(Json.parseToJsonElement(Json.encodeToString(selected)).jsonObject.containsKey("environment"))
+    }
+
+    @Test
     fun `PR RPC serialization preserves nullable evidence large counts and original timestamps`() {
         val value = HostedWorkspacePullRequestDto(
             HostedWorkspaceRefDto("cloud", "wrk_1"), "rate_limited",

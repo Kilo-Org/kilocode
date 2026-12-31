@@ -31,19 +31,47 @@ On Teams plans, open **Auto routing** in your organization's sidebar. It opens o
 
 ### Models Tab
 
-Lists all available models across all providers. For each model you can:
+Lists all available models across all providers. The table includes these columns:
 
-- Toggle access on or off
-- Search by model name, ID, or provider
-- Filter with **Show enabled only** to show only currently allowed models
+- **Allowed** — a checkbox to allow or block the model.
+- **Model** — the model name and ID, plus requirement icons such as **OpenRouter required** or **BYOK required**.
+- **No training** and **ZDR** — privacy protection values.
+- **Regions** — inference-region flags such as US, EU, AU, and JP; shown when gateway settings are available.
+- **Providers** — the number of providers offering the model.
+- **Enabled** — the number of enabled providers offering the model; shown as a dash when the model is disabled, and as a warning at 0 when the model is enabled but no providers are enabled.
+
+For each model you can:
+
+- Toggle access on or off with the **Allowed** checkbox
+- Search by model name, ID, or provider slug
+- Filter with **Show enabled only**, **No training**, **ZDR**, **Requires**, and **Region**
+- Filter with **Requires** to show models by requirement: **All**, **OpenRouter**, **BYOK**, **OpenRouter or BYOK**, or **None** (**OpenRouter** and **OpenRouter or BYOK** appear when gateway settings are available)
+- Filter by **Region** to show models available in a specific inference region: **All**, **Available** (**United States**, **European Union**, **Australia**, **Japan**), or **Not available** (**Not in United States**, **Not in European Union**, **Not in Australia**, **Not in Japan**)
+- Click **Clear filters** to reset all active filters
+
+The **No training** and **ZDR** values shown for a model cover only its enabled providers and exclude BYOK-only providers and offerings.
 
 ### Providers Tab
 
-Lists all providers. For each provider you can:
+Lists all providers. The table includes these columns:
 
-- Toggle the entire provider on or off (blocks all current and future models from that provider)
-- Filter by provider privacy policy using **No training** and **ZDR**
-- Filter by provider location / datacenter region
+- **Allowed** — a checkbox to allow or block the provider.
+- **Provider** — the provider name and slug, plus requirement icons such as **OpenRouter required** or **BYOK required**.
+- **Headquarters** — the provider's headquarters country.
+- **No training** and **ZDR** — privacy protection values.
+- **Models** — the number of models the provider offers.
+- **Enabled** — the number of enabled models offered by the provider.
+
+For each provider you can:
+
+- Toggle the entire provider on or off with the **Allowed** checkbox (blocks all current and future models from that provider)
+- Search by provider name or slug
+- Filter with **Show enabled only**, **No training**, **ZDR**, **Requires**, and **Headquarters**
+- Filter with **Requires** to show providers by requirement: **All**, **OpenRouter**, **BYOK**, **OpenRouter or BYOK**, or **None** (**OpenRouter** and **OpenRouter or BYOK** appear when gateway settings are available)
+- Filter by **Headquarters** using the multi-select list, which defaults to **All**
+- Click **Clear filters** to reset all active filters
+
+The **No training** and **ZDR** values shown for a provider cover only that provider's enabled models. When none of a provider's models are enabled, no protection is reported.
 
 When you toggle a provider off, all models it offers become unavailable to team members. Re-enabling the provider restores access to all its models.
 
@@ -52,13 +80,13 @@ When you toggle a provider off, all models it offers become unavailable to team 
 The **Auto routing** tab on Enterprise plans—and the **Auto routing** page on Teams plans—contains two cards: **Platform routing mode** and **Custom routers**.
 
 - **Platform routing mode** controls how `kilo-auto/efficient` and `kilo-auto/frontier` are routed.
-- **Custom routers** (`kilo-auto/custom/org/<slug>`) hold pools of model and thinking-variant pairs.
+- **Custom routers** (`kilo-auto/custom/org/<slug>`) hold pools of up to 20 model entries, with thinking variants tracked and evaluated per entry.
 
 Each card saves its own changes independently. Owners, admins, and billing managers can edit these settings; members see a read-only view. See [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and [Custom routers](/docs/code-with-ai/agents/auto-model#custom-routers) for how each setting is applied and routed.
 
 ### Advanced policies tab
 
-The **Advanced policies** tab contains the **New models** and **Request routing** cards. Owners and admins can edit these settings; members see a read-only view. Changes save immediately when you change them.
+The **Advanced policies** tab contains three cards, in order: **New models**, **Data collection**, and **Request routing**. Owners and admins can edit these settings; members see a read-only view. Changes save immediately when you change them.
 
 #### New models
 
@@ -67,13 +95,24 @@ The **New models** card has an **Enable new models by default** toggle.
 - When it is on, new models from enabled providers are enabled automatically.
 - When you turn it off, newly added models stay disabled until an owner or admin enables them on the **Models** tab. Each new model is recorded in the audit log, and existing enabled models remain enabled.
 
+#### Data collection
+
+The **Data collection** card sets the organization data collection policy. Choose one of three options:
+
+- **Kilo default** — use Kilo's default data collection behavior.
+- **Allow data collection** — allow providers to collect prompts and responses.
+- **Deny data collection** — deny data collection for requests.
+
+**Deny data collection** limits requests to providers marked **No training**; providers that may train on prompts are unavailable under this policy. Requests that use your own provider keys (BYOK) are exempt from this policy.
+
 #### Request routing
 
 The **Request routing** card controls where requests are routed and how OpenRouter is used.
 
 - **Inference region** selects where inference requests are routed: **Global**, **United States**, **European Union**, **Australia**, or **Japan**.
 - **Allow OpenRouter** controls whether requests can be routed through OpenRouter using Kilo credits. Selecting a specific inference region automatically disables **Allow OpenRouter**.
-- To route through OpenRouter with your organization's own OpenRouter key, add that key as a BYOK provider. Requests that use your own provider keys (BYOK) are exempt from these routing rules.
+- To route through OpenRouter with your organization's own OpenRouter key, add that key as a BYOK provider. Requests that use your organization's own provider keys (BYOK) are exempt from these routing rules, including OpenRouter and Vercel AI Gateway keys.
+- Kilo Auto and custom routers send prompt prefixes to a classifier through Kilo's OpenRouter connection, or through the Vercel AI Gateway when an inference region is selected, to select a model. The classifier obeys the **Inference region**, **Allow OpenRouter**, model and provider access, and **Data collection** policies. When those policies block the classifier request, routers skip classification and may use a fallback model. Selecting a specific model instead of a router avoids this classifier request.
 - Routing through OpenRouter is required for these features:
   - Voice transcription
   - Per-request spending limits
@@ -82,9 +121,9 @@ The **Request routing** card controls where requests are routed and how OpenRout
 
 ### Model and provider details dialogs
 
-Select a model or provider to open its details dialog. The listing table includes a **Regions** column with inference-region flags such as US, EU, AU, and JP; a listing without region data shows a dash. Listings that require OpenRouter carry an **OpenRouter required** tag.
+Select a model or provider to open its details dialog. The **Regions** column, with inference-region flags such as US, EU, AU, and JP, appears on the **Models** listing table and inside both details dialogs when gateway settings are available; it is not shown on the **Providers** listing table. A listing without region data shows a dash. Listings that require OpenRouter carry an **OpenRouter required** tag.
 
-A provider's details dialog lists that provider's models with a **Model allowed** checkbox for each. **Select all** and **Deselect all** above the list allow or deny every model the dialog lists in one action. The change goes into the same unsaved draft as the per-model checkboxes and applies only after you save. The controls are unavailable when you do not have permission to edit.
+A provider's details dialog lists that provider's models with an **Enabled** checkbox for each. **Select all** and **Deselect all** above the list allow or deny every model the dialog lists in one action. The change goes into the same unsaved draft as the per-model checkboxes and applies only after you save. The controls are unavailable when you do not have permission to edit.
 
 ### Bulk actions
 
@@ -130,11 +169,14 @@ Use filters to find the models or providers you want to block:
 
 | Filter | Tab | Description |
 |---|---|---|
-| **Search** | Models & Providers | Filter by name, ID, or provider slug |
+| **Search** | Models & Providers | On **Models**, filter by model name, ID, or provider slug; on **Providers**, filter by provider name or slug |
 | **Show enabled only** | Models & Providers | Show only currently allowed items |
-| **No training** | Providers | Filter by whether the provider reports no training on user prompts (**All**, **Reported**, or **Not guaranteed**) |
-| **ZDR** | Providers | Filter by whether the provider reports zero data retention (**All**, **Reported**, or **Not guaranteed**) |
-| **Provider location** | Providers | Filter by provider headquarters or datacenter country |
+| **No training** | Models & Providers | Filter by whether offered models report no training on user prompts (**All**, **Reported**, or **Not guaranteed**) |
+| **ZDR** | Models & Providers | Filter by whether offered models report zero data retention (**All**, **Reported**, or **Not guaranteed**) |
+| **Requires** | Models & Providers | Filter by requirement (**All**, **OpenRouter**, **BYOK**, **OpenRouter or BYOK**, or **None**); **OpenRouter** and **OpenRouter or BYOK** appear when gateway settings are available |
+| **Region** | Models | Filter by supported inference region: **All**, **Available** (**United States**, **European Union**, **Australia**, **Japan**), or **Not available** (**Not in United States**, **Not in European Union**, **Not in Australia**, **Not in Japan**); shown when gateway settings are available |
+| **Headquarters** | Providers | Filter by provider headquarters; multi-select defaulting to **All** |
+| **Clear filters** | Models & Providers | Reset all active filters when any filter is active |
 
 ## Example Use Cases
 

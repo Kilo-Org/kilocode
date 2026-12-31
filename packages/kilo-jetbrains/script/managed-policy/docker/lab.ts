@@ -18,6 +18,7 @@ import {
   writeConsentMarker,
   type IdeaIdentity,
 } from "./consent"
+import { VNC_CONTAINER_PORT, vncBindHost, vncHostPort, vncUrl } from "./vnc"
 
 const STATE = process.env.KILO_LAB_STATE ?? "/state"
 const IDEA = "/opt/idea"
@@ -27,7 +28,7 @@ const LAB = "/lab"
 const WORK = "/work"
 const DISPLAY = ":99"
 const VNC = 5999
-const WEB = 6080
+const WEB = VNC_CONTAINER_PORT
 const MCP = 6315
 const PORT = 6335
 const SIZE = "1440x900"
@@ -421,7 +422,7 @@ class Desktop {
       env,
     )
     this.spawn("openbox", ["openbox", "--sm-disable"], env)
-    this.spawn("noVNC", ["websockify", "--web=/usr/share/novnc", String(WEB), `127.0.0.1:${VNC}`], env)
+    this.spawn("noVNC", ["websockify", "--web=/usr/share/novnc", `${vncBindHost()}:${WEB}`, `127.0.0.1:${VNC}`], env)
     await Bun.sleep(300)
   }
 
@@ -565,6 +566,7 @@ type ConsentRun = {
   license: boolean
   artifacts?: string
   reason?: string
+  onBlocked?: (reason: string) => void
 }
 
 async function recordBlocked(
@@ -576,15 +578,20 @@ async function recordBlocked(
   ide: ReturnType<typeof Bun.spawn> | undefined,
 ) {
   const path = join(layout.shots, "first-run.png")
-  if (!shots.includes(path) && (await tryCapture(env, path))) {
-    shots.push(path)
-    log(`screenshot: ${path}`)
+  if (!shots.includes(path)) {
+    rmSync(path, { force: true })
+    if (await tryCapture(env, path)) {
+      shots.push(path)
+      log(`screenshot: ${path}`)
+    }
   }
   log(`consent blocked: ${reason}`)
-  log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+  input.onBlocked?.(reason)
+  log(`noVNC: ${vncUrl(vncHostPort())}`)
   if (input.source === "matrix" && input.artifacts) {
     mkdirSync(input.artifacts, { recursive: true })
     const artifactShot = join(input.artifacts, "first-run.png")
+    rmSync(artifactShot, { force: true })
     if (await tryCapture(env, artifactShot, "artifact screenshot")) log(`screenshot: ${artifactShot}`)
   }
   log("Complete the dialog through noVNC or rerun with explicit --accept-consent / consent --auto.")
@@ -624,7 +631,7 @@ async function runConsent(input: ConsentRun) {
     }
     await desktop.start()
     const env = desktop.env(layout.home)
-    log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+    log(`noVNC: ${vncUrl(vncHostPort())}`)
     if (input.license) log("Using explicitly supplied read-only license file; it is not copied or reported")
     cleanIdeaLocks()
     ide = Bun.spawn([join(IDEA, "bin/idea"), layout.project], {
@@ -746,7 +753,7 @@ async function desktopCommand(options: Record<string, string>) {
   process.once("SIGTERM", stop)
   try {
     await desktop.start()
-    log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+    log(`noVNC: ${vncUrl(vncHostPort())}`)
     log(
       "Complete any JetBrains first-run agreement or licence dialog in the browser. This state is kept in the volume.",
     )
@@ -783,13 +790,43 @@ async function desktopCommand(options: Record<string, string>) {
   return 0
 }
 
+async function writeMatrixReport(input: {
+  driver: string
+  zsh: boolean
+  rest: string[]
+  artifacts: string
+  evidence: string
+  blocked?: string
+  failed?: string
+}) {
+  const child = Bun.spawn(["bun", input.driver, ...(input.zsh ? ["--zsh"] : []), ...input.rest], {
+    env: {
+      ...process.env,
+      KILO_LAB_STATE: STATE,
+      KILO_LAB_WORK: WORK,
+      KILO_LAB_IDEA: IDEA,
+      KILO_LAB_EVIDENCE: input.evidence,
+      KILO_LAB_ARTIFACTS: input.artifacts,
+      ...(input.blocked !== undefined
+        ? {
+            KILO_LAB_BLOCKED_DETAIL: input.blocked,
+            KILO_LAB_BLOCKED_SCREENSHOT: join(input.artifacts, "first-run.png"),
+          }
+        : {}),
+      ...(input.failed !== undefined ? { KILO_LAB_FAILED_DETAIL: input.failed } : {}),
+    },
+    cwd: join(WORK, "packages/kilo-jetbrains"),
+    stdout: "inherit",
+    stderr: "inherit",
+  })
+  const code = await child.exited
+  if (code !== 0) log(`Could not write matrix report (driver exited ${code})`)
+}
+
 async function matrixCommand(options: Record<string, string>, rest: string[]) {
   const driver = join(WORK, "packages/kilo-jetbrains/script/managed-policy/docker/matrix.ts")
   check(existsSync(driver), `Missing matrix driver at ${driver}; mount the repository at ${WORK}`)
-  check(
-    existsSync("/work/packages/kilo-e2e/src/managed-policy/scenarios.ts"),
-    "Mounted repository is incomplete",
-  )
+  check(existsSync("/work/packages/kilo-e2e/src/managed-policy/scenarios.ts"), "Mounted repository is incomplete")
   if (options.list === "true") {
     const child = Bun.spawn(["bun", driver, ...(options.zsh ? ["--zsh"] : []), "--list", ...rest], {
       cwd: join(WORK, "packages/kilo-jetbrains"),
@@ -799,39 +836,70 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
     return await child.exited
   }
   const { layout, evidence } = requireEvidence()
-  const idea = readIdeaIdentity()
-  const timeout = consentTimeout(options)
-  const license = licenseSupplied(options)
-  const auto = options["accept-consent"] === "true"
   const artifacts = options.artifacts ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
-  const status = consentStatus(layout.consent, idea)
-  const plan = consentAction({
-    status,
-    state: consentStatePresent(layout.home, layout.config, idea.build),
-    auto,
-  })
-  if (plan.action !== "reuse") {
-    log(
-      plan.action === "accept"
-        ? status.valid
-          ? "Consent state files are missing"
-          : `Consent required: ${status.reason}`
-        : `Consent required: ${plan.reason}`,
-    )
-    const code = await runConsent({
-      layout,
-      idea,
-      auto: plan.action === "accept",
-      timeout,
-      source: "matrix",
-      license,
-      artifacts,
-      reason: plan.action === "block" ? plan.reason : undefined,
+  const zsh = options.zsh === "true"
+  try {
+    const idea = readIdeaIdentity()
+    const timeout = consentTimeout(options)
+    const license = licenseSupplied(options)
+    const auto = options["accept-consent"] === "true"
+    const status = consentStatus(layout.consent, idea)
+    const plan = consentAction({
+      status,
+      state: consentStatePresent(layout.home, layout.config, idea.build),
+      auto,
     })
-    if (code !== 0) return code
+    let blockedReason =
+      plan.action === "block" ? plan.reason : status.valid ? "Consent state files are missing" : status.reason
+    if (plan.action !== "reuse") {
+      log(
+        plan.action === "accept"
+          ? status.valid
+            ? "Consent state files are missing"
+            : `Consent required: ${status.reason}`
+          : `Consent required: ${plan.reason}`,
+      )
+      const code = await runConsent({
+        layout,
+        idea,
+        auto: plan.action === "accept",
+        timeout,
+        source: "matrix",
+        license,
+        artifacts,
+        reason: plan.action === "block" ? plan.reason : undefined,
+        onBlocked: (reason) => {
+          blockedReason = reason
+        },
+      })
+      if (code !== 0) {
+        if (code === 3) {
+          await writeMatrixReport({
+            driver,
+            zsh,
+            rest,
+            artifacts,
+            evidence: layout.evidence,
+            blocked: blockedReason,
+          })
+        }
+        return code
+      }
+    }
+    if (plan.action === "reuse" && auto)
+      log(`Reusing consent marker for IDEA ${idea.version} (${idea.build}): ${layout.consent}`)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    await writeMatrixReport({
+      driver,
+      zsh,
+      rest,
+      artifacts,
+      evidence: layout.evidence,
+      failed: message || "Matrix setup failed",
+    })
+    throw err
   }
-  if (plan.action === "reuse" && auto)
-    log(`Reusing consent marker for IDEA ${idea.version} (${idea.build}): ${layout.consent}`)
   const desktop = new Desktop()
   const halt = Promise.withResolvers<void>()
   let halted = false
@@ -860,7 +928,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
   }
   try {
     await desktop.start()
-    log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+    log(`noVNC: ${vncUrl(vncHostPort())}`)
     const platform = `linux-${process.arch === "arm64" ? "arm64" : "x64"}`
     const binary = join(layout.system, "kilo/cli", evidence.cliVersion, platform, "bin/kilo")
     child = Bun.spawn(["bun", driver, ...(options.zsh ? ["--zsh"] : []), ...rest], {
@@ -874,6 +942,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
         KILO_LAB_ARTIFACTS: artifacts,
         KILO_LAB_MCP_PORT: String(MCP),
         KILO_LAB_VNC_PORT: String(WEB),
+        KILO_LAB_VNC_HOST_PORT: String(vncHostPort()),
       }),
       cwd: join(WORK, "packages/kilo-jetbrains"),
       stdout: "inherit",
@@ -900,7 +969,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
         log(`Could not capture consent screenshot: ${err instanceof Error ? err.message : String(err)}`)
       })
       log(`JetBrains consent required (exit 3). Screenshot: ${shot}`)
-      log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+      log(`noVNC: ${vncUrl(vncHostPort())}`)
       await holdVnc(env, timeout, () => halted)
       return halted ? 130 : 3
     }

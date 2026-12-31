@@ -82,7 +82,7 @@ const shell = (value: {
   doc({
     layer: {
       shell: {
-        allowed_shells: value.allowed_shells ?? ["bash", "zsh", "powershell"],
+        allowed_shells: value.allowed_shells ?? ["bash", "dash", "ksh", "sh", "zsh", "powershell"],
         fallback: value.fallback,
         rules: value.rules,
       },
@@ -137,10 +137,7 @@ const patch = [
   "*** End Patch",
 ].join("\n")
 
-export function buildChatScenarios(
-  context: { base: string; catalogUrl: string; otherUrl: string },
-  options?: { vscode?: boolean },
-): ChatScenario[] {
+export function buildChatScenarios(context: { base: string; catalogUrl: string; otherUrl: string }): ChatScenario[] {
   const read = (path: string): ModelStep => ({
     kind: "tool",
     tool: "read",
@@ -1026,81 +1023,77 @@ export function buildChatScenarios(
       { session: "custom-tools" },
     ),
 
-    ...(options?.vscode
-      ? [
-          scenario(
-            "BIN-24-org-manual-approval",
-            "Organization disabled automatic approval forces a manual human approval",
-            "BIN",
-            doc({
-              layer: { tools: { read: "allow" } },
-              configuration: { disable_auto_approve: true },
-            }),
-            [read("src/allowed.txt")],
-            {
-              kind: "prompt",
-              match: manual,
-              avoid: /one-time approval/i,
-              attribution: "Organization disabled automatic approval — manual-only copy",
-            },
-            { absent: /blocked by your organization/i },
-            { session: "local-permissions" },
-          ),
-          scenario(
-            "BIN-25-local-ask-revalidation",
-            "Organization allow preserves a generic local ask with revalidation only",
-            "BIN",
-            tools({
-              read: { rules: [], fallback: "allow" },
-              read_mcp_resource: { rules: [], fallback: "allow" },
-            }),
-            [{ kind: "tool", tool: "read_mcp_resource", args: { server: "catalog", uri: "doc:public" } }],
-            {
-              kind: "prompt",
-              match: /Permission required/i,
-              avoid: /(one-time approval|disabled automatic approval)/i,
-              attribution: "Generic local prompt — managed revalidation only",
-            },
-            { absent: /blocked by your organization/i },
-            { session: "local-permissions" },
-          ),
-          scenario(
-            "CUS-01-git-allow",
-            "Customer All OS Git allow pattern runs without a prompt",
-            "CUSTOMER",
-            customer,
-            [
-              {
-                kind: "tool",
-                tool: "bash",
-                args: { command: "git status --short", description: "Check repository status" },
-              },
-            ],
-            { kind: "success", match: done("CUS-01-git-allow"), attribution: "none" },
-            { absent: /(blocked by your organization|your organization requires)/i },
-          ),
-          scenario(
-            "CUS-02-get-content-strictest-ask",
-            "Windows Get-Content allow cannot weaken the All OS ask fallback",
-            "CUSTOMER",
-            customer,
-            [
-              {
-                kind: "tool",
-                tool: "bash",
-                args: { command: "Get-Content src/allowed.txt", description: "Read the customer note" },
-              },
-            ],
-            {
-              kind: "prompt",
-              match: oneTime,
-              avoid: /disabled automatic approval/i,
-              attribution: "Organization-policy ask — All OS ask fallback wins over Windows Get-Content allow",
-            },
-            { absent: /blocked by your organization/i },
-          ),
-        ]
-      : []),
+    scenario(
+      "BIN-24-org-manual-approval",
+      "Organization disabled automatic approval forces a manual human approval",
+      "BIN",
+      doc({
+        layer: { tools: { read: "allow" } },
+        configuration: { disable_auto_approve: true },
+      }),
+      [read("src/allowed.txt")],
+      {
+        kind: "prompt",
+        match: manual,
+        avoid: /one-time approval/i,
+        attribution: "Organization disabled automatic approval — manual-only copy",
+      },
+      { absent: /blocked by your organization/i },
+      { session: "local-permissions" },
+    ),
+    scenario(
+      "BIN-25-local-ask-revalidation",
+      "Organization allow preserves a generic local ask with revalidation only",
+      "BIN",
+      tools({
+        read: { rules: [], fallback: "allow" },
+        read_mcp_resource: { rules: [], fallback: "allow" },
+      }),
+      [{ kind: "tool", tool: "read_mcp_resource", args: { server: "catalog", uri: "doc:public" } }],
+      {
+        kind: "prompt",
+        match: /Permission required/i,
+        avoid: /(one-time approval|disabled automatic approval)/i,
+        attribution: "Generic local prompt — managed revalidation only",
+      },
+      { absent: /blocked by your organization/i },
+      { session: "local-permissions" },
+    ),
+    scenario(
+      "CUS-01-git-allow",
+      "Customer All OS Git allow pattern runs without a prompt",
+      "CUSTOMER",
+      customer,
+      [
+        {
+          kind: "tool",
+          tool: "bash",
+          args: { command: "git status --short", description: "Check repository status" },
+        },
+      ],
+      { kind: "success", match: done("CUS-01-git-allow"), attribution: "none" },
+      { absent: /(blocked by your organization|your organization requires)/i },
+    ),
+    scenario(
+      "CUS-02-get-content-strictest-ask",
+      "Windows Get-Content allow cannot weaken the All OS ask fallback",
+      "CUSTOMER",
+      customer,
+      [
+        {
+          kind: "tool",
+          tool: "bash",
+          args: { command: "Get-Content src/allowed.txt", description: "Read the customer note" },
+        },
+      ],
+      {
+        kind: "prompt",
+        match: oneTime,
+        avoid: /disabled automatic approval/i,
+        attribution: "Organization-policy ask — All OS ask fallback wins over Windows Get-Content allow",
+      },
+      { absent: /blocked by your organization/i },
+    ),
   ]
 }
 
@@ -1307,6 +1300,45 @@ export type ManagedPolicyCatalogEntry = {
   session?: ChatSession
 }
 
+export type CloudHistoryScenario = {
+  id: string
+  title: string
+  group: "HIST"
+  expected: string
+  attribution: string
+}
+
+export const cloudHistoryScenarios: CloudHistoryScenario[] = [
+  {
+    id: "HIST-01-org-history-visibility",
+    title: "Authorized organization Cloud history visibility in sidebar and editor",
+    group: "HIST",
+    expected:
+      "Permitted org history shows a nonzero amount and tokens while restricted and denied states hide money; personal and neutral controls pass and raw responses stay unchanged",
+    attribution: "org history — packaged sidebar/editor visibility states",
+  },
+  {
+    id: "HIST-02-org-history-scope-reconnect-expiry",
+    title: "Organization Cloud history visibility across scope, expiry, and reconnect",
+    group: "HIST",
+    expected:
+      "Organization switching, short policy expiry, and reconnect re-evaluate visibility with no stale amounts and tokens remain visible",
+    attribution: "org history — scope, expiry, and reconnect",
+  },
+  {
+    id: "HIST-03-org-history-agent-manager-restore",
+    title: "Organization Cloud history visibility in Agent Manager and restored VS Code",
+    group: "HIST",
+    expected:
+      "Agent Manager and restored VS Code windows show only permitted amounts, keep tokens visible, and reevaluate policy without stale values",
+    attribution: "org history — Agent Manager and restore",
+  },
+]
+
+export function cloudHistoryCatalog(): ManagedPolicyCatalogEntry[] {
+  return cloudHistoryScenarios.map(({ id, title, group }) => ({ id, title, group }))
+}
+
 export const ZSH_SCENARIO_SELECTORS = ["SHELL", "BIN-04-", "CFG-16-", "RL-01-"] as const
 
 const placeholderContext = {
@@ -1315,8 +1347,8 @@ const placeholderContext = {
   otherUrl: "http://127.0.0.1:1/mcp/other",
 }
 
-export function managedPolicyCatalog(options?: { vscode?: boolean }): ManagedPolicyCatalogEntry[] {
-  const chat = buildChatScenarios(placeholderContext, options)
+export function managedPolicyCatalog(): ManagedPolicyCatalogEntry[] {
+  const chat = buildChatScenarios(placeholderContext)
   return [
     ...buildUiScenarios().map((item) => ({ id: item.id, title: item.title, group: "CFG" })),
     ...chat.map((item) => ({
@@ -1329,10 +1361,7 @@ export function managedPolicyCatalog(options?: { vscode?: boolean }): ManagedPol
   ]
 }
 
-export function listManagedPolicyScenarios(
-  selectors?: readonly string[],
-  options?: { vscode?: boolean },
-): ManagedPolicyCatalogEntry[] {
-  const catalog = managedPolicyCatalog(options)
+export function listManagedPolicyScenarios(selectors?: readonly string[]): ManagedPolicyCatalogEntry[] {
+  const catalog = managedPolicyCatalog()
   return selectScenarios(catalog, [...(selectors ?? [])], catalog)
 }

@@ -7,6 +7,7 @@ import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.app.Workspace
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.SessionSidePanelManager
 import ai.kilocode.client.session.SessionUi
 import ai.kilocode.client.session.ui.SessionMessageListPanel
@@ -181,6 +182,11 @@ private class Driver(private val project: Project) : Notifications {
                 withContext(Dispatchers.EDT) { open(session) }
                 return mapOf("revision" to request.managed?.revision.toString())
             }
+            "sessionOpen" -> {
+                val session = sessions.get(value, dir)
+                withContext(Dispatchers.EDT) { open(session) }
+                return emptyMap()
+            }
         }
         return withContext(Dispatchers.EDT) { ui(action, value) }
     }
@@ -217,6 +223,20 @@ private class Driver(private val project: Project) : Notifications {
         val card = views.filterIsInstance<PermissionView>().firstOrNull()
         when (action) {
             "open" -> Unit
+            "chat" -> {
+                page?.disposeUIResources()
+                page = null
+                panel = null
+            }
+            "expandHeader" -> {
+                val header = views.filterIsInstance<SessionHeaderPanel>().firstOrNull()
+                val body = header?.let { field(it, "body") as? Component }
+                if (header != null && body?.parent !== header) {
+                    val toggle = header.javaClass.declaredMethods.firstOrNull { it.name == "toggle" }
+                    toggle?.isAccessible = true
+                    toggle?.invoke(header)
+                }
+            }
             "auto" -> {
                 val shield = checkNotNull(prompt).visible().filterIsInstance<AbstractButton>()
                     .single { it.javaClass.simpleName == "AutoApproveButton" }
@@ -283,15 +303,24 @@ private class Driver(private val project: Project) : Notifications {
                     ?.flatMap { it.actionGroup.getChildren(null).asSequence() }
                     ?.firstOrNull { it.templateText == KiloBundle.message("settings.providers.addCustom") }
                     ?.let { event(it).also(it::update).presentation }
+                val headerPanel = views.filterIsInstance<SessionHeaderPanel>().firstOrNull()
+                val costLabel = headerPanel?.let { field(it, "cost") as? JLabel }
+                val headerBody = headerPanel?.let { field(it, "body") as? Component }
                 return mapOf(
                     "org" to service<KiloAppService>().state.value.profile?.currentOrgId.orEmpty(),
                     "policy" to service<KiloAppService>().state.value.policy.status,
                     "session" to session.id.orEmpty(),
                     "state" to transcript?.stateName().orEmpty(),
                     "text" to transcript?.messageText("assistant").orEmpty(),
-                    "header" to views.filterIsInstance<SessionHeaderPanel>().firstOrNull()?.text().orEmpty(),
+                    "header" to headerPanel?.text().orEmpty(),
+                    "headerExpanded" to (headerPanel != null && headerBody?.parent === headerPanel).toString(),
+                    "cost" to costLabel?.text.orEmpty(),
+                    "costVisible" to costLabel?.isVisible.toString(),
+                    "costTip" to costLabel?.toolTipText.orEmpty(),
+                    "costAccessible" to costLabel?.accessibleContext?.accessibleName.orEmpty(),
                     "prompt" to (prompt != null).toString(),
                     "auto" to session.auto.toString(),
+                    "preference" to KiloPluginSettings.getAutoApprove().toString(),
                     "card" to card?.text().orEmpty(),
                     "errors" to views.filterIsInstance<JComponent>()
                         .filter { it is MessageErrorView || it is SessionOutcomeView }.joinToString("\n") { it.text() },
@@ -325,6 +354,19 @@ private class Driver(private val project: Project) : Notifications {
     @RequiresEdt
     private fun event(action: AnAction) =
         AnActionEvent.createEvent(action, DataContext.EMPTY_CONTEXT, null, "policy", ActionUiKind.NONE, null)
+
+    private fun field(target: Any, name: String): Any? {
+        var type: Class<*>? = target.javaClass
+        while (type != null) {
+            val declared = type.declaredFields.firstOrNull { it.name == name }
+            if (declared != null) {
+                declared.isAccessible = true
+                return declared.get(target)
+            }
+            type = type.superclass
+        }
+        return null
+    }
 
     @RequiresEdt
     private fun Component.visible(): Sequence<Component> = sequence {

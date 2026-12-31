@@ -48,7 +48,7 @@ The **Organization** selector (labeled **Organization policy** when organization
 - **Blocked access** — If the active organization's access is blocked, Kilo shows a blocked access message instead of using that organization.
 - **Unavailable organization context** — If Kilo can't load your organization context, the selector shows an unavailable state with **Retry**. If a saved selection is no longer listed, the selector shows **Unavailable account**.
 
-When you switch organizations or choose **Personal Account**, Kilo may ask you to approve the change in your browser. While it waits, an authorization card shows the status, an **Open Browser** link, the confirmation code with copy controls when a device code is used, a countdown, and **Cancel** to stop the switch.
+When you switch organizations or choose **Personal Account**, Kilo may ask you to approve the change in your browser. By default, Kilo opens your browser through a loopback redirect, and while it waits the authorization card shows **Copy link**, **Open browser**, and **Cancel**, with no confirmation code. If the browser can't reach the loopback redirect, Kilo falls back to a device code and shows the confirmation code, copy controls, a countdown, and **Cancel** to stop the switch.
 
 If a switch fails, Kilo shows the error and offers **Retry** for retryable errors, such as a temporary account conflict, rate limit, or browser approval that expired or was denied. Non-retryable errors show the reason without a **Retry** action, and you can dismiss the message. Errors that need sign-out recovery, such as a pending revocation, tell you to sign out of Kilo.
 

@@ -1,5 +1,26 @@
 # kilo-code
 
+## 7.11.3
+
+### Minor Changes
+
+- [#17536](https://github.com/Kilo-Org/kilocode/pull/17536) [`30808d6`](https://github.com/Kilo-Org/kilocode/commit/30808d654b60c40e6b94bd3ed9e9ffddc1d7f9b4) - Clarify organization and local permission prompts in VS Code so organization-required one-time approvals, organizations that disable automatic approval, and ordinary local approvals each show the right explanation and keep the choices that are still available.
+
+### Patch Changes
+
+- [#17574](https://github.com/Kilo-Org/kilocode/pull/17574) [`4968cf0`](https://github.com/Kilo-Org/kilocode/commit/4968cf0fc09ba523ee6fc978fe24f5f22171425a) - Restore speech-to-text transcription for managed accounts by routing audio transcription requests through the Kilo Gateway with the signed-in account.
+
+- [#17564](https://github.com/Kilo-Org/kilocode/pull/17564) [`12d1482`](https://github.com/Kilo-Org/kilocode/commit/12d14828241033706c90e8cbaff4f7596d124459) Thanks [@WebReflection](https://github.com/WebReflection)! - Update dependencies to address open high-severity Dependabot security alerts (`cross-spawn`, `dompurify`, `domutils`, `es-toolkit`, `http-cache-semantics`, `mammoth`, `minimatch`, `parse5`, `tar`, and `ws`).
+
+- Updated dependencies [[`09de19a`](https://github.com/Kilo-Org/kilocode/commit/09de19ad7049855bc406cfb640229e84ed8009ad), [`12d1482`](https://github.com/Kilo-Org/kilocode/commit/12d14828241033706c90e8cbaff4f7596d124459)]:
+  - @kilocode/sdk@7.12.0
+  - @opencode-ai/core@7.11.3
+  - @kilocode/kilo-indexing@7.11.3
+  - @opencode-ai/ui@7.11.3
+  - @kilocode/kilo-ui@7.11.3
+  - @kilocode/plugin@7.11.3
+  - @kilocode/kilo-gateway@7.11.3
+
 ## 7.11.2
 
 ### Minor Changes

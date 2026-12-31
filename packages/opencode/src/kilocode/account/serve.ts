@@ -968,6 +968,12 @@ export function managedAccount(
     retireHostedLeases()
   }
 
+  /** Adopts the stored window default once for a fresh window-scoped process, before callers snapshot its selection. */
+  async function settleWindow() {
+    if (!scope.window || startupDefault !== undefined) return
+    await read()
+  }
+
   /**
    * This process's resolved organization for `grant` when it may differ from the stored selection, so managed policy
    * follows this window. Undefined when the process follows the stored selection; a preference that is not resolved
@@ -1146,6 +1152,25 @@ export function managedAccount(
     return dispatch(accountVersion, init, 30_000, (grant, oauth, _organization, signal, check) =>
       oauth.autoRouting(grant, url, init, signal, check),
     )
+  }
+
+  async function exa(body: string, signal: AbortSignal) {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(25_000)])
+    const { state: status } = await waitForAccount(read(), bounded)
+    if (status.state !== "signed_in") return
+    return dispatch(status.version, { signal: bounded }, 25_000, (grant, oauth, organization, signal, check) =>
+      oauth.exa(grant, organization, body, signal, check),
+    ).catch((error: unknown) => {
+      bounded.throwIfAborted()
+      if (
+        error instanceof AccountError &&
+        (error.reason === "inactive" ||
+          error.reason === "revocation_pending" ||
+          error.reason === "organization_access_blocked")
+      )
+        return undefined
+      throw error
+    })
   }
 
   function readSessions(queries: readonly SessionReadRequest[], signal: AbortSignal) {
@@ -1539,6 +1564,7 @@ export function managedAccount(
     completeOrganization,
     cancelOrganization,
     selectedOrganization,
+    settleWindow,
     windowSelection,
     windowScoped: () => scope.window,
     windowOrganization: () => preference?.org,
@@ -1547,6 +1573,7 @@ export function managedAccount(
     projectedVersion,
     gateway,
     autoRouting,
+    exa,
     readSessions,
     hostedAccount,
     liveConnectCredential,
