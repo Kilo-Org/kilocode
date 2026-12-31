@@ -139,6 +139,25 @@ async function clickTab(frame: Frame, match: RegExp) {
   throw new Error(`Could not click settings tab matching ${match}`)
 }
 
+type ShieldState = { label: string; pressed: string; text: string }
+
+async function readShieldState(target: ChatTarget): Promise<ShieldState> {
+  const shield = target.body.locator("button.prompt-status-button").first()
+  const label = (await bounded(shield.getAttribute("aria-label").catch(() => ""), 500, "")) ?? ""
+  const pressed = (await bounded(shield.getAttribute("aria-pressed").catch(() => ""), 500, "")) ?? ""
+  const visible = await bounded(shield.isVisible().catch(() => false), 1_000, false)
+  if (visible) await shield.hover({ force: true, timeout: 5_000 }).catch(() => undefined)
+  else await target.body.locator("button.prompt-more-button").first().click({ timeout: 5_000 }).catch(() => undefined)
+  const text = await bodyText(target.body)
+  return { label, pressed, text }
+}
+
+function shieldSummary(state: ShieldState) {
+  return `label=${state.label || "(none)"} pressed=${state.pressed || "(none)"} tooltip=${
+    /Your organization requires manual approvals[^\n]*/i.exec(state.text)?.[0] ?? "(organization-policy wording absent)"
+  }`
+}
+
 async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Promise<CaseResult> {
   const id = scenario.id
   const shots: string[] = []
@@ -248,6 +267,8 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
       )
       observed.push("before: model picker includes BYOK fixture model")
       await closeModelPicker(active)
+      const shieldBefore = await readShieldState(active)
+      observed.push(`before: shield ${shieldSummary(shieldBefore)}`)
 
       const revised = fixtureRef.setPolicy({
         kind: "document",
@@ -257,29 +278,29 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
       active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: revised, target: active })
       await waitForValue(settingsText, (text) => notice.test(text), 8_000, "Providers BYOK notice after reload")
       observed.push("restricted: Providers settings refreshed with BYOK restriction notice")
-      const shield = active.body.locator("button.prompt-status-button").first()
-      const shieldState = await waitForValue(
-        async () => {
-          const label = (await bounded(shield.getAttribute("aria-label").catch(() => ""), 500, "")) ?? ""
-          const pressed = (await bounded(shield.getAttribute("aria-pressed").catch(() => ""), 500, "")) ?? ""
-          const visible = await bounded(shield.isVisible().catch(() => false), 1_000, false)
-          if (visible) await shield.hover({ force: true, timeout: 5_000 }).catch(() => undefined)
-          else await active.body.locator("button.prompt-more-button").first().click({ timeout: 5_000 }).catch(() => undefined)
-          const text = await bodyText(active.body)
-          return { label, pressed, text }
-        },
-        (value) =>
-          /Your organization requires manual approvals/i.test(value.text) ||
-          (value.label === "Enable auto-approve" && value.pressed !== "true"),
-        8_000,
-        "auto-approve state to refresh to manual approvals",
-      )
-      observed.push(
-        `restricted: shield label=${shieldState.label} pressed=${shieldState.pressed} tooltip=${
-          /Your organization requires manual approvals[^\n]*/i.exec(shieldState.text)?.[0] ??
-          "(organization-policy wording absent)"
-        }`,
-      )
+      const policyCopy = /Your organization requires manual approvals/i
+      const policySignal = (state: ShieldState) =>
+        policyCopy.test(state.text) ||
+        policyCopy.test(state.label) ||
+        state.label !== shieldBefore.label ||
+        state.pressed !== shieldBefore.pressed
+      let shieldAfter: ShieldState
+      try {
+        shieldAfter = await waitForValue(
+          () => readShieldState(active),
+          policySignal,
+          8_000,
+          "auto-approve policy-specific signal after reload",
+        )
+      } catch {
+        shieldAfter = await readShieldState(active)
+        throw new Error(
+          `v2 auto-approve shield exposes no policy-specific signal after disable_auto_approve reload: before ${shieldSummary(
+            shieldBefore,
+          )}; after ${shieldSummary(shieldAfter)}`,
+        )
+      }
+      observed.push(`restricted: shield ${shieldSummary(shieldAfter)}`)
       await openModelPicker(active)
       await waitForValue(
         () => modelPickerText(active),

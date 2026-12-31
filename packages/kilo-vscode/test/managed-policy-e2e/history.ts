@@ -260,10 +260,9 @@ async function runHistoryCase(scenario: ManifestHistoryCase, runtime: Runtime): 
   let capture: Page | undefined
   let detach: (() => void) | undefined
   const shoot = screenshotter(runtime, () => capture)
-  const titles =
-    id === "HIST-02-org-history-scope-reconnect-expiry"
-      ? ["Cloud org permitted session", "Cloud org hidden session", "Cloud second org session"]
-      : ["Cloud org permitted session", "Cloud org hidden session"]
+  const firstOrgTitles = ["Cloud org permitted session", "Cloud org hidden session"]
+  const secondOrgTitle = "Cloud second org session"
+  const titles = [...firstOrgTitles]
   try {
     initialize(workspace, root)
     const fixtureRef = startManagedPolicyFixture({
@@ -274,10 +273,10 @@ async function runHistoryCase(scenario: ManifestHistoryCase, runtime: Runtime): 
     fixture = fixtureRef
     fixture.setProfile({ hasPersonalAccount: true })
     fixture.setCloudSessions([
-      cloudSession("cloud-org-permitted", titles[0]!, organizationID),
-      cloudSession("cloud-org-hidden", titles[1]!, organizationID),
+      cloudSession("cloud-org-permitted", firstOrgTitles[0]!, organizationID),
+      cloudSession("cloud-org-hidden", firstOrgTitles[1]!, organizationID),
       ...(id === "HIST-02-org-history-scope-reconnect-expiry"
-        ? [cloudSession("cloud-second-org", "Cloud second org session", SECOND_ORGANIZATION_ID, 99)]
+        ? [cloudSession("cloud-second-org", secondOrgTitle, SECOND_ORGANIZATION_ID, 99)]
         : []),
     ])
     fixture.setPolicy({
@@ -336,8 +335,10 @@ async function runHistoryCase(scenario: ManifestHistoryCase, runtime: Runtime): 
       browser = undefined
       capture = undefined
       detach?.()
+      const failuresBefore = runtime.cleanupFailures?.length ?? 0
       await cleanup({
         cli: runtime.cli,
+        failures: runtime.cleanupFailures,
         editor,
         stdout,
         stderr,
@@ -348,6 +349,11 @@ async function runHistoryCase(scenario: ManifestHistoryCase, runtime: Runtime): 
         root: undefined,
         loggedIn: false,
       })
+      if ((runtime.cleanupFailures?.length ?? 0) > failuresBefore) {
+        throw new Error(
+          `Intermediate cleanup failed: ${runtime.cleanupFailures?.slice(failuresBefore).join("; ") ?? "cleanup failure"}`,
+        )
+      }
       editor = undefined
       const restoredPort = await portForTest()
       const relaunched = launch(runtime, { workspace, userData, debug: restoredPort, env: fixtureRef.env })
@@ -430,12 +436,15 @@ async function runHistoryCase(scenario: ManifestHistoryCase, runtime: Runtime): 
       observed.push(
         `short policy expiry: revision=${expiryRevision} fetched=${JSON.stringify(fetched)} waited=${waitedMs}ms; reconnect follows`,
       )
+      const callsBefore = fixtureRef.cloudCalls().length
       await browser.close()
       browser = undefined
       capture = undefined
       detach?.()
+      const failuresBefore = runtime.cleanupFailures?.length ?? 0
       await cleanup({
         cli: runtime.cli,
+        failures: runtime.cleanupFailures,
         editor,
         stdout,
         stderr,
@@ -446,6 +455,11 @@ async function runHistoryCase(scenario: ManifestHistoryCase, runtime: Runtime): 
         root: undefined,
         loggedIn: false,
       })
+      if ((runtime.cleanupFailures?.length ?? 0) > failuresBefore) {
+        throw new Error(
+          `Intermediate cleanup failed: ${runtime.cleanupFailures?.slice(failuresBefore).join("; ") ?? "cleanup failure"}`,
+        )
+      }
       editor = undefined
       const reconnectPort = await portForTest()
       const relaunched = launch(runtime, { workspace, userData, debug: reconnectPort, env: fixtureRef.env })
@@ -467,12 +481,20 @@ async function runHistoryCase(scenario: ManifestHistoryCase, runtime: Runtime): 
       observed.push(`after expiry and reconnect sidebar history:\n${text.slice(-600)}`)
       const historyShot = await shoot(`${id}-reconnected`)
       if (historyShot) shots.push(historyShot)
-      const shown = visibleCloudText(text, titles)
-      const calls = fixtureRef.cloudCalls().length
+      const shown = text.includes(secondOrgTitle) ? [secondOrgTitle] : []
+      const leaked = visibleCloudText(text, firstOrgTitles)
+      const calls = fixtureRef.cloudCalls().length - callsBefore
+      if (leaked.length) {
+        throw new Error(
+          `Second-org history retained first-org cloud sessions after organization switch and reconnect: ${JSON.stringify(
+            leaked,
+          )}`,
+        )
+      }
       if (!shown.length || calls === 0) {
         throw new Error(
-          `v2 VS Code sidebar history has no Cloud history surface after organization switch, short policy expiry (revision ${expiryRevision}) and reconnect: cloud requests=${calls}, matched cloud titles=${JSON.stringify(
-            shown,
+          `v2 VS Code sidebar history has no Cloud history surface after organization switch, short policy expiry (revision ${expiryRevision}) and reconnect: cloud requests=${calls}, second-org title visible=${shown.length > 0}, leaked first-org titles=${JSON.stringify(
+            leaked,
           )}, dollar amount visible=${/\$\s?\d/.test(text)}; observed=${JSON.stringify(text.slice(-500))}`,
         )
       }
