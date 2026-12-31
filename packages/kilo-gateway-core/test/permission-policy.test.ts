@@ -345,23 +345,24 @@ describe("member policy fetch and cache", () => {
       if (seen.length === 2) return ok(enabled)
       return notModified(tag)
     })
-    const disk = new Map<string, unknown>()
-    const { origin, organization, account, token, os } = http.scope
-    const key = createHash("sha256")
-      .update(JSON.stringify([origin, organization, account, token, os]))
-      .digest("hex")
-    disk.set(key, { policy: fixtures.layered, etag: prior, validatedAt: 100 })
+    const priorEntry = { policy: fixtures.layered, etag: prior, validatedAt: 100 }
+    let saved: PolicyEntry | undefined
+    let reads = 0
     let clock = 101
     const storage = {
-      async read(key: string) {
-        return disk.get(key)
+      // Return the seeded entry regardless of the client's key derivation, so a key change cannot skip the
+      // obsolete managed-v1 rejection this test covers.
+      async read() {
+        reads++
+        return saved ?? priorEntry
       },
-      async write(key: string, entry: PolicyEntry) {
-        disk.set(key, entry)
+      async write(_key: string, entry: PolicyEntry) {
+        saved = entry
       },
     }
     const create = () => createPolicyClient({ storage, now: () => clock, maxAge: 10 })
     expect(await create().get(http.scope)).toEqual({ status: "unavailable", reason: "invalid-response" })
+    expect(reads).toBeGreaterThan(0)
     expect(await create().get(http.scope)).toMatchObject({ status: "ok", entry: { policy: enabled, validatedAt: 101 } })
     clock = 111
     expect(await create().get(http.scope)).toMatchObject({ status: "ok", entry: { policy: enabled, validatedAt: 111 } })
