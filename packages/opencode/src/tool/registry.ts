@@ -419,7 +419,11 @@ const layer = Layer.effect(
       const mode = codeMode ?? (yield* Effect.promise(() => KiloCodeMode.load(flags, cfg)))
       if (!mode) return
       // kilocode_change end
-      const ruleset = Permission.merge(input.agent.permission, input.permission ?? [])
+      // kilocode_change start - the agent's own rules are merged last so they win over
+      // inherited session denies (evaluation is last-match-wins); a subagent's explicit
+      // allow survives the parent frontmatter deny that seeds its session ruleset.
+      const ruleset = Permission.merge(input.permission ?? [], input.agent.permission)
+      // kilocode_change end
       const tools = Permission.visibleTools(yield* mcp.tools(), ruleset)
       if (Object.keys(tools).length === 0) return
       // kilocode_change start - describe the catalog with the resolved Code Mode module

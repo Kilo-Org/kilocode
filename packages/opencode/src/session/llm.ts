@@ -266,8 +266,9 @@ const live: Layer.Layer<
         }
         workflowModel.sessionID = input.sessionID
         workflowModel.systemPrompt = prepared.system.join("\n")
-        // kilocode_change start - apply the session ruleset to workflow tool calls before dispatch
-        const ruleset = Permission.merge(input.agent.permission ?? [], input.permission ?? [])
+        // kilocode_change start - apply the session ruleset to workflow tool calls before dispatch.
+        // Agent rules are merged last so they win over inherited session denies (last-match-wins).
+        const ruleset = Permission.merge(input.permission ?? [], input.agent.permission ?? [])
         const gate = KiloWorkflowTools.gate({ tools: prepared.tools, ruleset })
         // kilocode_change end
         workflowModel.toolExecutor = async (toolName, argsJson, _requestID) => {

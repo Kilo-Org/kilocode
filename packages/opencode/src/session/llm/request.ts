@@ -274,7 +274,9 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
 function resolveTools(input: Pick<PrepareInput, "tools" | "agent" | "permission" | "user">) {
   const disabled = Permission.disabled(
     Object.keys(input.tools),
-    Permission.merge(input.agent.permission, input.permission ?? []),
+    // kilocode_change: agent's own permission rules win over inherited session
+    // permissions (parent deny rules must not strip subagent tools).
+    Permission.merge(input.permission ?? [], input.agent.permission),
   )
   return Record.filter(input.tools, (_, k) => input.user.tools?.[k] !== false && !disabled.has(k))
 }
