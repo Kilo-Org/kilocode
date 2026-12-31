@@ -12,6 +12,7 @@ import { KiloPermission } from "@opencode/schema/kilocode/permission"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Effect, Option, type Scope, Stream } from "effect"
+import { autoApproveAllowed, refreshOrganizationPolicy } from "./gateway/organization-policy"
 import { within } from "./settings"
 
 /**
@@ -47,6 +48,7 @@ export const isAutoApproveEnabled = (
 ) => autoApproveState(entries, globalConfig, resolve).pipe(Effect.map((state) => state === "enabled"))
 
 export const installAutoApprove = Effect.fn("KiloAutoApprovePlugin")(function* (ctx: {
+  readonly location: { readonly directory: string }
   readonly permission: Pick<Context["permission"], "hook">
   readonly rpc?: Pick<Context["rpc"], "register">
   readonly event: {
@@ -62,6 +64,8 @@ export const installAutoApprove = Effect.fn("KiloAutoApprovePlugin")(function* (
   const state = () =>
     config.value.entries().pipe(Effect.flatMap((entries) => autoApproveState(entries, global.config, fs.resolve)))
   const enabled = () => state().pipe(Effect.map((current) => current === "enabled"))
+  const policyAllows = () =>
+    refreshOrganizationPolicy(ctx.location.directory).pipe(Effect.map((snapshot) => autoApproveAllowed(snapshot)))
 
   if (ctx.rpc) {
     yield* ctx.rpc
@@ -79,6 +83,7 @@ export const installAutoApprove = Effect.fn("KiloAutoApprovePlugin")(function* (
       if (event.unattended !== undefined) return
       if (KiloPermission.requiresPerson(event.metadata)) return
       if (!(yield* enabled())) return
+      if (!(yield* policyAllows())) return
       event.effect = "allow"
     }),
   )
@@ -86,6 +91,7 @@ export const installAutoApprove = Effect.fn("KiloAutoApprovePlugin")(function* (
   const drain = Effect.gen(function* () {
     if (Option.isNone(permission)) return
     if (!(yield* enabled())) return
+    if (!(yield* policyAllows())) return
     const requests = yield* permission.value.list()
     for (const request of requests) {
       if (KiloPermission.requiresPerson(request.metadata)) continue

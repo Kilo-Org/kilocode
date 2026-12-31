@@ -19,6 +19,8 @@ export interface PermissionEvaluation {
   // kilocode_change start - permission seam: the evaluated rules, so a hook can see which rule decided
   /** Configured and saved rules in evaluation order; the last matching rule decides `effect`. */
   readonly rules?: Permission.Ruleset
+  /** Configured session and agent rules only, excluding saved approvals, so hooks can tell independent rules from remembered widening. */
+  readonly configured?: Permission.Ruleset
   /** Rules that settle an `ask` when nobody is present to answer it; undefined for attended work. */
   readonly unattended?: Permission.Ruleset
   // kilocode_change end

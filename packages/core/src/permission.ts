@@ -256,6 +256,7 @@ const layer = Layer.effect(
         source: row(input.source),
         effect,
         rules: [...PermissionPolicy.relevant(base, input.action), ...(saved ? PermissionPolicy.relevant(saved, input.action) : [])], // kilocode_change(permission) seam - preserve approval evidence without changing native evaluation
+        configured: PermissionPolicy.relevant(base, input.action), // kilocode_change(permission) seam - independent rules without saved widening
         unattended: yield* Unattended, // kilocode_change(permission) seam - the rules that settle an unanswered ask
       })
       const unattended = yield* Unattended
