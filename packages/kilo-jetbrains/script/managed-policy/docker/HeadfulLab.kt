@@ -12,6 +12,7 @@ import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.app.Workspace
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.settings.base.SettingsRow
 import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.SessionHost
 import ai.kilocode.client.session.SessionManager
@@ -62,6 +63,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.components.ActionLink
 import com.intellij.util.EnvironmentUtil
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import kotlinx.coroutines.CancellationException
@@ -371,6 +373,10 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 selectWorktree(value)
                 return emptyMap()
             }
+            "worktreeOpenEditor" -> {
+                openWorktreeEditor(value)
+                return emptyMap()
+            }
             "worktreeNewDialog" -> {
                 openWorktreeDialog()
                 return emptyMap()
@@ -401,6 +407,21 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 openSettings(value)
                 return emptyMap()
             }
+            "settingsOk" -> {
+                submitSettings()
+                return emptyMap()
+            }
+            "mcpStatus" -> return mcpStatus()
+            "mcpAdvStatus" -> return mcpAdvStatus()
+            "mcpToggle" -> {
+                toggleMcp()
+                return emptyMap()
+            }
+            "mcpCopy" -> {
+                clickMcpCopy()
+                return emptyMap()
+            }
+            "hostedWorkspaces" -> return hostedWorkspaces()
             "chat" -> {
                 showChat()
                 return emptyMap()
@@ -610,6 +631,92 @@ private class HeadfulDriver(private val project: Project) : Notifications {
 
     @RequiresEdt
     private fun session(): SessionUi? = manager()?.component?.visible()?.filterIsInstance<SessionUi>()?.lastOrNull()
+
+    private suspend fun mcpStatus(): Map<String, String> {
+        val status = service<KiloAppService>().agentManagerMcpStatus() ?: error("MCP status is unavailable")
+        return mapOf(
+            "enabled" to status.enabled.toString(),
+            "running" to status.running.toString(),
+            "url" to status.url.orEmpty(),
+            "token" to status.token.orEmpty(),
+            "config" to status.config.orEmpty(),
+            "directories" to status.directories.joinToString("\n"),
+            "registered" to status.registeredDirectories.joinToString("\n"),
+            "error" to status.error.orEmpty(),
+        )
+    }
+
+    private fun settingsRow(title: String): SettingsRow? {
+        val root = settingsRoot() ?: return null
+        val all = listOf(root) + find(root)
+        return all.filterIsInstance<SettingsRow>().firstOrNull { row ->
+            (listOf(row) + find(row)).filterIsInstance<JLabel>().any { it.text == title }
+        }
+    }
+
+    private fun mcpAdvStatus(): Map<String, String> = edt {
+        val row = settingsRow(KiloBundle.message("settings.advanced.mcp.enabled.title"))
+            ?: error("Agent Manager MCP settings row is missing")
+        val toggle = find(row).filterIsInstance<AbstractButton>().firstOrNull {
+            it.javaClass.simpleName == "SettingsToggle"
+        } ?: error("Agent Manager MCP toggle is missing")
+        val link = find(settingsRoot() ?: error("Settings page is missing"))
+            .filterIsInstance<ActionLink>()
+            .firstOrNull { it.text == KiloBundle.message("settings.advanced.mcp.config.copy") }
+        val text = (settingsRoot() ?: error("Settings page is missing")).text()
+        mapOf(
+            "visible" to row.isShowing.toString(),
+            "selected" to toggle.isSelected.toString(),
+            "enabled" to toggle.isEnabled.toString(),
+            "copyVisible" to (link?.isShowing == true).toString(),
+            "copyEnabled" to (link?.isEnabled == true).toString(),
+            "hasSection" to text.contains(KiloBundle.message("settings.advanced.mcp.title")).toString(),
+            "hasDescription" to text.contains("Off by default").toString(),
+        )
+    }
+
+    private fun toggleMcp() = edt {
+        val row = settingsRow(KiloBundle.message("settings.advanced.mcp.enabled.title"))
+            ?: error("Agent Manager MCP settings row is missing")
+        val toggle = find(row).filterIsInstance<AbstractButton>().firstOrNull {
+            it.javaClass.simpleName == "SettingsToggle"
+        } ?: error("Agent Manager MCP toggle is missing")
+        check(toggle.isEnabled) { "Agent Manager MCP toggle is disabled" }
+        toggle.doClick(0)
+    }
+
+    private fun clickMcpCopy() = edt {
+        val link = find(settingsRoot() ?: error("Settings page is missing"))
+            .filterIsInstance<ActionLink>()
+            .firstOrNull { it.text == KiloBundle.message("settings.advanced.mcp.config.copy") }
+            ?: error("Agent Manager MCP copy link is missing")
+        check(link.isEnabled) { "Agent Manager MCP copy link is disabled" }
+        invokeMethod(link, "doClick", null)
+    }
+
+    private fun submitSettings() {
+        awaitEdt("enabled settings OK button", 10_000) {
+            Window.getWindows().filter { it.isShowing }.flatMap(::find).filterIsInstance<AbstractButton>().any {
+                it.isShowing && it.isEnabled && it.text == "OK"
+            }
+        }
+        edt {
+            Window.getWindows().filter { it.isShowing }.flatMap(::find).filterIsInstance<AbstractButton>()
+                .first { it.isShowing && it.isEnabled && it.text == "OK" }
+                .doClick(0)
+        }
+        awaitEdt("settings dialog to close", 10_000) { settingsEditor() == null }
+    }
+
+    private suspend fun hostedWorkspaces(): Map<String, String> {
+        val state = project.service<KiloHostedService>().state.value
+        return mapOf(
+            "items" to state.items.joinToString("\n") { "${it.ref.key}|${it.name}|${it.branch}|${it.profileID}" },
+            "enabled" to state.enabled.toString(),
+            "signedOut" to state.signedOut.toString(),
+            "repositoryUrl" to state.repositoryUrl.orEmpty(),
+        )
+    }
 
     @RequiresEdt
     private fun field(target: Any, name: String): Any? {
@@ -1246,6 +1353,33 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         val virtual = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)
             ?: error("Cannot find file: $value")
         FileEditorManager.getInstance(project).openFile(virtual, true)
+    }
+
+    private fun openWorktreeEditor(key: String) = edt {
+        val panel = agentPanel() ?: error("Agent Manager panel is missing")
+        val item = invokeDeclared(panel, "item", key) ?: error("Worktree $key is not available")
+        invokeDeclared(panel, "open", item, true, true)
+    }
+
+    @RequiresEdt
+    private fun invokeDeclared(target: Any, name: String, vararg args: Any?): Any? {
+        var type: Class<*>? = target.javaClass
+        while (type != null) {
+            val method = type.declaredMethods.firstOrNull { candidate ->
+                candidate.name == name && candidate.parameterCount == args.size &&
+                    candidate.parameterTypes.indices.all { index ->
+                        val value = args[index]
+                        value == null || candidate.parameterTypes[index].isInstance(value) ||
+                            value is Number && candidate.parameterTypes[index].name == "int"
+                    }
+            }
+            if (method != null) {
+                method.isAccessible = true
+                return method.invoke(target, *args)
+            }
+            type = type.superclass
+        }
+        error("Missing declared method $name(${args.size}) on ${target.javaClass.name}")
     }
 
     private fun focusWorktree(value: String) = edt {

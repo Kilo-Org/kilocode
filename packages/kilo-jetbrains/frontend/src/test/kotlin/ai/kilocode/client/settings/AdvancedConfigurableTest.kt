@@ -8,6 +8,7 @@ import ai.kilocode.client.testing.FakeAppRpcApi
 import ai.kilocode.client.testing.TestCoroutines
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.log.LogConfig
+import ai.kilocode.rpc.dto.AgentManagerMcpStatusDto
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
@@ -190,6 +191,72 @@ class AdvancedConfigurableTest : BasePlatformTestCase() {
 
         assertTrue(coroutines.pumpUntil { appRpc.indexWorktreesSaves.isNotEmpty() })
         assertEquals(listOf(true), appRpc.indexWorktreesSaves)
+    }
+
+    fun `test mcp toggle defaults off and applies enable`() {
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+        ui.drain()
+        assertFalse(edt { mcpToggle(root).isSelected })
+        assertFalse(edt { cfg.isModified })
+        assertFalse(edt { mcpCopyLink(root).isEnabled })
+
+        edt { mcpToggle(root).doClick() }
+        assertTrue(edt { cfg.isModified })
+
+        edt { cfg.apply() }
+        assertTrue(coroutines.pumpUntil { appRpc.mcpSaves.isNotEmpty() })
+        assertTrue(ui.pumpUntil { edt { mcpCopyLink(root).isEnabled } })
+        assertEquals(listOf(true), appRpc.mcpSaves)
+        assertFalse(edt { cfg.isModified })
+        assertTrue(edt { mcpToggle(root).isSelected })
+    }
+
+    fun `test mcp toggle reflects a running server and copy link`() {
+        appRpc.mcpStatus = AgentManagerMcpStatusDto(
+            enabled = true,
+            running = true,
+            url = "http://127.0.0.1:1234/mcp",
+            token = "token",
+            config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+        )
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+        ui.drain()
+
+        assertTrue(edt { mcpToggle(root).isSelected })
+        assertTrue(edt { mcpCopyLink(root).isEnabled })
+        assertFalse(edt { cfg.isModified })
+    }
+
+    fun `test a late mcp status fetch keeps a user toggle`() {
+        val gate = CompletableDeferred<Unit>()
+        appRpc.mcpStatusGate = gate
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+
+        edt { mcpToggle(root).doClick() }
+        gate.complete(Unit)
+        ui.drain()
+
+        assertTrue("late fetch cleared the user's toggle", edt { mcpToggle(root).isSelected })
+        assertTrue("late fetch cleared the dirty state", edt { cfg.isModified })
+    }
+
+    fun `test failed mcp write reverts the toggle`() {
+        appRpc.mcpSaveError = IllegalStateException("write failed")
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+        ui.drain()
+
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+
+        assertTrue(ui.pumpUntil { edt { !mcpToggle(root).isSelected && !cfg.isModified } })
+        assertTrue(appRpc.mcpSaves.isEmpty())
+        assertFalse(edt { mcpCopyLink(root).isEnabled })
     }
 
     fun `test a late index worktrees fetch keeps a user toggle`() {
@@ -377,6 +444,11 @@ class AdvancedConfigurableTest : BasePlatformTestCase() {
     private fun configurable() = AdvancedConfigurable(settings, { it.applyLocal() }, app) { ui.scope }
 
     private fun telemetryToggle(root: Container): SettingsToggle = toggles(root).first()
+
+    private fun mcpToggle(root: Container): SettingsToggle = toggles(root)[1]
+
+    private fun mcpCopyLink(root: Container): ActionLink =
+        links(root).first { it.text == "Copy MCP config" }
 
     private fun indexToggle(root: Container): SettingsToggle = toggles(root).last()
 

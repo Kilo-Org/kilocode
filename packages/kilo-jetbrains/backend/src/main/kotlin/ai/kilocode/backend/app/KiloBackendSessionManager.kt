@@ -701,7 +701,7 @@ class KiloBackendSessionManager(
     }
 
     fun getDirectory(id: String, fallback: String): String =
-        directories[id] ?: fallback
+        directories[id] ?: owned[id] ?: fallback
 
     fun sessionDirectory(id: String): String? =
         directories[id] ?: owned[id]

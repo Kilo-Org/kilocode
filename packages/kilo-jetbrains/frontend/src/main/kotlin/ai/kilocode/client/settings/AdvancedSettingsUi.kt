@@ -1,28 +1,33 @@
 package ai.kilocode.client.settings
 
+import ai.kilocode.client.KiloNotifications
 import ai.kilocode.client.agentManager.worktree.WorktreeDiagnosticsAction
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.base.SettingsRow
 import ai.kilocode.client.settings.base.SettingsRows
 import ai.kilocode.client.settings.base.SettingsToggle
 import ai.kilocode.client.settings.base.SettingsPanel
+import ai.kilocode.rpc.dto.AgentManagerMcpStatusDto
 import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.log.LogConfig
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.platform.ide.productMode.IdeProductMode
 import com.intellij.ui.TitledSeparator
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import java.awt.datatransfer.StringSelection
 import javax.swing.DefaultComboBoxModel
 
-internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() {
+internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolean = false) : SettingsPanel() {
     data class Values(
         val level: LogConfig.LogLevel,
         val mode: LogConfig.ContentMode,
         val preview: Int,
         val indexWorktrees: Boolean,
         val telemetry: Boolean,
+        val mcp: Boolean,
     )
 
     private val level = ComboBox(DefaultComboBoxModel(LogConfig.LogLevel.all.toTypedArray()))
@@ -33,14 +38,24 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() 
     private var touched = false
     private var telemetryTouched = false
     private var telemetryPending = false
+    private var mcpTouched = false
+    private var mcpPending = false
+    private var mcpRunning = false
+    private var mcpConfig: String? = null
     private val indexWorktrees = SettingsToggle { touched = true }
     private val telemetry = SettingsToggle(telemetryEnabled == true) { telemetryTouched = true }
+    private val mcp = SettingsToggle(mcpEnabled) {
+        mcpTouched = true
+        syncMcpLink()
+    }
+    private val mcpCopy = ActionLink(KiloBundle.message("settings.advanced.mcp.config.copy")) { copyMcpConfig() }
 
-    private var saved = current().copy(telemetry = telemetryEnabled == true)
+    private var saved = current().copy(telemetry = telemetryEnabled == true, mcp = mcpEnabled)
 
     init {
         resetForm()
         refreshTelemetry(telemetryEnabled)
+        syncMcpLink()
 
         val rows = SettingsRows().apply {
             row(TitledSeparator(KiloBundle.message("settings.advanced.telemetry.title")))
@@ -66,6 +81,17 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() 
                 preview,
             ))
             logRows().forEach(::row)
+            row(TitledSeparator(KiloBundle.message("settings.advanced.mcp.title")))
+            row(SettingsRow(
+                KiloBundle.message("settings.advanced.mcp.enabled.title"),
+                KiloBundle.message("settings.advanced.mcp.enabled.description"),
+                mcp,
+            ))
+            row(SettingsRow(
+                KiloBundle.message("settings.advanced.mcp.config.title"),
+                KiloBundle.message("settings.advanced.mcp.config.description"),
+                mcpCopy,
+            ))
             row(TitledSeparator(KiloBundle.message("settings.advanced.indexing.title")))
             row(SettingsRow(
                 KiloBundle.message("settings.advanced.indexWorktrees.title"),
@@ -81,6 +107,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() 
         if (mode.selectedItem != saved.mode) return true
         if (indexWorktrees.isSelected != saved.indexWorktrees) return true
         if (telemetry.isSelected != saved.telemetry) return true
+        if (mcp.isSelected != saved.mcp) return true
         return preview.text.trim() != saved.preview.toString()
     }
 
@@ -98,8 +125,10 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() 
         preview.text = saved.preview.toString()
         indexWorktrees.isSelected = saved.indexWorktrees
         telemetry.isSelected = saved.telemetry
+        mcp.isSelected = saved.mcp
         touched = false
         telemetryTouched = false
+        mcpTouched = false
     }
 
     fun sync() {
@@ -113,6 +142,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() 
         preview = count() ?: saved.preview,
         indexWorktrees = indexWorktrees.isSelected,
         telemetry = telemetry.isSelected,
+        mcp = mcp.isSelected,
     )
 
     /** The index-worktrees value as of the last [sync] (or the initial fetch via [refreshIndexWorktrees]). */
@@ -120,6 +150,47 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() 
 
     /** The telemetry value as of the last [sync]. */
     fun savedTelemetry(): Boolean = saved.telemetry
+
+    /** The MCP server enabled value as of the last [sync] (or the initial fetch). */
+    fun savedMcp(): Boolean = saved.mcp
+
+    /** Populate the toggle and client config link from the backend MCP server status. */
+    @RequiresEdt
+    fun refreshMcp(status: AgentManagerMcpStatusDto?) {
+        if (mcpPending) return
+        mcpRunning = status?.running == true && status.enabled
+        mcpConfig = status?.config
+        if (mcpTouched) {
+            syncMcpLink()
+            return
+        }
+        val enabled = status?.enabled == true
+        saved = saved.copy(mcp = enabled)
+        mcp.isSelected = enabled
+        syncMcpLink()
+    }
+
+    /** Keep the submitted toggle visible and prevent more edits until the backend responds. */
+    @RequiresEdt
+    fun markMcpPending() {
+        mcpPending = true
+        mcp.isEnabled = false
+        syncMcpLink()
+    }
+
+    /** Reconcile the toggle with the backend result, reverting to [previous] on failure. */
+    @RequiresEdt
+    fun finishMcp(status: AgentManagerMcpStatusDto?, previous: Boolean) {
+        mcpPending = false
+        mcp.isEnabled = true
+        mcpTouched = false
+        mcpRunning = status?.running == true && status.enabled
+        mcpConfig = status?.config
+        val enabled = status?.enabled ?: previous
+        saved = saved.copy(mcp = enabled)
+        mcp.isSelected = enabled
+        syncMcpLink()
+    }
 
     /**
      * Populates the toggle with the value fetched asynchronously from the backend. The fetch is a
@@ -179,9 +250,27 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() 
         LogConfig.previewMax(),
         indexWorktrees = false,
         telemetry = false,
+        mcp = false,
     )
 
     private fun count(): Int? = preview.text.trim().toIntOrNull()
+
+    private fun syncMcpLink() {
+        mcpCopy.isEnabled = !mcpPending && mcpRunning && mcp.isSelected
+    }
+
+    private fun copyMcpConfig() {
+        val config = mcpConfig
+        if (config == null || !mcpRunning) {
+            KiloNotifications.warning(
+                null,
+                KiloBundle.message("settings.advanced.mcp.config.unavailable.title"),
+                KiloBundle.message("settings.advanced.mcp.config.unavailable.content"),
+            )
+            return
+        }
+        CopyPasteManager.getInstance().setContents(StringSelection(config))
+    }
 
     /** Worktree health in one paste-able block, rather than inferred from the log. */
     private fun diagnosticsRow(): SettingsRow = SettingsRow(

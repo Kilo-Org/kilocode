@@ -1,0 +1,128 @@
+package ai.kilocode.backend.mcp
+
+import ai.kilocode.backend.testing.TestLog
+import ai.kilocode.rpc.dto.AgentManagerMcpResponseDto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class KiloAgentManagerMcpServiceTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @AfterTest
+    fun tearDown() {
+        scope.cancel()
+    }
+
+    private class Store(var value: Boolean = false) : AgentManagerMcpStore {
+        override fun enabled(): Boolean = value
+        override fun setEnabled(value: Boolean) {
+            this.value = value
+        }
+    }
+
+    private fun service(store: Store) = KiloAgentManagerMcpService(
+        cs = scope,
+        store = store,
+        app = { null },
+        createServer = { token, tools, invoke -> KiloAgentManagerMcpServer(token, tools, invoke) },
+        log = TestLog(),
+    )
+
+    @Test
+    fun `defaults to disabled and starts and stops the loopback server`() = runBlocking {
+        val store = Store()
+        val service = service(store)
+        val initial = service.status()
+        assertFalse(initial.enabled)
+        assertFalse(initial.running)
+        assertEquals(null, initial.url)
+
+        val enabled = service.setEnabled(true)
+        assertTrue(store.value)
+        assertTrue(enabled.enabled)
+        assertTrue(enabled.running)
+        assertTrue(enabled.url!!.startsWith("http://127.0.0.1:"))
+        assertTrue(enabled.token!!.isNotBlank())
+        assertTrue(enabled.config!!.contains(enabled.url!!))
+        assertTrue(enabled.config!!.contains(enabled.token!!))
+
+        val disabled = service.setEnabled(false)
+        assertFalse(store.value)
+        assertFalse(disabled.enabled)
+        assertFalse(disabled.running)
+        assertEquals(null, disabled.url)
+    }
+
+    @Test
+    fun `bridges tool calls to the frontend and returns its payload`() = runBlocking {
+        val store = Store(value = true)
+        val service = service(store)
+        val status = service.start()
+        assertTrue(status.running)
+        val collector = scope.launch {
+            service.requests().collect { request ->
+                assertEquals("agent_manager_workflow_list", request.tool)
+                assertEquals("/repo", request.directory)
+                service.respond(
+                    AgentManagerMcpResponseDto(
+                        id = request.id,
+                        ok = true,
+                        payload = """{"workflows":[{"name":"pr-address-reviews"}]}""",
+                    ),
+                )
+            }
+        }
+        // The service waits for a frontend subscriber before emitting requests.
+        val client = HttpClient.newHttpClient()
+        val body =
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"agent_manager_workflow_list","arguments":{"directory":"/repo"}}}"""
+        val request = HttpRequest.newBuilder(URI.create(status.url!!))
+            .header("Authorization", "Bearer ${status.token}")
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build()
+        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, response.statusCode())
+        assertTrue(response.body().contains("pr-address-reviews"))
+        collector.cancel()
+    }
+
+    @Test
+    fun `returns a tool error when the frontend reports failure`() = runBlocking {
+        val store = Store(value = true)
+        val service = service(store)
+        val status = service.start()
+        val collector = scope.launch {
+            service.requests().collect { request ->
+                service.respond(AgentManagerMcpResponseDto(id = request.id, ok = false, error = "no project open"))
+            }
+        }
+        val client = HttpClient.newHttpClient()
+        val body = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"agent_manager_pr_status","arguments":{}}}"""
+        val request = HttpRequest.newBuilder(URI.create(status.url!!))
+            .header("Authorization", "Bearer ${status.token}")
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build()
+        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, response.statusCode())
+        assertTrue(response.body().contains("isError"))
+        assertTrue(response.body().contains("no project open"))
+        collector.cancel()
+    }
+}
