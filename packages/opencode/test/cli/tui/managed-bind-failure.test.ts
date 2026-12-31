@@ -17,7 +17,7 @@ function env(root: string, extra: Record<string, string> = {}) {
     XDG_CACHE_HOME: join(root, "cache"),
     XDG_STATE_HOME: join(root, "state"),
     XDG_DATA_HOME: join(root, "data"),
-    KILO_TEST_HOME: join(root, "home"),
+    USERPROFILE: join(root, "home"),
     KILO_TEST_MANAGED_CONFIG_DIR: join(root, "managed"),
     KILO_API_URL: "http://127.0.0.1:1",
     KILO_CLI_TOKEN_ISSUER: "uts",

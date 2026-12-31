@@ -21,16 +21,29 @@ import {
 } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import { parseSelector, selectScenarios } from "@kilocode/kilo-e2e/managed-policy/selector"
 import { managedPolicyExitCode, writeManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
-import { createTuiReport, type TuiCaseResult, type TuiRun } from "./report"
+import { createTuiReport, type ShellMode, type TuiCaseResult, type TuiRun } from "./report"
 
 const binary = process.env.KILO_BIN ?? "/opt/kilo/bin/kilo"
 const seedBundle = process.env.KILO_SEED ?? "/opt/kilo/driver/seed.js"
 const outputRoot = process.env.KILO_ARTIFACTS ?? "/artifacts"
 const shotsDir = join(outputRoot, "screenshots")
 const logsDir = join(outputRoot, "logs")
-const mode = process.env.KILO_MODE === "zsh" ? "zsh" : "bash"
+const modeEnv = process.env.KILO_MODE
+const mode: ShellMode =
+  modeEnv === "dash" || modeEnv === "ksh" || modeEnv === "sh" || modeEnv === "zsh" ? modeEnv : "bash"
+const shells: Record<ShellMode, string> = {
+  bash: "/bin/bash",
+  dash: "/bin/dash",
+  ksh: "/bin/ksh",
+  sh: "/bin/sh",
+  zsh: "/bin/zsh",
+}
+const shellPath = shells[mode]
 const selectors = parseSelector(process.env.KILO_SELECTORS ?? "")
 const binarySha = process.env.KILO_BINARY_SHA ?? ""
+const driverSha = process.env.KILO_DRIVER_SHA ?? ""
+const seedSha = process.env.KILO_SEED_SHA ?? ""
+const mcpSha = process.env.KILO_MCP_SHA ?? ""
 const imageName = process.env.KILO_IMAGE ?? ""
 const target = process.env.KILO_TARGET ?? ""
 const display = process.env.DISPLAY ?? ":0"
@@ -231,7 +244,7 @@ async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, string>
     DISPLAY: display,
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
-    SHELL: extra.SHELL ?? (mode === "zsh" ? "/bin/zsh" : "/bin/bash"),
+    SHELL: extra.SHELL ?? shellPath,
   }
   const conf = join(outputRoot, `tmux-${socket}.conf`)
   const capture = () => {
@@ -836,26 +849,26 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
   let ctx: FixtureContext | undefined
   let tui: Tui | undefined
   try {
-    const options: FixtureOptions =
-      session === "local-permissions"
+    const options: FixtureOptions = {
+      ...(session === "local-permissions"
         ? { localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } } }
         : session === "custom-tools"
           ? { customTools: true }
-          : { stdioMcp: session === "default" }
+          : { stdioMcp: session === "default" }),
+      applyPatch: session === "apply-patch",
+    }
     let fx: ManagedPolicyFixture
     let extra: Record<string, string>
     try {
       ctx = await setupFixture({ options, policy: { kind: "document" } })
       fx = ctx.fixture
       extra =
-        session === "apply-patch"
-          ? { KILO_E2E_LLM_URL: `${fx.serverBase}/api/v1` }
-          : session === "code-mode"
-            ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
-            : session === "custom-tools"
-              ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
-              : {}
-      if (mode === "zsh") extra.SHELL = "/bin/zsh"
+        session === "code-mode"
+          ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
+          : session === "custom-tools"
+            ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
+            : {}
+      if (mode !== "bash") extra.SHELL = shellPath
       if (indexing) {
         const config = JSON.parse(fx.env.KILO_CONFIG_CONTENT)
         config.indexing = { ...config.indexing, enabled: true }
@@ -1164,7 +1177,7 @@ async function runReloadCase(scenario: ReloadScenario, cases: CaseResult[]) {
       ])
     }
     clearPolicyCache(ctx.home)
-    tui = await launchTui(fx, mode === "zsh" ? { SHELL: "/bin/zsh" } : {})
+    tui = await launchTui(fx, mode !== "bash" ? { SHELL: shellPath } : {})
     const checkCostVisible = async (expected: boolean, label: string) => {
       return await waitFor(
         () => footer(tui!.raw()),
@@ -1463,6 +1476,14 @@ function stopDisplaySync() {
   }
 }
 
+function provenanceDigests(): Record<string, string> {
+  const digests: Record<string, string> = { cli: binarySha }
+  for (const [key, value] of Object.entries({ driver: driverSha, seed: seedSha, mcpFixture: mcpSha })) {
+    if (/^[0-9a-f]{64}$/.test(value)) digests[key] = value
+  }
+  return digests
+}
+
 async function main() {
   mkdirSync(shotsDir, { recursive: true })
   mkdirSync(logsDir, { recursive: true })
@@ -1534,6 +1555,7 @@ async function main() {
     selector: selectors,
     commit,
     platform: target || undefined,
+    digests: provenanceDigests(),
     artifactsDir: hostArtifacts,
     logs,
     cleanup: { status: "skipped", detail: "Container cleanup is recorded by the host runner" },

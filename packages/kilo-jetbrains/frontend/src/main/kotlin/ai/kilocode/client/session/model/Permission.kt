@@ -1,6 +1,7 @@
 package ai.kilocode.client.session.model
 
 import ai.kilocode.rpc.dto.ManagedPermissionDto
+import ai.kilocode.rpc.dto.PermissionApprovalDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 
 enum class PermissionRequestState { PENDING, RESPONDING, RESOLVED, ERROR }
@@ -8,6 +9,14 @@ enum class PermissionRequestState { PENDING, RESPONDING, RESOLVED, ERROR }
 enum class PermissionReply { ONCE, ALWAYS, REJECT }
 
 enum class PermissionRuleDecision { APPROVED, DENIED, PENDING }
+
+enum class PermissionProvenance { ORGANIZATION_POLICY, ORGANIZATION_MANUAL, LOCAL }
+
+private val PROVENANCES = mapOf(
+    "organization_policy" to PermissionProvenance.ORGANIZATION_POLICY,
+    "organization_manual" to PermissionProvenance.ORGANIZATION_MANUAL,
+    "local" to PermissionProvenance.LOCAL,
+)
 
 data class Permission(
     val id: String,
@@ -22,12 +31,46 @@ data class Permission(
     // A hosted workspace stores no per-pattern always-rules, so its card offers none.
     val hosted: Boolean = false,
     val managed: ManagedPermissionDto? = null,
+    val approval: PermissionApprovalDto? = null,
 ) {
+    private val known: PermissionProvenance?
+        get() = approval?.let { PROVENANCES[it.provenance] }
+
+    val provenance: PermissionProvenance
+        get() = known ?: if (approval != null || managed != null) {
+            PermissionProvenance.ORGANIZATION_POLICY
+        } else {
+            PermissionProvenance.LOCAL
+        }
+
+    val automatic: Boolean
+        get() = when {
+            approval != null -> known != null && approval.capabilities.automatic
+            managed != null -> false
+            else -> true
+        }
+
+    private val alwaysAllowed: Boolean
+        get() = when {
+            approval != null -> known != null && approval.capabilities.always
+            managed != null -> false
+            else -> true
+        }
+
+    private val sensitive: Boolean
+        get() = meta.raw["skillShell"] == "true" || meta.raw["sandboxEscalation"] == "true"
+
     val manual: Boolean
-        get() = managed != null || meta.raw["skillShell"] == "true" || meta.raw["sandboxEscalation"] == "true"
+        get() = !automatic || sensitive
 
     val persistent: Boolean
-        get() = !hosted && !manual && meta.raw["disableAlways"] != "true"
+        get() = !hosted && alwaysAllowed && !sensitive && meta.raw["disableAlways"] != "true"
+
+    val revision: Long?
+        get() = approval?.revalidation?.revision ?: managed?.revision
+
+    val approvalKey: String
+        get() = "$provenance:$alwaysAllowed:$automatic:$revision"
 
     fun accepts(reply: PermissionReplyDto, save: Boolean, automatic: Boolean): Boolean = when {
         save || reply.reply == "always" -> persistent && automatic

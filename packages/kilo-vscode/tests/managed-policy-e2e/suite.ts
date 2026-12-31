@@ -1,4 +1,14 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright-core"
@@ -6,15 +16,20 @@ import {
   clearPolicyCache,
   organizationID,
   prepareWorkspace,
+  secondOrganizationID,
   sideEffect,
   startManagedPolicyFixture,
+  type CloudSessionFixture,
+  type FixtureOptions,
   type ManagedPolicyFixture,
+  type PolicyMode,
 } from "@kilocode/kilo-e2e/managed-policy/fixture"
 import {
   buildChatScenarios,
   reload,
   type ChatScenario,
   type ChatSession,
+  type CloudHistoryScenario,
   type UiScenario,
 } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import { allocatePort, cdpConfig, cdpTimeoutFailure, launchFailure } from "./diagnostics"
@@ -295,10 +310,11 @@ function frames(browser: Browser) {
   return browser.contexts().flatMap((context) => context.pages().flatMap((page) => page.frames()))
 }
 
-async function chat(browser: Browser, timeout = 20_000) {
+async function chat(browser: Browser, timeout = 20_000, exclude: Frame[] = []) {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
     for (const frame of frames(browser)) {
+      if (exclude.includes(frame)) continue
       const direct = frame.locator("textarea.prompt-input")
       if (
         await bounded(
@@ -307,7 +323,7 @@ async function chat(browser: Browser, timeout = 20_000) {
           0,
         )
       ) {
-        return { prompt: direct, body: frame.locator("body") }
+        return { frame, prompt: direct, body: frame.locator("body") }
       }
       const nestedFrame = frame.locator("iframe").first().contentFrame()
       const nested = nestedFrame.locator("textarea.prompt-input")
@@ -318,7 +334,7 @@ async function chat(browser: Browser, timeout = 20_000) {
           0,
         )
       ) {
-        return { prompt: nested, body: nestedFrame.locator("body") }
+        return { frame: nestedFrame, prompt: nested, body: nestedFrame.locator("body") }
       }
     }
     await Bun.sleep(200)
@@ -1478,19 +1494,18 @@ async function runChatScenarios(
     }
     initialize(workspace, root)
     writeSettings(userData)
-    const fixture =
-      session === "local-permissions"
-        ? startManagedPolicyFixture({
-            home,
-            workspace,
-            options: {
-              localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } },
-              stdioMcp: true,
-            },
-          })
+    const fixtureOptions: FixtureOptions = {
+      ...(session === "local-permissions"
+        ? {
+            localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } },
+            stdioMcp: true,
+          }
         : session === "custom-tools"
-          ? startManagedPolicyFixture({ home, workspace, options: { customTools: true } })
-          : startManagedPolicyFixture({ home, workspace, options: { stdioMcp: session === "default" } })
+          ? { customTools: true }
+          : { stdioMcp: session === "default" }),
+      applyPatch: session === "apply-patch",
+    }
+    const fixture = startManagedPolicyFixture({ home, workspace, options: fixtureOptions })
     fixtureRef = fixture
     const scenarios = build({
       base: fixture.serverBase,
@@ -1506,13 +1521,11 @@ async function runChatScenarios(
     loggedIn = true
     clearPolicyCache(home)
     const sessionEnv: Record<string, string> =
-      session === "apply-patch"
-        ? { KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` }
-        : session === "code-mode"
-          ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
-          : session === "custom-tools"
-            ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
-            : {}
+      session === "code-mode"
+        ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
+        : session === "custom-tools"
+          ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
+          : {}
     const launched = launch(runtime, {
       workspace,
       userData,
@@ -2239,6 +2252,1604 @@ export async function runSelection(selection: Selection, runtime: Runtime): Prom
   }
 }
 
+type HistoryProbeMessage = {
+  type: string
+  at: number
+  org?: string | null
+  local?: boolean
+  blocked?: boolean
+  source?: string
+  sessionID?: string
+  status?: string
+  target?: string
+  expiresAt?: number
+}
+
+type HistoryProbe = {
+  marks: Array<{ label: string; at: number }>
+  messages: HistoryProbeMessage[]
+  shows: Array<{ text: string; phase: string; at: number }>
+  profileOrg: string | null | undefined
+}
+
+const historySessions = {
+  org: "ses_orgHistory0001",
+  personal: "ses_personalHistory0001",
+  denied: "ses_secondOrgHistory0001",
+} as const
+
+const historyCost = { org: 42.5, personal: 7.25, denied: 99 } as const
+
+const historyTokens = {
+  org: { input: 2_000_000, output: 1_500_000, reasoning: 0, cache: { read: 1_000, write: 200 } },
+  personal: { input: 12_000, output: 8_000, reasoning: 0, cache: { read: 500, write: 100 } },
+  denied: { input: 100, output: 50, reasoning: 0, cache: { read: 10, write: 5 } },
+} as const
+
+const historyText = {
+  org: "Organization history answer.",
+  personal: "Personal history answer.",
+  denied: "Second org history answer.",
+} as const
+
+function cloudHistorySessions(): CloudSessionFixture[] {
+  return [
+    {
+      id: historySessions.org,
+      organization: organizationID,
+      title: "Organization history",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+      messages: [
+        { id: "msg_org_user", role: "user", text: "Summarize organization history." },
+        {
+          id: "msg_org_assistant",
+          role: "assistant",
+          parentID: "msg_org_user",
+          text: historyText.org,
+          cost: historyCost.org,
+          tokens: { ...historyTokens.org },
+        },
+      ],
+    },
+    {
+      id: historySessions.personal,
+      organization: null,
+      title: "Personal history",
+      updatedAt: "2026-12-03T00:00:00.000Z",
+      messages: [
+        { id: "msg_personal_user", role: "user", text: "Summarize personal history." },
+        {
+          id: "msg_personal_assistant",
+          role: "assistant",
+          parentID: "msg_personal_user",
+          text: historyText.personal,
+          cost: historyCost.personal,
+          tokens: { ...historyTokens.personal },
+        },
+      ],
+    },
+    {
+      id: historySessions.denied,
+      organization: secondOrganizationID,
+      title: "Second org history",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      messages: [
+        { id: "msg_denied_user", role: "user", text: "Summarize second org history." },
+        {
+          id: "msg_denied_assistant",
+          role: "assistant",
+          parentID: "msg_denied_user",
+          text: historyText.denied,
+          cost: historyCost.denied,
+          tokens: { ...historyTokens.denied },
+        },
+      ],
+    },
+  ]
+}
+
+function documentPolicy(hide?: boolean, maxAgeSeconds = 300): PolicyMode {
+  return hide
+    ? { kind: "document", configuration: { hide_session_dollar_values: true }, maxAgeSeconds }
+    : { kind: "document", maxAgeSeconds }
+}
+
+async function headerCost(target: ChatTarget) {
+  return await bounded(
+    target.body.evaluate((element) => element.querySelector('[data-slot="task-header-stats"]')?.textContent ?? ""),
+    1_200,
+    "",
+  )
+}
+
+async function taskTokens(target: ChatTarget) {
+  return await bounded(
+    target.body
+      .locator(".task-header-tokens")
+      .first()
+      .innerText()
+      .catch(() => ""),
+    1_200,
+    "",
+  )
+}
+
+async function waitForHeader(target: ChatTarget, accept: (text: string) => boolean, timeout: number, label: string) {
+  const deadline = Date.now() + timeout
+  let latest = ""
+  while (Date.now() < deadline) {
+    latest = await headerCost(target)
+    if (accept(latest)) return latest
+    await Bun.sleep(150)
+  }
+  const text = await bodyText(target.body)
+  throw new Error(`Timed out waiting for ${label} (${latest}); body:\n${text.slice(-1800)}`)
+}
+
+async function waitForTokens(target: ChatTarget, patterns: RegExp[], timeout: number, label: string) {
+  const deadline = Date.now() + timeout
+  let latest = ""
+  while (Date.now() < deadline) {
+    latest = await taskTokens(target)
+    if (patterns.every((pattern) => pattern.test(latest))) return latest
+    await Bun.sleep(150)
+  }
+  throw new Error(`Timed out waiting for tokens ${patterns.join(", ")} in ${label}; latest: ${latest}`)
+}
+
+async function hoverCostTooltip(target: ChatTarget) {
+  const cost = target.body.locator('[data-slot="task-header-stats"] span').filter({ hasText: /\$/ }).first()
+  await cost.waitFor({ state: "visible", timeout: 8_000 })
+  await cost.hover({ force: true, timeout: 5_000 })
+  const deadline = Date.now() + 10_000
+  let text = ""
+  while (Date.now() < deadline) {
+    text = await bodyText(target.body)
+    if (/Session cost/i.test(text)) return text
+    await Bun.sleep(200)
+  }
+  throw new Error(`Cost tooltip did not render; body:\n${text.slice(-1200)}`)
+}
+
+async function paletteCommand(page: Page, label: string) {
+  await page
+    .locator(".monaco-workbench .part.statusbar")
+    .first()
+    .click({ position: { x: 4, y: 4 }, timeout: 3_000 })
+    .catch(() => undefined)
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+P" : "Control+Shift+P")
+  const input = page.locator(".quick-input-widget input").first()
+  await input.waitFor({ state: "visible", timeout: 5_000 })
+  const prefix = await input.inputValue().catch(() => ">")
+  if (!prefix.startsWith(">")) await page.keyboard.type(">")
+  await input.pressSequentially(label, { delay: 10 })
+  await Bun.sleep(500)
+  await page.keyboard.press("Enter")
+  await Bun.sleep(900)
+}
+
+async function openHistoryPanel(page: Page, target: ChatTarget, mode: "sidebar" | "tab" = "sidebar") {
+  if (
+    await target.body
+      .locator("#history-tab-cloud")
+      .isVisible()
+      .catch(() => false)
+  )
+    return
+  if (mode === "tab") await paletteCommand(page, "Kilo Code: History")
+  else await openCommand(page, "History")
+  await target.body.locator("#history-tab-cloud").waitFor({ state: "visible", timeout: 15_000 })
+}
+
+async function openCloudTab(page: Page, target: ChatTarget, mode: "sidebar" | "tab" = "sidebar") {
+  await openHistoryPanel(page, target, mode)
+  await target.body.locator("#history-tab-cloud").click()
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const selected = await target.body
+      .locator("#history-tab-cloud")
+      .getAttribute("aria-selected")
+      .catch(() => "false")
+    if (selected === "true") return
+    await Bun.sleep(100)
+  }
+  throw new Error("Cloud history tab did not become selected")
+}
+
+async function waitCloudList(target: ChatTarget, fixture: ManagedPolicyFixture, organization: string | null) {
+  const expected = organization?.toLowerCase() ?? null
+  const deadline = Date.now() + 15_000
+  let latest = ""
+  while (Date.now() < deadline) {
+    const calls = fixture.cloudCalls().filter((call) => call.procedure === "cliSessionsV2.list")
+    const last = calls.at(-1)
+    if (last && (last.organization ?? null) === expected && last.status !== 200) {
+      throw new Error(`Cloud session list request failed for ${expected ?? "personal"}: HTTP ${last.status}`)
+    }
+    const text = await bounded(
+      target.body
+        .locator("#history-panel-cloud")
+        .innerText()
+        .catch(() => ""),
+      800,
+      "",
+    )
+    latest = text
+    if (
+      /Cloud sessions are temporarily unavailable|Sign in to Kilo|Authorize the selected organization|Update Kilo to a version that supports cloud sessions|does not have permission to view these cloud sessions|Kilo returned invalid cloud session data|These cloud sessions are no longer available/i.test(
+        text,
+      )
+    ) {
+      throw new Error(`Cloud session list failed for ${expected ?? "personal"}: ${text.slice(0, 300)}`)
+    }
+    if (
+      last &&
+      (last.organization ?? null) === expected &&
+      last.status === 200 &&
+      text.trim().length > 0 &&
+      !/Loading/i.test(text)
+    ) {
+      return text
+    }
+    await Bun.sleep(150)
+  }
+  throw new Error(
+    `Timed out waiting for cloud session list for ${expected ?? "personal"}; latest=${JSON.stringify(latest.slice(0, 300))}`,
+  )
+}
+
+async function openCloudList(
+  page: Page,
+  target: ChatTarget,
+  fixture: ManagedPolicyFixture,
+  organization: string | null,
+  mode: "sidebar" | "tab" = "sidebar",
+) {
+  await openCloudTab(page, target, mode)
+  return await waitCloudList(target, fixture, organization)
+}
+
+async function selectCloudHistory(
+  page: Page,
+  target: ChatTarget,
+  fixture: ManagedPolicyFixture,
+  organization: string | null,
+  id: string,
+  marker: string,
+  mode: "sidebar" | "tab" = "sidebar",
+) {
+  await openCloudList(page, target, fixture, organization, mode)
+  const item = target.body.locator(`[data-slot="list-item"][data-key="${id}"]`).first()
+  await item.waitFor({ state: "visible", timeout: 20_000 })
+  const row = await item.innerText()
+  await item.click()
+  await waitForValue(
+    () => bodyText(target.body),
+    (text) => text.includes(marker),
+    20_000,
+    `cloud preview ${id}`,
+  )
+  await target.body.locator(".task-header-tokens").first().waitFor({ state: "visible", timeout: 10_000 })
+  return row
+}
+
+async function cloudListHas(
+  page: Page,
+  target: ChatTarget,
+  fixture: ManagedPolicyFixture,
+  organization: string | null,
+  id: string,
+  mode: "sidebar" | "tab" = "sidebar",
+) {
+  await openCloudList(page, target, fixture, organization, mode)
+  const item = target.body.locator(`[data-slot="list-item"][data-key="${id}"]`).first()
+  return await item.isVisible().catch(() => false)
+}
+
+async function installHistoryProbe(target: ChatTarget) {
+  await target.body.evaluate((root) => {
+    const host = window as unknown as {
+      __kiloHistoryProbe?: HistoryProbe & {
+        phase?: string
+        observer?: MutationObserver
+        listener?: (event: MessageEvent) => void
+        timers?: Array<ReturnType<typeof setTimeout>>
+      }
+    }
+    const prior = host.__kiloHistoryProbe
+    prior?.observer?.disconnect()
+    if (prior?.listener) window.removeEventListener("message", prior.listener)
+    for (const timer of prior?.timers ?? []) clearTimeout(timer)
+    const probe = {
+      marks: [],
+      messages: [],
+      shows: [],
+      profileOrg: undefined,
+      phase: "idle",
+      observer: undefined,
+      listener: undefined,
+      timers: [],
+    } as unknown as HistoryProbe & {
+      phase?: string
+      observer?: MutationObserver
+      listener?: (event: MessageEvent) => void
+      timers?: Array<ReturnType<typeof setTimeout>>
+    }
+    host.__kiloHistoryProbe = probe
+    const stats = () => root.querySelector('[data-slot="task-header-stats"]')?.textContent ?? ""
+    const record = (phase: string) => {
+      const text = stats()
+      if (/\$\s?\d/.test(text)) probe.shows.push({ text, phase, at: performance.now() })
+    }
+    const recordPending = () => {
+      if (probe.phase !== "pending") return
+      record("pending")
+    }
+    const recordHidden = () => {
+      if (probe.phase !== "hidden") return
+      record("hidden")
+    }
+    const schedule = (callback: () => void, delay: number) => {
+      const timer = setTimeout(callback, delay)
+      probe.timers?.push(timer)
+    }
+    const listener = (event: MessageEvent) => {
+      const data = event.data as {
+        type?: string
+        data?: {
+          currentOrgId?: string | null
+          current_org_id?: string | null
+          status?: string
+          expiresAt?: number
+        }
+        local?: boolean
+        blocked?: boolean
+        source?: string
+        sessionID?: string
+        currentOrgId?: string | null
+        current_org_id?: string | null
+      }
+      if (!data || typeof data !== "object" || !data.type) return
+      if (data.type === "profileData") {
+        const payload = data.data
+        const org =
+          payload && typeof payload === "object"
+            ? (payload.currentOrgId ?? payload.current_org_id ?? null)
+            : (data.currentOrgId ?? data.current_org_id ?? null)
+        probe.profileOrg = org
+        probe.messages.push({ type: data.type, at: performance.now(), org })
+        return
+      }
+      if (data.type === "sessionDollarsInvalidated") {
+        probe.phase = "pending"
+        probe.messages.push({
+          type: data.type,
+          at: performance.now(),
+          local: Boolean(data.local),
+          blocked: Boolean(data.blocked),
+        })
+        schedule(recordPending, 0)
+        schedule(recordPending, 120)
+        return
+      }
+      if (data.type === "sessionDollarsLoaded") {
+        const status = data.data?.status
+        const next = status === "visible" ? "granted" : "hidden"
+        if (next === "hidden") recordPending()
+        probe.phase = next
+        probe.messages.push({
+          type: data.type,
+          at: performance.now(),
+          source: data.source,
+          sessionID: data.sessionID,
+          status,
+          target: data.source && data.sessionID ? `${data.source}:${data.sessionID}` : undefined,
+          expiresAt:
+            typeof data.data?.expiresAt === "number" && Number.isFinite(data.data.expiresAt)
+              ? data.data.expiresAt
+              : undefined,
+        })
+        if (next === "hidden") {
+          schedule(recordHidden, 0)
+          schedule(recordHidden, 120)
+        }
+      }
+    }
+    window.addEventListener("message", listener)
+    probe.listener = listener
+    const observer = new MutationObserver(() => {
+      recordPending()
+      recordHidden()
+    })
+    observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true })
+    probe.observer = observer
+  })
+}
+
+async function probeMark(target: ChatTarget, label: string) {
+  await target.body.evaluate((_root, value) => {
+    const host = window as unknown as {
+      __kiloHistoryProbe?: { marks: Array<{ label: string; at: number }>; phase?: string }
+    }
+    const probe = host.__kiloHistoryProbe
+    if (!probe) return
+    probe.marks.push({ label: value, at: performance.now() })
+  }, label)
+}
+
+async function readHistoryProbe(target: ChatTarget): Promise<HistoryProbe> {
+  return await target.body.evaluate(() => {
+    const host = window as unknown as {
+      __kiloHistoryProbe?: {
+        marks: Array<{ label: string; at: number }>
+        messages: HistoryProbeMessage[]
+        shows: Array<{ text: string; phase: string; at: number }>
+        profileOrg: string | null | undefined
+      }
+    }
+    const probe = host.__kiloHistoryProbe
+    if (!probe) return { marks: [], messages: [], shows: [], profileOrg: undefined }
+    return {
+      marks: [...probe.marks],
+      messages: [...probe.messages],
+      shows: [...probe.shows],
+      profileOrg: probe.profileOrg,
+    }
+  })
+}
+
+async function awaitInvalidation(target: ChatTarget, timeout = 12_000) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    const probe = await readHistoryProbe(target)
+    const mark = probe.marks.at(-1)?.at
+    if (
+      mark !== undefined &&
+      probe.messages.some((entry) => entry.at >= mark && entry.type === "sessionDollarsInvalidated")
+    ) {
+      return probe
+    }
+    await Bun.sleep(150)
+  }
+  throw new Error("No sessionDollarsInvalidated message observed after probe mark")
+}
+
+async function waitForDollarDecision(
+  target: ChatTarget,
+  options: {
+    since?: number
+    source?: string
+    sessionID?: string
+    status?: string
+    requireInvalidation?: boolean
+    timeout?: number
+  } = {},
+) {
+  const deadline = Date.now() + (options.timeout ?? 15_000)
+  while (Date.now() < deadline) {
+    const probe = await readHistoryProbe(target)
+    const mark = options.since ?? probe.marks.at(-1)?.at ?? 0
+    const invalidatedAt =
+      options.requireInvalidation === false
+        ? mark
+        : probe.messages.find((entry) => entry.type === "sessionDollarsInvalidated" && entry.at >= mark)?.at
+    if (invalidatedAt === undefined) {
+      await Bun.sleep(150)
+      continue
+    }
+    const match = probe.messages
+      .filter(
+        (entry) =>
+          entry.type === "sessionDollarsLoaded" &&
+          entry.at >= invalidatedAt &&
+          (!options.source || entry.source === options.source) &&
+          (!options.sessionID || entry.sessionID === options.sessionID) &&
+          (!options.status || entry.status === options.status),
+      )
+      .at(-1)
+    if (match) return { probe, loaded: match }
+    await Bun.sleep(150)
+  }
+  const probe = await readHistoryProbe(target)
+  const latest = probe.messages
+    .filter((entry) => entry.at >= (options.since ?? 0))
+    .map((entry) => `${entry.type}:${entry.source ?? ""}:${entry.sessionID ?? ""}=${entry.status ?? ""}`)
+  throw new Error(
+    `Timed out waiting for dollar decision ${options.status ?? "any"} (${options.source ?? "any"}/${options.sessionID ?? "any"}); messages=${JSON.stringify(latest.slice(-8))}`,
+  )
+}
+
+async function findCorePids(home: string) {
+  const markers = [`HOME=${home}`]
+  const matches = (argv: string[], env: string[]) => {
+    const base = argv.at(0)?.split(/[\\/]/).at(-1) ?? ""
+    if (!/^kilo(?:\.exe)?$/i.test(base)) return false
+    if (!argv.slice(1).includes("serve")) return false
+    return markers.some((marker) => env.includes(marker))
+  }
+  if (process.platform === "linux") {
+    const pids: number[] = []
+    for (const entry of readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry)) continue
+      try {
+        const cmd = readFileSync(`/proc/${entry}/cmdline`, "utf8").split("\0").filter(Boolean)
+        if (!cmd.length) continue
+        const env = readFileSync(`/proc/${entry}/environ`, "utf8").split("\0").filter(Boolean)
+        if (matches(cmd, env)) pids.push(Number(entry))
+      } catch {
+        continue
+      }
+    }
+    return pids
+  }
+  if (process.platform === "darwin") {
+    const ps = await command("ps", ["-E", "-ww", "-axo", "pid=,command="], { allowFailure: true })
+    if (ps.exit !== 0) return []
+    return ps.stdout.split("\n").flatMap((line) => {
+      const trimmed = line.trim()
+      const space = trimmed.indexOf(" ")
+      if (space < 1) return []
+      const pid = Number(trimmed.slice(0, space))
+      if (!Number.isFinite(pid)) return []
+      const tokens = trimmed
+        .slice(space + 1)
+        .split(/\s+/)
+        .filter(Boolean)
+      const envStart = tokens.findIndex((token) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(token))
+      if (envStart < 1) return []
+      const argv = tokens.slice(0, envStart)
+      const env = tokens.slice(envStart)
+      return matches(argv, env) ? [pid] : []
+    })
+  }
+  return []
+}
+
+function staleFlash(probe: HistoryProbe, since: number, label: string, requireInvalidation: boolean) {
+  const messages = probe.messages.filter((entry) => entry.at >= since)
+  const invalidated = messages.find((entry) => entry.type === "sessionDollarsInvalidated")
+  const shows = probe.shows.filter((entry) => entry.at >= since)
+  if (requireInvalidation && !invalidated) {
+    throw new Error(`No sessionDollarsInvalidated message observed for ${label}; messages: ${JSON.stringify(messages)}`)
+  }
+  if (shows.length) {
+    throw new Error(`Stale dollar amount rendered during ${label}: ${JSON.stringify(shows)}`)
+  }
+  const loaded = messages
+    .filter((entry) => entry.type === "sessionDollarsLoaded")
+    .map((entry) => `${entry.source ?? ""}:${entry.sessionID ?? ""}=${entry.status ?? ""}`)
+  return { invalidated: Boolean(invalidated), loaded, messages }
+}
+
+async function waitForProfileOrg(target: ChatTarget, org: string | null, timeout: number, label: string) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    const probe = await readHistoryProbe(target)
+    if (probe.profileOrg !== undefined && (probe.profileOrg?.toLowerCase() ?? null) === (org?.toLowerCase() ?? null)) {
+      return probe
+    }
+    await Bun.sleep(150)
+  }
+  throw new Error(`Timed out waiting for profile organization ${org ?? "personal"} (${label})`)
+}
+
+async function findProfileFrame(browser: Browser, timeout = 15_000) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    for (const frame of frames(browser)) {
+      const text = await bounded(
+        frame
+          .locator("body")
+          .innerText()
+          .catch(() => ""),
+        600,
+        "",
+      )
+      if (!/Organization policy|ORGANIZATION POLICY|Personal Account/i.test(text)) continue
+      const trigger = frame.locator('[aria-label="Organization policy"]').first()
+      if (
+        await bounded(
+          trigger.isVisible().catch(() => false),
+          600,
+          false,
+        )
+      ) {
+        return { frame, trigger, body: frame.locator("body") }
+      }
+    }
+    await Bun.sleep(200)
+  }
+  throw new Error("Profile organization selector did not render")
+}
+
+async function switchOrganization(
+  page: Page,
+  browser: Browser,
+  fixture: ManagedPolicyFixture,
+  target: ChatTarget,
+  name: string,
+  expectedOrg: string | null,
+) {
+  await openCommand(page, "Profile")
+  const profile = await findProfileFrame(browser)
+  const browserLog = fixture.env.KILO_FAKE_BROWSER_LOG
+  rmSync(browserLog, { force: true })
+  await profile.trigger.click({ timeout: 5_000 })
+  const option = profile.frame
+    .locator('[role="option"], [data-slot="select-select-item"]')
+    .filter({ hasText: name })
+    .first()
+  await option.waitFor({ state: "visible", timeout: 10_000 })
+  await option.click({ timeout: 5_000 })
+  const deadline = Date.now() + 30_000
+  let authorized = false
+  while (Date.now() < deadline) {
+    const probe = await readHistoryProbe(target)
+    if (
+      probe.profileOrg !== undefined &&
+      (probe.profileOrg?.toLowerCase() ?? null) === (expectedOrg?.toLowerCase() ?? null)
+    ) {
+      await Bun.sleep(400)
+      const text = await bounded(
+        profile.body.innerText().catch(() => ""),
+        1_000,
+        "",
+      )
+      if (/Could not confirm|not approved|Browser approval expired|Too many organization/i.test(text)) {
+        throw new Error(`Organization switch to ${name} failed: ${text.slice(0, 1200)}`)
+      }
+      return text
+    }
+    if (!authorized && existsSync(browserLog)) {
+      const url = readFileSync(browserLog, "utf8").trim()
+      if (url) {
+        authorized = true
+        const callback = fixture.authorizeBrowser(url, "approve")
+        const response = await fetch(callback)
+        if (!response.ok) throw new Error(`Organization callback returned HTTP ${response.status}`)
+      }
+    }
+    await Bun.sleep(200)
+  }
+  const text = await bounded(
+    profile.body.innerText().catch(() => ""),
+    1_000,
+    "",
+  )
+  throw new Error(`Timed out switching organization to ${name}; profile:\n${text.slice(0, 1500)}`)
+}
+
+async function dismissToasts(body: Locator) {
+  const buttons = body.locator('[data-slot="toast-close-button"]')
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const count = await bounded(
+      buttons.count().catch(() => 0),
+      300,
+      0,
+    )
+    if (count === 0) return
+    const button = buttons.first()
+    if (
+      !(await bounded(
+        button.isVisible().catch(() => false),
+        300,
+        false,
+      ))
+    ) {
+      return
+    }
+    await button.click({ timeout: 500 }).catch(() => undefined)
+    await Bun.sleep(100)
+  }
+}
+
+async function clearTargetToasts(target: ChatTarget) {
+  await dismissToasts(target.body)
+  await Bun.sleep(250)
+}
+
+async function deniedCloudImport(page: Page, target: ChatTarget, fixture: ManagedPolicyFixture, id: string) {
+  await openCloudTab(page, target)
+  await clearTargetToasts(target)
+  const before = fixture.cloudCalls().length
+  const button = target.body.locator(".history-import-btn").first()
+  await button.waitFor({ state: "visible", timeout: 10_000 })
+  await button.click()
+  const input = target.body.locator('[data-component="dialog"] input, [role="dialog"] input').first()
+  await input.waitFor({ state: "visible", timeout: 10_000 })
+  await input.fill(id)
+  await input.press("Enter")
+  const toast = target.body
+    .locator('[data-component="toast"]')
+    .filter({ hasText: /Failed to import cloud session|does not have permission/i })
+    .first()
+  await toast.waitFor({ state: "visible", timeout: 15_000 })
+  const calls = fixture.cloudCalls().slice(before)
+  if (!calls.some((call) => call.procedure === "cliSessionsV2.getSessionMessages" && call.sessionID === id)) {
+    throw new Error(
+      `Denied Cloud import ${id} did not issue a new scoped getSessionMessages request: ${JSON.stringify(calls)}`,
+    )
+  }
+  return {
+    text: await bounded(
+      toast.innerText().catch(() => ""),
+      1_200,
+      "",
+    ),
+    calls,
+  }
+}
+
+async function openUsageDetail(target: ChatTarget) {
+  const trigger = target.body.locator(".task-header-usage-trigger").first()
+  await trigger.waitFor({ state: "visible", timeout: 10_000 })
+  const detail = target.body.locator(".task-header-usage-detail").first()
+  if (
+    !(await bounded(
+      detail.isVisible().catch(() => false),
+      500,
+      false,
+    ))
+  ) {
+    await trigger.click()
+  }
+  await detail.waitFor({ state: "visible", timeout: 8_000 })
+  return detail
+}
+
+async function exportWarning(page: Page, target: ChatTarget, timeout = 5_000) {
+  const logs: string[] = []
+  const listener = (message: { text(): string }) => logs.push(message.text())
+  page.on("console", listener)
+  try {
+    await target.prompt.fill("")
+    await target.prompt.pressSequentially("/export")
+    await target.prompt.press("Enter")
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
+      if (logs.some((line) => /Cannot export cloud session transcript/i.test(line))) break
+      await Bun.sleep(100)
+    }
+    return logs
+  } finally {
+    page.off("console", listener)
+  }
+}
+
+async function runCloudHistoryScenario(scenario: CloudHistoryScenario, runtime: Runtime): Promise<CaseResult> {
+  const log = join(runtime.artifactDir, `${scenario.id}.log`)
+  const shots: string[] = []
+  const observed: string[] = []
+  let root: string | undefined
+  let home = ""
+  let workspace = ""
+  let userData = ""
+  let fixtureRef: ManagedPolicyFixture | undefined
+  let editor: Bun.Subprocess | undefined
+  let browser: Browser | undefined
+  let stdoutPromise: Promise<string> | undefined
+  let stderrPromise: Promise<string> | undefined
+  let detach: (() => void) | undefined
+  let page: Page | undefined
+  let loggedIn = false
+
+  const clearToasts = async () => {
+    if (!browser) return
+    for (const frame of frames(browser)) await dismissToasts(frame.locator("body"))
+    await Bun.sleep(250)
+  }
+
+  const shoot = async (suffix: string) => {
+    if (!page) return
+    if (!suffix.includes("denied")) await clearToasts()
+    const name = `${scenario.id}${suffix}.png`
+    const file = join(runtime.artifactDir, name)
+    rmSync(file, { force: true })
+    await page.screenshot({ path: file, fullPage: true, animations: "disabled" }).catch(() => undefined)
+    if (existsSync(file)) shots.push(join(runtime.reportDir, name))
+  }
+
+  const captureFailure = async () => {
+    if (!page) return
+    const name = `${scenario.id}-failed.png`
+    const file = join(runtime.artifactDir, name)
+    rmSync(file, { force: true })
+    await page.screenshot({ path: file, fullPage: true, animations: "disabled" }).catch(() => undefined)
+    if (existsSync(file)) shots.push(join(runtime.reportDir, name))
+  }
+
+  const boot = async () => {
+    const fixture = fixtureRef
+    if (!fixture) throw new SetupError("Managed-policy fixture did not start")
+    const debug = await port()
+    const launched = launch(runtime, { workspace, userData, debug, env: fixture.env })
+    editor = launched.editor
+    stdoutPromise = launched.stdout
+    stderrPromise = launched.stderr
+    detach?.()
+    detach = bindAbort(runtime, launched.editor, () => browser)
+    browser = await connect(debug, { launched, log, signal: runtime.signal })
+    page = await workbench(browser)
+    await openKilo(page)
+    const target = await chat(browser, 60_000)
+    await completeOnboarding(target.body)
+    await waitForConnectedPrompt(target.prompt)
+    return { page, target }
+  }
+
+  const closeEditors = async () => {
+    if (!page) return
+    await paletteCommand(page, "View: Close All Editors")
+  }
+
+  const reboot = async () => {
+    await closeEditors()
+    const oldEditor = editor
+    const oldBrowser = browser
+    editor = undefined
+    browser = undefined
+    detach?.()
+    detach = undefined
+    if (oldEditor) {
+      const exited = await stop(oldEditor, oldBrowser)
+      if (!exited) throw new Error("VS Code editor did not exit during restore")
+    } else if (oldBrowser) {
+      await Promise.race([oldBrowser.close().catch(() => undefined), Bun.sleep(2_000)])
+    }
+    return await boot()
+  }
+
+  try {
+    if (
+      process.platform === "win32" &&
+      (scenario.id === "HIST-01-org-history-visibility" || scenario.id === "HIST-02-org-history-scope-reconnect-expiry")
+    ) {
+      throw new Blocking(
+        "Organization switch and process-control HIST scenarios require the POSIX browser shim and /proc support",
+      )
+    }
+    root = realpathSync(mkdtempSync(join(tmpdir(), `${scenario.id}-`)))
+    home = join(root, "home")
+    workspace = join(root, "workspace")
+    userData = join(root, "user-data")
+    const extensions = join(root, "extensions")
+    for (const path of [
+      home,
+      workspace,
+      userData,
+      extensions,
+      join(userData, "User"),
+      join(home, "config"),
+      join(home, "cache"),
+      join(home, "state"),
+      join(home, "data"),
+    ]) {
+      mkdirSync(path, { recursive: true })
+    }
+    initialize(workspace, root)
+    writeSettings(userData)
+    const fixture = startManagedPolicyFixture({ home, workspace, options: { multiOrganization: true } })
+    fixtureRef = fixture
+    fixture.setCloudSessions(cloudHistorySessions())
+    fixture.setPolicy(documentPolicy(false, 300))
+    await enroll(runtime.cli, fixture, workspace, runtime.signal)
+    if (stopped()) throw new Error("Interrupted")
+    loggedIn = true
+    clearPolicyCache(home)
+    let current = await boot()
+    if (scenario.id === "HIST-01-org-history-visibility") {
+      const target = current.target
+      await waitForModel(target.body)
+      fixture.setScript([
+        {
+          kind: "text",
+          text: "Neutral local control complete.",
+          usage: { input: 2_000_000, output: 1_500_000 },
+        },
+      ])
+      await installHistoryProbe(target)
+      await sendPrompt(target.prompt, target.body, "E2E HIST-01 neutral local control")
+      await waitForText(target.body, /Neutral local control complete\./)
+      await waitForIdle(target.body)
+      await waitForHeader(target, (text) => /\$5,000\.00/.test(text), 20_000, "local neutral dollar amount")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "local neutral tokens")
+      await hoverCostTooltip(target)
+      const localAccessibility = await target.body.evaluate((root) => {
+        const search = root.querySelector('[data-slot="task-header-stats"] button[aria-label]')
+        const stat = root.querySelector('[data-slot="task-header-stats"]')
+        return {
+          buttons: [...root.querySelectorAll('[data-slot="task-header-stats"] button')].map((button) => ({
+            label: button.getAttribute("aria-label"),
+            pressed: button.getAttribute("aria-pressed"),
+          })),
+          hasStats: Boolean(stat),
+          searchLabel: search?.getAttribute("aria-label") ?? null,
+        }
+      })
+      observed.push(
+        `local neutral control: $5,000.00, tokens visible, tooltip Session cost, accessibility=${JSON.stringify(localAccessibility)}`,
+      )
+      const localDetail = await openUsageDetail(target)
+      const localDetailText = await waitForValue(
+        async () =>
+          await bounded(
+            localDetail.innerText().catch(() => ""),
+            800,
+            "",
+          ),
+        (text) => /\$5,000/.test(text) && /In 2,000,000/.test(text),
+        8_000,
+        "local usage summary cost and tokens",
+      )
+      observed.push(`local usage summary expanded: ${localDetailText.replace(/\s+/g, " ").slice(0, 160)}`)
+      await shoot("-local-neutral")
+
+      await openCloudList(current.page, target, fixture, organizationID)
+      const tabs = await target.body.evaluate((root) => {
+        const tablist = root.querySelector('[role="tablist"]')
+        const tab = root.querySelector("#history-tab-cloud")
+        return {
+          listLabel: tablist?.getAttribute("aria-label") ?? null,
+          selected: tab?.getAttribute("aria-selected") ?? null,
+          status: root.querySelector('[role="status"][aria-live="polite"]') !== null,
+          search: root.querySelector("input[placeholder]")?.getAttribute("placeholder") ?? null,
+        }
+      })
+      observed.push(`cloud tab accessibility=${JSON.stringify(tabs)}`)
+      const row = await selectCloudHistory(
+        current.page,
+        target,
+        fixture,
+        organizationID,
+        historySessions.org,
+        historyText.org,
+      )
+      observed.push(`cloud history row=${JSON.stringify(row)}`)
+      await waitForHeader(target, (text) => /\$42\.50/.test(text), 20_000, "permitted organization history amount")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/, /cache 1\.0K/], 10_000, "organization history tokens")
+      await hoverCostTooltip(target)
+      observed.push("organization history permitted: $42.50 and tokens visible with Session cost tooltip")
+      await shoot("-org-permitted")
+
+      const logs = await exportWarning(current.page, target)
+      const refused = logs.some((line) => /Cannot export cloud session transcript/i.test(line))
+      if (!refused) {
+        throw new Error(`Cloud transcript export was not refused; console=${JSON.stringify(logs.slice(0, 8))}`)
+      }
+      observed.push(`cloud export refused with warning; console=${JSON.stringify(logs.slice(0, 5))}`)
+
+      const orgExports = () => fixture.cloudExports().filter((entry) => entry.sessionID === historySessions.org)
+      const rawBefore = orgExports()
+        .map((entry) => JSON.stringify(entry.payload))
+        .at(-1)
+      if (!rawBefore) throw new Error("Cloud export was not served for the organization history preview")
+
+      await probeMark(target, "policy-restricted")
+      const exportCountBefore = orgExports().length
+      const restrictedRevision = fixture.setPolicy(documentPolicy(true, 300))
+      await reloadPolicy(target, fixture, restrictedRevision)
+      const restrictedInvalidation = await awaitInvalidation(target)
+      const restrictedMark = restrictedInvalidation.marks.at(-1)?.at ?? 0
+      const restrictedDecision = await waitForDollarDecision(target, {
+        since: restrictedMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "restricted",
+        timeout: 20_000,
+      })
+      await waitForValue(
+        () => orgExports().length,
+        (count) => count > exportCountBefore,
+        20_000,
+        "fresh restricted organization preview export",
+      )
+      await waitForHeader(target, (text) => !/\$\s?\d/.test(text), 25_000, "restricted organization amount hidden")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "restricted organization tokens")
+      if (/\$\s?\d/.test(await headerCost(target)))
+        throw new Error("Restricted organization policy rendered a dollar amount")
+      const restrictedProbe = await readHistoryProbe(target)
+      const guard = staleFlash(restrictedProbe, restrictedMark, "restricted policy change", true)
+      observed.push(
+        `restricted counterpart: decision=${restrictedDecision.loaded.status}, freshPreviewExports=${orgExports().length - exportCountBefore}, amount hidden, tokens visible, invalidated=${guard.invalidated}, loaded=${JSON.stringify(guard.loaded)}, staleFlash=false, policyRevision=${restrictedRevision}`,
+      )
+      if (!orgExports().every((entry) => JSON.stringify(entry.payload) === rawBefore)) {
+        throw new Error("Raw cloud export changed across the restricted policy")
+      }
+      observed.push("raw cloud export cost/tokens unchanged across restricted policy")
+      await shoot("-org-restricted")
+
+      await probeMark(target, "policy-neutral-restore")
+      const restoreRevision = fixture.setPolicy(documentPolicy(false, 300))
+      await reloadPolicy(target, fixture, restoreRevision)
+      const restoreInvalidation = await awaitInvalidation(target)
+      const restoreMark = restoreInvalidation.marks.at(-1)?.at ?? 0
+      const restoreDecision = await waitForDollarDecision(target, {
+        since: restoreMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "visible",
+        timeout: 20_000,
+      })
+      await waitForHeader(target, (text) => /\$42\.50/.test(text), 25_000, "restored neutral organization amount")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "restored neutral organization tokens")
+      if (!orgExports().every((entry) => JSON.stringify(entry.payload) === rawBefore)) {
+        throw new Error("Raw cloud export changed across neutral policy restore")
+      }
+      observed.push(
+        `neutral policy restore: decision=${restoreDecision.loaded.status}, identical $42.50 restored and raw export/accounting unchanged`,
+      )
+
+      await probeMark(target, "switch-personal")
+      await switchOrganization(current.page, browser!, fixture, target, "Personal Account", null)
+      await waitForHeader(
+        target,
+        (text) => !/\$\s?\d/.test(text),
+        25_000,
+        "personal selection clears org preview amount",
+      )
+      const switchProbe = await awaitInvalidation(target)
+      const switchMark = switchProbe.marks.at(-1)?.at ?? 0
+      const switchGuard = staleFlash(switchProbe, switchMark, "organization switch to personal", true)
+      const orgListedInPersonal = await cloudListHas(current.page, target, fixture, null, historySessions.org)
+      if (orgListedInPersonal) throw new Error("Organization session remained listed under Personal Account")
+      observed.push(
+        `organization switch to personal: org preview cleared with no stale amount, tokens only on permitted reads, invalidated=${switchGuard.invalidated}, staleFlash=false`,
+      )
+      await selectCloudHistory(current.page, target, fixture, null, historySessions.personal, historyText.personal)
+      await waitForHeader(target, (text) => /\$7\.25/.test(text), 20_000, "personal history amount")
+      await waitForTokens(target, [/Tokens/, /12\.0K/, /8\.0K/], 10_000, "personal history tokens")
+      observed.push("positive personal control: personal cloud history shows $7.25 and tokens")
+      await shoot("-personal-permitted")
+
+      const personalDenied = await deniedCloudImport(current.page, target, fixture, historySessions.org)
+      const personalDeniedCall = personalDenied.calls.find(
+        (call) =>
+          call.procedure === "cliSessionsV2.getSessionMessages" &&
+          call.sessionID === historySessions.org &&
+          call.organization === null &&
+          call.status === 403,
+      )
+      if (
+        !personalDeniedCall ||
+        !/Failed to import cloud session|does not have permission/i.test(personalDenied.text)
+      ) {
+        throw new Error("Direct organization-session import under Personal Account was not explicitly denied")
+      }
+      observed.push(
+        `personal denied direct read: fresh import refused with status=${personalDeniedCall.status} under personal scope and fresh permission toast`,
+      )
+
+      await probeMark(target, "switch-org-return")
+      await switchOrganization(current.page, browser!, fixture, target, "Managed Policy E2E", organizationID)
+      const returnProbe = await awaitInvalidation(target)
+      const returnMark = returnProbe.marks.at(-1)?.at ?? 0
+      staleFlash(returnProbe, returnMark, "organization switch back", true)
+      const personalListedInOrg = await cloudListHas(
+        current.page,
+        target,
+        fixture,
+        organizationID,
+        historySessions.personal,
+      )
+      if (!personalListedInOrg) throw new Error("Personal session missing from organization-visible list")
+      const deniedResult = await deniedCloudImport(current.page, target, fixture, historySessions.denied)
+      const deniedMatch = deniedResult.text.match(
+        /Failed to import cloud session|does not have permission to access these cloud sessions/gi,
+      )
+      const deniedCall = deniedResult.calls.find(
+        (call) =>
+          call.sessionID === historySessions.denied &&
+          call.procedure === "cliSessionsV2.getSessionMessages" &&
+          call.organization === organizationID.toLowerCase() &&
+          call.status === 403,
+      )
+      if (!deniedCall) {
+        throw new Error(
+          `Denied cloud read did not hit the scoped tRPC refusal: ${JSON.stringify(deniedResult.calls.slice(-6))}`,
+        )
+      }
+      if (/^\$\s?\d/m.test(await headerCost(target))) throw new Error("Denied import displayed a dollar amount")
+      observed.push(
+        `denied read: fresh import refused with ${JSON.stringify(deniedMatch)}, status=${deniedCall.status}, no dollar amount, historyCall=${JSON.stringify(deniedCall)}`,
+      )
+      await shoot("-denied")
+
+      await selectCloudHistory(current.page, target, fixture, organizationID, historySessions.org, historyText.org)
+      await waitForHeader(target, (text) => /\$42\.50/.test(text), 20_000, "org history permitted after denied attempt")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "org history tokens after denied attempt")
+      observed.push("organization history returns to permitted $42.50 after denied attempt")
+
+      const existingFrames = frames(browser!)
+      await paletteCommand(current.page, "Kilo Code: Open in Tab")
+      const editorTarget = await chat(browser!, 20_000, existingFrames)
+      await completeOnboarding(editorTarget.body)
+      await waitForConnectedPrompt(editorTarget.prompt)
+      await paletteCommand(current.page, "Kilo Code: History")
+      await editorTarget.body.locator("#history-tab-cloud").waitFor({ state: "visible", timeout: 15_000 })
+      await selectCloudHistory(
+        current.page,
+        editorTarget,
+        fixture,
+        organizationID,
+        historySessions.org,
+        historyText.org,
+        "tab",
+      )
+      await waitForHeader(editorTarget, (text) => /\$42\.50/.test(text), 20_000, "editor permitted organization amount")
+      await waitForTokens(editorTarget, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "editor organization tokens")
+      await installHistoryProbe(editorTarget)
+      observed.push("editor tab permitted organization history: $42.50 and tokens visible")
+      await shoot("-editor-permitted")
+
+      await probeMark(target, "editor-policy-restricted")
+      await probeMark(editorTarget, "editor-policy-restricted")
+      const editorRestricted = fixture.setPolicy(documentPolicy(true, 300))
+      await reloadPolicy(target, fixture, editorRestricted)
+      await waitForHeader(
+        target,
+        (text) => !/\$\s?\d/.test(text),
+        25_000,
+        "sidebar restricted amount hidden with editor",
+      )
+      await waitForHeader(editorTarget, (text) => !/\$\s?\d/.test(text), 25_000, "editor restricted amount hidden")
+      await waitForTokens(editorTarget, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "editor restricted tokens")
+      const sidebarProbe = await awaitInvalidation(target)
+      const sidebarMark = sidebarProbe.marks.at(-1)?.at ?? 0
+      const sidebarDecision = await waitForDollarDecision(target, {
+        since: sidebarMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "restricted",
+        timeout: 20_000,
+      })
+      const sidebarGuard = staleFlash(await readHistoryProbe(target), sidebarMark, "sidebar editor restricted", true)
+      const editorProbe = await awaitInvalidation(editorTarget)
+      const editorMark = editorProbe.marks.at(-1)?.at ?? 0
+      const editorDecision = await waitForDollarDecision(editorTarget, {
+        since: editorMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "restricted",
+        timeout: 20_000,
+      })
+      const editorGuard = staleFlash(await readHistoryProbe(editorTarget), editorMark, "editor restricted policy", true)
+      observed.push(
+        `editor restricted policy: sidebar decision=${sidebarDecision.loaded.status}, editor decision=${editorDecision.loaded.status}, amount hidden in both, tokens visible, sidebar invalidated=${sidebarGuard.invalidated}, editor invalidated=${editorGuard.invalidated}, staleFlash=false`,
+      )
+      await shoot("-editor-restricted")
+
+      await probeMark(target, "editor-policy-neutral")
+      await probeMark(editorTarget, "editor-policy-neutral")
+      const editorNeutral = fixture.setPolicy(documentPolicy(false, 300))
+      await reloadPolicy(target, fixture, editorNeutral)
+      const sidebarNeutralInvalidation = await awaitInvalidation(target)
+      const sidebarNeutralMark = sidebarNeutralInvalidation.marks.at(-1)?.at ?? 0
+      await waitForDollarDecision(target, {
+        since: sidebarNeutralMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "visible",
+        timeout: 20_000,
+      })
+      const editorNeutralInvalidation = await awaitInvalidation(editorTarget)
+      const editorNeutralMark = editorNeutralInvalidation.marks.at(-1)?.at ?? 0
+      await waitForDollarDecision(editorTarget, {
+        since: editorNeutralMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "visible",
+        timeout: 20_000,
+      })
+      await waitForHeader(editorTarget, (text) => /\$42\.50/.test(text), 25_000, "editor neutral amount restored")
+      await waitForHeader(
+        target,
+        (text) => /\$42\.50/.test(text),
+        25_000,
+        "sidebar neutral amount restored with editor",
+      )
+      observed.push("editor neutral restore: identical $42.50 restored in sidebar and editor (accounting unchanged)")
+    } else if (scenario.id === "HIST-02-org-history-scope-reconnect-expiry") {
+      const target = current.target
+      await installHistoryProbe(target)
+      await selectCloudHistory(current.page, target, fixture, organizationID, historySessions.org, historyText.org)
+      await waitForHeader(target, (text) => /\$42\.50/.test(text), 20_000, "initial organization history amount")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "initial organization history tokens")
+
+      await probeMark(target, "switch-second-org")
+      await switchOrganization(
+        current.page,
+        browser!,
+        fixture,
+        target,
+        "Managed Policy Second Org",
+        secondOrganizationID,
+      )
+      await waitForHeader(target, (text) => !/\$\s?\d/.test(text), 25_000, "second org clears first org preview amount")
+      const orgProbe = await awaitInvalidation(target)
+      const orgMark = orgProbe.marks.at(-1)?.at ?? 0
+      const orgGuard = staleFlash(orgProbe, orgMark, "organization switch to second org", true)
+      observed.push(
+        `organization switch to second org: previous org preview cleared with no stale amount, invalidated=${orgGuard.invalidated}, staleFlash=false`,
+      )
+      await selectCloudHistory(
+        current.page,
+        target,
+        fixture,
+        secondOrganizationID,
+        historySessions.denied,
+        historyText.denied,
+      )
+      await waitForHeader(target, (text) => /\$99\.00/.test(text), 20_000, "second org permitted amount")
+      await waitForTokens(target, [/Tokens/, /100/, /50/], 10_000, "second org tokens")
+      observed.push("second organization history permitted: $99.00 and tokens visible")
+      await shoot("-second-org-permitted")
+
+      await probeMark(target, "switch-org-back")
+      await switchOrganization(current.page, browser!, fixture, target, "Managed Policy E2E", organizationID)
+      await waitForHeader(
+        target,
+        (text) => !/\$\s?\d/.test(text),
+        25_000,
+        "returning org clears second org preview amount",
+      )
+      const backProbe = await awaitInvalidation(target)
+      const backMark = backProbe.marks.at(-1)?.at ?? 0
+      staleFlash(backProbe, backMark, "organization switch back", true)
+      await selectCloudHistory(current.page, target, fixture, organizationID, historySessions.org, historyText.org)
+      await waitForHeader(target, (text) => /\$42\.50/.test(text), 20_000, "restored org amount after switch back")
+      observed.push("organization switch back: first org history $42.50 restored")
+
+      await probeMark(target, "policy-expiry")
+      const expiryRevision = fixture.setPolicy(documentPolicy(false, 8))
+      await reloadPolicy(target, fixture, expiryRevision)
+      const expiryInvalidation = await awaitInvalidation(target)
+      const expiryMark = expiryInvalidation.marks.at(-1)?.at ?? 0
+      const freshDecision = await waitForDollarDecision(target, {
+        since: expiryMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "visible",
+        timeout: 20_000,
+      })
+      const expiresAt = freshDecision.loaded.expiresAt
+      if (expiresAt === undefined || !Number.isFinite(expiresAt)) {
+        throw new Error("Fresh expiry decision did not include a finite expiresAt")
+      }
+      const remaining = expiresAt - Date.now()
+      if (remaining <= 2_500 || remaining > 8_500) {
+        throw new Error(`Unexpected policy expiry window: ${Math.round(remaining)}ms`)
+      }
+      fixture.setPolicy({ kind: "unavailable" })
+      const holdMs = Math.max(1_000, remaining - 1_000)
+      await Bun.sleep(holdMs)
+      if (!/\$42\.50/.test(await headerCost(target))) {
+        throw new Error(
+          `Short-lived policy amount hid prematurely after ${Math.round(holdMs)}ms of a ${Math.round(remaining)}ms window`,
+        )
+      }
+      const expiredDecision = await waitForDollarDecision(target, {
+        since: expiryMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "unavailable",
+        timeout: 25_000,
+      })
+      await waitForHeader(target, (text) => !/\$\s?\d/.test(text), 25_000, "expired policy hides amount")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "expired policy keeps tokens")
+      if (/\$\s?\d/.test(await headerCost(target))) throw new Error("Expired policy still rendered a dollar amount")
+      observed.push(
+        `policy expiry: fresh decision=${freshDecision.loaded.status} stayed visible for ${Math.round(holdMs)}ms of the ${Math.round(remaining)}ms expiry window, then decision=${expiredDecision.loaded.status} hid it after max age while tokens remained visible`,
+      )
+      await shoot("-expired")
+
+      await probeMark(target, "policy-expiry-recover")
+      const recoverRevision = fixture.setPolicy(documentPolicy(false, 300))
+      await reloadPolicy(target, fixture, recoverRevision)
+      const recoverInvalidation = await awaitInvalidation(target)
+      const recoverMark = recoverInvalidation.marks.at(-1)?.at ?? 0
+      const recoveredDecision = await waitForDollarDecision(target, {
+        since: recoverMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "visible",
+        timeout: 20_000,
+      })
+      await waitForHeader(target, (text) => /\$42\.50/.test(text), 25_000, "recovered organization amount")
+      observed.push(`expiry recovery: decision=${recoveredDecision.loaded.status} restored $42.50`)
+
+      const corePids = await findCorePids(home)
+      if (!corePids.length) throw new Error("Could not identify the scenario Core process for reconnect")
+      let signalled = 0
+      for (const pid of corePids) {
+        try {
+          process.kill(pid, "SIGTERM")
+          signalled += 1
+        } catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "ESRCH") continue
+          throw error
+        }
+      }
+      observed.push(`reconnect kill: signalled=${signalled} scenario Core PID(s)=${corePids.join(",")}`)
+      await target.body.locator(".startup-error-banner").first().waitFor({ state: "visible", timeout: 25_000 })
+      await waitForHeader(target, (text) => !/\$\s?\d/.test(text), 15_000, "disconnect hides amount")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "disconnect keeps tokens")
+      await shoot("-disconnected")
+      await target.body.locator(".startup-error-retry").first().click({ timeout: 5_000 })
+      await waitForConnectedPrompt(target.prompt)
+      await waitForHeader(target, (text) => /\$42\.50/.test(text), 30_000, "reconnected organization amount")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "reconnected tokens")
+      observed.push("reconnect: amount hidden while disconnected, $42.50 restored after retry, tokens visible")
+      await shoot("-reconnected")
+    } else if (scenario.id === "HIST-03-org-history-agent-manager-restore") {
+      const target = current.target
+      await waitForModel(target.body)
+      fixture.setScript([
+        {
+          kind: "text",
+          text: "Restored local control complete.",
+          usage: { input: 2_000_000, output: 1_500_000 },
+        },
+      ])
+      await installHistoryProbe(target)
+      await sendPrompt(target.prompt, target.body, "E2E HIST-03 local restore control")
+      await waitForText(target.body, /Restored local control complete\./)
+      await waitForIdle(target.body)
+      await waitForHeader(target, (text) => /\$5,000\.00/.test(text), 20_000, "local control amount")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "local control tokens")
+      const usageDetail = await openUsageDetail(target)
+      const detailText = await waitForValue(
+        async () =>
+          await bounded(
+            usageDetail.innerText().catch(() => ""),
+            800,
+            "",
+          ),
+        (text) => /\$5,000\.00/.test(text) && /In 2,000,000/.test(text) && /Out 1,500,000/.test(text),
+        10_000,
+        "expanded local usage summary cost and tokens",
+      )
+      observed.push(
+        `sidebar usage summary expanded with model cost and token detail: ${detailText.replace(/\s+/g, " ").slice(0, 180)}`,
+      )
+      await shoot("-local-permitted")
+
+      await probeMark(target, "restore-policy-restricted")
+      const restrictedRevision = fixture.setPolicy(documentPolicy(true, 300))
+      await reloadPolicy(target, fixture, restrictedRevision)
+      const restrictedInvalidation = await awaitInvalidation(target)
+      const restrictedMark = restrictedInvalidation.marks.at(-1)?.at ?? 0
+      const restrictedDecision = await waitForDollarDecision(target, {
+        since: restrictedMark,
+        source: "local",
+        status: "restricted",
+        timeout: 20_000,
+      })
+      await waitForHeader(target, (text) => !/\$\s?\d/.test(text), 25_000, "restricted local amount hidden")
+      await waitForTokens(target, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "restricted local tokens")
+      const restrictedDetail = await openUsageDetail(target)
+      const restrictedDetailText = await waitForValue(
+        async () =>
+          await bounded(
+            restrictedDetail.innerText().catch(() => ""),
+            800,
+            "",
+          ),
+        (text) => /In 2,000,000/.test(text) && /Out 1,500,000/.test(text) && !/\$\s?\d/.test(text),
+        10_000,
+        "restricted usage detail keeps tokens and hides model cost",
+      )
+      const restrictedProbe = await readHistoryProbe(target)
+      const restrictedGuard = staleFlash(restrictedProbe, restrictedMark, "local restricted policy", true)
+      observed.push(
+        `restricted local policy: decision=${restrictedDecision.loaded.status}, amount hidden, tokens visible, usage detail hides model cost (${restrictedDetailText.replace(/\s+/g, " ").slice(0, 140)}), invalidated=${restrictedGuard.invalidated}, staleFlash=false`,
+      )
+      await shoot("-local-restricted")
+
+      current = await reboot()
+      const restoredTarget = current.target
+      await waitForConnectedPrompt(restoredTarget.prompt)
+      await installHistoryProbe(restoredTarget)
+      await probeMark(restoredTarget, "restore-open-local")
+      await openHistoryPanel(current.page, restoredTarget)
+      await restoredTarget.body.locator("#history-tab-local").click()
+      const localRow = restoredTarget.body.locator('[data-slot="list-item"]').first()
+      await localRow.waitFor({ state: "visible", timeout: 20_000 })
+      const localRowText = await localRow.innerText()
+      await localRow.click()
+      await waitForText(restoredTarget.body, /Restored local control complete\./, 20_000)
+      const restoredProbeState = await readHistoryProbe(restoredTarget)
+      const restoredMark = restoredProbeState.marks.at(-1)?.at ?? 0
+      const restoredDecision = await waitForDollarDecision(restoredTarget, {
+        since: restoredMark,
+        source: "local",
+        status: "restricted",
+        requireInvalidation: false,
+        timeout: 15_000,
+      })
+      await Bun.sleep(300)
+      if (/\$\s?\d/.test(await headerCost(restoredTarget))) {
+        throw new Error("Restored restricted session rendered a dollar amount after its hidden decision")
+      }
+      await waitForHeader(restoredTarget, (text) => !/\$\s?\d/.test(text), 15_000, "restored restricted amount hidden")
+      await waitForTokens(restoredTarget, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "restored restricted tokens")
+      observed.push(
+        `restored local session "${localRowText.replace(/\s+/g, " ").trim()}" received decision=${restoredDecision.loaded.status}, kept amount hidden under restricted policy and tokens visible`,
+      )
+      await shoot("-restored-restricted")
+
+      await probeMark(restoredTarget, "restore-policy-neutral")
+      const neutralRevision = fixture.setPolicy(documentPolicy(false, 300))
+      await reloadPolicy(restoredTarget, fixture, neutralRevision)
+      const neutralInvalidation = await awaitInvalidation(restoredTarget)
+      const neutralMark = neutralInvalidation.marks.at(-1)?.at ?? 0
+      const neutralDecision = await waitForDollarDecision(restoredTarget, {
+        since: neutralMark,
+        source: "local",
+        status: "visible",
+        timeout: 20_000,
+      })
+      await waitForHeader(restoredTarget, (text) => /\$5,000\.00/.test(text), 25_000, "restored neutral local amount")
+      await waitForTokens(restoredTarget, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "restored neutral tokens")
+      const restoredUsage = await openUsageDetail(restoredTarget)
+      await waitForValue(
+        async () =>
+          await bounded(
+            restoredUsage.innerText().catch(() => ""),
+            800,
+            "",
+          ),
+        (text) => /\$5,000\.00/.test(text) && /In 2,000,000/.test(text),
+        10_000,
+        "restored usage summary cost restored",
+      )
+      observed.push(
+        `restored neutral policy: decision=${neutralDecision.loaded.status}, identical local $5,000.00 restored with usage cost detail (accounting unchanged)`,
+      )
+      await shoot("-restored-permitted")
+
+      await paletteCommand(current.page, "Kilo Code: Agent Manager")
+      const manager = await findAgentManagerFrame(browser!, 20_000)
+      await waitForText(manager.body, /Agent Manager|Show History|Kilo/i, 15_000)
+      const historyButton = manager.body.locator(".show-history-btn").first()
+      if (await historyButton.isVisible().catch(() => false)) await historyButton.click()
+      else {
+        const projectHistory = manager.body.locator('[aria-label="Show History"], [aria-label="Show history"]').first()
+        if (await projectHistory.isVisible().catch(() => false)) await projectHistory.click()
+        else {
+          await manager.body.evaluate((element) => {
+            const host = window as unknown as { postMessage?: (message: unknown) => void }
+            host.postMessage?.({ type: "navigate", view: "history" })
+          })
+        }
+      }
+      await manager.body.locator("#history-tab-cloud").waitFor({ state: "visible", timeout: 15_000 })
+      await manager.body.locator("#history-tab-cloud").click()
+      await waitCloudList(manager, fixture, organizationID)
+      const managerOrg = manager.body.locator(`[data-slot="list-item"][data-key="${historySessions.org}"]`).first()
+      await managerOrg.waitFor({ state: "visible", timeout: 20_000 })
+      const managerRow = await managerOrg.innerText()
+      await managerOrg.click()
+      await waitForText(manager.body, new RegExp(historyText.org.replace(".", "\\.")), 20_000)
+      await waitForHeader(manager, (text) => /\$42\.50/.test(text), 20_000, "Agent Manager permitted amount")
+      await waitForTokens(manager, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "Agent Manager tokens")
+      observed.push(`Agent Manager cloud history "${managerRow.replace(/\s+/g, " ").trim()}" shows $42.50 and tokens`)
+      await shoot("-agent-manager-permitted")
+
+      await installHistoryProbe(manager)
+      await probeMark(manager, "agent-manager-restricted")
+      const managerRestricted = fixture.setPolicy(documentPolicy(true, 300))
+      await reloadPolicy(restoredTarget, fixture, managerRestricted)
+      await waitForHeader(manager, (text) => !/\$\s?\d/.test(text), 25_000, "Agent Manager restricted amount hidden")
+      await waitForTokens(manager, [/Tokens/, /2\.0M/, /1\.5M/], 10_000, "Agent Manager restricted tokens")
+      const managerInvalidation = await awaitInvalidation(manager)
+      const managerMark = managerInvalidation.marks.at(-1)?.at ?? 0
+      const managerDecision = await waitForDollarDecision(manager, {
+        since: managerMark,
+        source: "cloud",
+        sessionID: historySessions.org,
+        status: "restricted",
+        timeout: 20_000,
+      })
+      const managerGuard = staleFlash(
+        await readHistoryProbe(manager),
+        managerMark,
+        "Agent Manager restricted policy",
+        true,
+      )
+      if (/\$\s?\d/.test(await headerCost(manager)))
+        throw new Error("Agent Manager restricted policy rendered a dollar amount")
+      observed.push(
+        `Agent Manager restricted policy: decision=${managerDecision.loaded.status}, amount hidden while tokens remain, invalidated=${managerGuard.invalidated}, staleFlash=false`,
+      )
+      await shoot("-agent-manager-restricted")
+    } else {
+      throw new Error(`Unknown cloud history scenario: ${scenario.id}`)
+    }
+    return {
+      id: scenario.id,
+      title: scenario.title,
+      group: scenario.group,
+      result: "passed",
+      attribution: scenario.attribution,
+      expected: scenario.expected,
+      screenshots: shots,
+      observed: observed.join("\n"),
+    }
+  } catch (error) {
+    await captureFailure()
+    const stopped = aborted(runtime)
+    if (error instanceof SetupError && !stopped) {
+      if (shots.length) runtime.screenshots?.push(...shots)
+      throw error
+    }
+    return {
+      id: scenario.id,
+      title: scenario.title,
+      group: scenario.group,
+      result: stopped ? "not_run" : error instanceof Blocking ? "blocked" : "failed",
+      attribution: scenario.attribution,
+      expected: scenario.expected,
+      screenshots: shots,
+      observed: observed.join("\n"),
+      error: stopped
+        ? "Interrupted before completion"
+        : error instanceof Error
+          ? (error.stack ?? error.message)
+          : String(error),
+    }
+  } finally {
+    detach?.()
+    runtime.logs?.push(join(runtime.reportDir, `${scenario.id}.log`))
+    await cleanup({
+      cli: runtime.cli,
+      failures: runtime.cleanupFailures,
+      editor,
+      browser,
+      stdout: stdoutPromise,
+      stderr: stderrPromise,
+      log,
+      copyLogsFrom: userData ? join(userData, "logs") : undefined,
+      copyLogsTo: join(runtime.artifactDir, `${scenario.id}-vscode-logs`),
+      fixture: fixtureRef,
+      workspace: workspace || undefined,
+      root,
+      loggedIn,
+    })
+  }
+}
+
+async function findAgentManagerFrame(browser: Browser, timeout = 20_000): Promise<ChatTarget> {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    for (const frame of frames(browser)) {
+      const prompt = frame.locator("textarea.prompt-input")
+      const nested = frame.locator("iframe").first().contentFrame()
+      const nestedPrompt = nested.locator("textarea.prompt-input")
+      for (const candidate of [
+        { prompt, body: frame.locator("body") },
+        { prompt: nestedPrompt, body: nested.locator("body") },
+      ]) {
+        const count = await bounded(
+          candidate.prompt.count().catch(() => 0),
+          500,
+          0,
+        )
+        if (!count) continue
+        const text = await bounded(
+          candidate.body.innerText().catch(() => ""),
+          800,
+          "",
+        )
+        if (/Agent Manager|Worktrees|Show History|Get started/i.test(text)) {
+          return { frame, prompt: candidate.prompt, body: candidate.body }
+        }
+      }
+    }
+    await Bun.sleep(200)
+  }
+  throw new Error("Agent Manager webview did not render")
+}
+
 async function runSelected(selection: Selection, runtime: Runtime): Promise<CaseResult[]> {
   const results = runtime.results ?? []
   runtime.results = results
@@ -2248,6 +3859,13 @@ async function runSelected(selection: Selection, runtime: Runtime): Promise<Case
       continue
     }
     results.push(await runUiScenario(scenario, runtime))
+  }
+  for (const scenario of selection.history) {
+    if (aborted(runtime)) {
+      results.push(notRun(scenario.id, scenario.title, scenario.group))
+      continue
+    }
+    results.push(await runCloudHistoryScenario(scenario, runtime))
   }
   const sessions: ChatSession[] = ["default", "apply-patch", "local-permissions", "code-mode", "custom-tools"]
   for (const session of sessions) {

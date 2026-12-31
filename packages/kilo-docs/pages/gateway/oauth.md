@@ -103,6 +103,10 @@ The `kilo-gateway:inference` scope covers these endpoints:
 | `/api/v1/models/{model}:streamGenerateContent` | Gemini-compatible streamed content generation |
 | `/api/v1beta/models/{model}:generateContent` | Gemini-compatible content generation (`v1beta` compatibility base URL) |
 | `/api/v1beta/models/{model}:streamGenerateContent` | Gemini-compatible streamed content generation (`v1beta` compatibility base URL) |
+| `/api/v1/{model}:generateContent` | Gemini-compatible content generation (no `models/` prefix) |
+| `/api/v1/{model}:streamGenerateContent` | Gemini-compatible streamed content generation (no `models/` prefix) |
+| `/api/v1beta/{model}:generateContent` | Gemini-compatible content generation (`v1beta` compatibility base URL, no `models/` prefix) |
+| `/api/v1beta/{model}:streamGenerateContent` | Gemini-compatible streamed content generation (`v1beta` compatibility base URL, no `models/` prefix) |
 | `GET /api/v1/models` | List models available to the consented account or organization |
 
 Send one of these resource indicators as the `resource` parameter:
@@ -111,7 +115,7 @@ Send one of these resource indicators as the `resource` parameter:
 - An exact endpoint URL, such as `https://ai-gateway.kilo.ai/api/v1/chat/completions` for `kilo-gateway:inference`, or `https://ai-gateway.kilo.ai/api/v1/profile` for `kilo-gateway:profile.read`
 - The service URN: `urn:kilo:service:kilo-gateway`
 
-Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/models/{model}:streamGenerateContent`, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. `GET /api/v1/models` also has no endpoint-specific metadata document; use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for it, and do the same for those Gemini-style routes.
+Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/{model}:generateContent`, their `streamGenerateContent` equivalents, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. `GET /api/v1/models` also has no endpoint-specific metadata document; use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for it, and do the same for those Gemini-style routes.
 
 UTS checks scope validity first: an unknown, malformed, or disallowed scope is refused with `invalid_scope`. UTS checks `resource` next: an unknown resource, or a resource that does not admit a requested scope, such as `/api/v1/profile` with `kilo-gateway:inference`, is refused with `invalid_target`.
 
@@ -702,10 +706,13 @@ Service Account consents are separate from personal consents for the same app an
 
 ### 2. Workload OIDC token exchange (RFC 8693)
 
-CI/CD pipelines and cloud workloads can exchange an external OIDC JWT (GitHub Actions, GitLab CI, Google Cloud, AWS, Kubernetes, or any public HTTPS OIDC issuer) for a short-lived Kilo inference token without storing static secrets:
+CI/CD pipelines and cloud workloads can exchange an external OIDC JWT (GitHub Actions, GitLab CI, Google Cloud / GKE, AWS EKS / Kubernetes, CircleCI, Bitbucket Pipelines, Azure / Entra ID, Vercel, Terraform Cloud, or any public HTTPS OIDC issuer) for a short-lived Kilo inference token without storing static secrets:
 
-1. In the organization's **Service Accounts** page, expand the Service Account, open **OIDC Trust Policies**, and add a policy naming the external `issuer`, expected `audience` (defaults to the Kilo UTS issuer listed under [Discovery endpoints](#discovery-endpoints)), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`3600`, default `600`).
-   - For multi-tenant issuers, pin immutable numeric owner/project IDs in `extra_claims`: `repository_id` and `repository_owner_id` for GitHub Actions (`https://token.actions.githubusercontent.com`), or `project_id` and `namespace_id` for GitLab CI (`https://gitlab.com`).
+1. In the organization's **Service Accounts** page, expand the Service Account, open **OIDC Trust Policies**, and add a policy naming the external `issuer`, expected `audience` (defaults to the Kilo UTS issuer listed under [Discovery endpoints](#discovery-endpoints)), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`3600`, default `600`). Choose an **Identity Provider Preset** to pre-fill the issuer, audience hints, and starter `extra_claims`: GitHub Actions, GitLab CI, Google Cloud / GKE, AWS EKS / Kubernetes, CircleCI, Bitbucket Pipelines, Azure / Entra ID, Vercel, Terraform Cloud, or Custom HTTPS OIDC Issuer. See [OIDC trust policies](/docs/collaborate/teams/service-accounts#oidc-trust-policies) for the preset table.
+   - **GitHub Actions** (`https://token.actions.githubusercontent.com`): `subject_pattern` must match `repo:<owner>/<repo>:` or `repo:<owner>@<owner-id>/<repo>@<repo-id>:`, and `extra_claims` must include digits-only `repository_id` and `repository_owner_id` matching any embedded `@<owner-id>` or `@<repo-id>`.
+   - **GitLab CI** (`https://gitlab.com`): `subject_pattern` must match `project_path:<group>/<project>:ref_type:` (nested groups are supported), and `extra_claims` must include digits-only `project_id` and `namespace_id`.
+   - **Google Cloud / GKE** (`https://accounts.google.com`): `subject_pattern` must be an exact 10–30 digit numeric subject ID with no wildcards; the backend does not require `extra_claims` (the UI preset pre-fills an optional `email` row).
+   - **Terraform Cloud** (`https://app.terraform.io`): `subject_pattern` must match `organization:<org>:`, and `extra_claims` must include a non-empty `terraform_organization_id` (not required to be numeric).
    - To authorize MCP scopes for ID-JAG or IdP-federated `client_credentials` exchanges, add the desired Kilo workload or MCP scope(s) to the policy's `extra_claims.scope`. Once `extra_claims.scope` names any Kilo workload or MCP scope, it acts as an allowlist across all of them, so include `kilo-gateway:inference` as well if the same policy should still authorize inference. Policies without `extra_claims.scope`, or with only non-Kilo customer-defined values, authorize only `kilo-gateway:inference`.
 2. At runtime, exchange the workload's OIDC JWT at `POST https://uts.kiloapps.io/token`:
 
@@ -735,7 +742,7 @@ IdP-federated `client_credentials` exchanges use the same OIDC trust policies an
 For environments that cannot use OAuth or external OIDC, org owners and admins can mint long-lived `kilo_bot_...` keys directly inside a Service Account card on `https://app.kilo.ai/organizations/<org-id>/service-accounts`:
 
 - Multiple keys can be active per Service Account for zero-downtime rotation (1–365 day expiry, individually revocable).
-- Service-Account-bound keys survive when the human admin who created them leaves the organization.
+- If the creator of a bot key leaves the organization, the key is flagged and stops after a 7-day grace window unless an organization Owner or Admin keeps it.
 - Send `Authorization: Bearer kilo_bot_...` to `https://ai-gateway.kilo.ai/api/v1/...`.
 - Bot keys are limited to `kilo-gateway:inference` and cannot request MCP scopes.
 

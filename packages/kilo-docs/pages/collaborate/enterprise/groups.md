@@ -64,56 +64,124 @@ Policy changes are enforced everywhere members use models, including the extensi
 ## Managed permission policies
 
 {% callout type="info" %}
-Managed permission policies are an **Enterprise-only** feature and are available only when your organization has the feature enabled.
+Organization permission policies are available to **all Enterprise organizations**. Supported client minimums: **Kilo Code for VS Code 7.11.3+**, **Kilo CLI/TUI 7.11.3+**, and **Kilo for JetBrains 7.2.1-rc.27+** (bundled Core 7.11.3). **Cloud Agents are not supported yet.**
 {% /callout %}
 
-Managed permission policies let Owners and Admins define reusable named policies in the **Policies** section on the Groups / Policies page. Click **Create policy** to add a policy, then attach it from the **Defaults** section or from the **Groups** section. There are two policy kinds:
+Clients enforce policies client-side. A client that encounters an unsupported policy schema version fails closed and must be updated to a newer version of Kilo before managed operations resume.
 
-- **Agent permissions** — control which capabilities the agent may use.
-- **Client configuration** — control client behavior and account settings.
+1. As an Owner or Admin, open **Groups / Policies** > **Policies** > **Create policy**.
+2. Choose **Agent permissions** for tool access or [Client configuration](#client-configuration) for client settings.
+3. Name the policy, configure it, and save it.
+4. Attach it under **Defaults** for all direct members or **Groups** for specific groups.
 
-For member-facing behavior in VS Code, see [Organization-managed permissions](/docs/code-with-ai/platforms/vscode#organization-managed-permissions). For local rule syntax and precedence, see [Agent Permissions](/docs/customize/agent-permissions).
+{% image src="/docs/img/enterprise/policy-authoring.webp" alt="Create policy drawer for a synthetic example policy showing the Supported clients notice with Kilo Code for VS Code 7.11.3+, Kilo CLI/TUI 7.11.3+, Kilo for JetBrains 7.2.1-rc.27+ bundled Core 7.11.3, and Cloud Agents are not supported yet." width="100%" caption="Create a named policy, then attach it to the defaults or a group. This synthetic example shows the final supported-client notice at the top of the editor." /%}
 
 ### Agent permissions
 
-A reusable named Agent permission policy controls capabilities across the configuration surface. Policies can set:
+Start with the required **All OS** baseline. Use the editor tabs below or edit the same policy in **JSON**.
 
-| Setting | What it controls |
+| Action | What this policy does |
 |---|---|
-| `tools` | Tool permissions |
-| `shell` | Shell command permissions by shell: `bash`, `powershell`, and `zsh` |
-| `mcp_tools` | MCP tool permissions |
-| `custom_tools` | Custom tool permissions |
-| `unrestricted_mode` | Whether unrestricted mode is available |
-| `by_os` | Per-OS additions composed with the All OS baseline |
+| **Allow** | Adds no restriction. It does **not** force execution or turn on auto-approval. |
+| **Ask** | Requires one-time approval from the member. |
+| **Deny** | Blocks the action without prompting. |
 
-Rule actions resolve to **allow**, **ask**, or **deny**; `unrestricted_mode` is **allow** or **deny**. Edit rules in a structured view using the **Built-in & Shell** tab for built-in tools and shell commands, the **MCP & Custom** tab for MCP and custom tools, or the **JSON** tab to edit the same policy as JSON.
+- **Rule order:** The last matching rule wins. Put exceptions last.
+- **Fallback:** Applies when no rule matches. Without one, the list adds no restriction.
+- **Unrestricted mode** (`unrestricted_mode`): Choose **Allow** or **Deny** only.
+- **Approval provenance:** clients label organization-policy asks as organization-policy requests, separate from local asks. Local asks under an organization allow keep their normal local wording and choices, while local auto-approve and saved rules cannot answer organization-policy asks.
 
-Within a permission block, the last matching rule wins. Tool entries can be a single action or an ordered rule list with an optional fallback; MCP tool and custom tool blocks require an explicit fallback, and each shell block requires an explicit `fallback`, `allowed_shells`, and ordered rule list. When no organization rule or fallback matches an action, the organization policy adds no restriction, so local rules, agent rules, MDM, sandbox, or hard-agent restrictions can still apply.
+#### JSON format and built-in tools
 
-MCP tool rules can include an optional URL constraint: an exact HTTP(S) origin with an optional path wildcard. Local MCP tools never satisfy a URL constraint. Custom tool rules can include an optional source constraint for **Plugin** or project tool-file provenance; a rule without a source constraint matches either source.
+In JSON, actions are lowercase strings: `"allow"`, `"ask"`, and `"deny"`. `schema_version` must be `2`, and `unrestricted_mode` accepts only `"allow"` or `"deny"`.
 
-#### Restrict-only allow and strictest-wins composition
+The `tools` map configures built-in tools by name. Each entry is either a shorthand action string or an object with `rules` and an optional `fallback`:
 
-Organization policies are **restrict-only ceilings**. An organization **allow** means the organization does not restrict the action. It does **not** force execution or turn on auto-approval: local rules, agent rules, MDM, sandbox restrictions, hard-agent rules, or another managed layer may still ask or deny. Members can tighten access further with local rules, but local settings cannot relax a managed **ask** or **deny**.
+```json
+{
+  "schema_version": 2,
+  "unrestricted_mode": "allow",
+  "tools": {
+    "edit": { "rules": [{ "pattern": "docs/*", "action": "ask" }], "fallback": "deny" },
+    "webfetch": "ask"
+  },
+  "mcp_tools": {
+    "rules": [{ "pattern": "catalog_*", "action": "ask" }],
+    "fallback": "deny"
+  }
+}
+```
 
-All applicable sources compose with **strictest wins**: **deny** beats **ask**, and **ask** beats **allow**. The sources are the organization default policy, every applicable group policy, the matching `by_os` addition, local configuration, and any MDM, sandbox, or hard-agent restriction. Adding another applicable policy can only keep a decision the same or make it stricter: a group policy cannot loosen the organization default, and local rules cannot loosen either one.
+- **Tool keys:** 1–128 characters using only letters, digits, `_`, `.`, `*`, `:`, and `-`. A maximum of 100 tools is allowed per layer, and the `__proto__` key is rejected.
+- **`tools.bash`:** Accepts only a string action. Configure command-level rules under [`shell`](#cooperative-shell-boundary) instead of a rule-list object.
+- **`tools.webfetch`:** URL resources have their `http://` or `https://` scheme stripped before pattern matching, so match patterns against `host/path?query` (for example `example.com/docs/*`).
+- **Rule lists:** Each rule has `pattern` and `action`. Patterns are 1–512 characters, must contain at least one non-whitespace character, and cannot contain control characters. Up to 100 rules are allowed per rule list.
 
-#### All OS baseline and OS additions
+#### Policy validation limits
 
-Every Agent permission policy requires an **All OS** baseline permission set. It can also include optional **Linux**, **macOS**, and/or **Windows** additions under `by_os`. Cloud resolves the applicable policy for a member's execution OS by selecting the All OS baseline plus at most one matching OS addition from each applicable policy source; clients do not choose between OS variants themselves.
+- **Layer size:** Up to 32 KiB of JSON per permission layer.
+- **Envelope size:** Up to 256 KiB of JSON per delivered policy envelope.
+- **Layers:** 1–202 permission layers per policy.
+- **Allowed shells:** `allowed_shells` holds up to 16 unique lowercase shell IDs matching `^[a-z][a-z0-9-]{0,31}$`.
+- **Cache lifetime:** `max_age_seconds` must be a positive integer up to 300 seconds.
 
-OS additions compose with the All OS baseline under the same strictest-wins rule. An OS-specific **allow** cannot weaken an All OS **ask** or **deny**. For example, if All OS sets `tools.edit` to `ask` and the Windows addition sets `tools.edit` to `allow`, the effective decision on Windows is still `ask`. Likewise, if the All OS shell block has an `ask` fallback, adding a Windows rule that allows `Get-Content *` still asks on Windows because the All OS fallback is stricter. An OS addition can tighten a decision: a Windows `deny` or `ask` overrides an All OS `allow`.
+#### File permissions
+
+In **Built-in & Shell**, choose `read` for reads or `edit` for edits, writes, and patches. Set one action for the tool or add rules for paths relative to the worktree root.
+
+**Example:** Ask before changing docs, but block changes to generated docs. Set `tools.edit` in this order:
+
+| Path | Action | Example |
+|---|---|---|
+| `docs/*` | **Ask** | `docs/guide.md` |
+| `docs/generated/*` | **Deny** | `docs/generated/api.md` matches both rules. The second wins. |
+| Fallback | **Deny** | `src/main.ts` |
+
+{% image src="/docs/img/enterprise/file-permission-policy.webp" alt="Policy editor showing the docs/* and docs/generated/* path rules, Ask and Deny selected, and a Deny fallback." width="100%" caption="Edit rules for the All OS baseline. The last matching path rule wins." /%}
+
+File rules apply to the selected tool, not to [shell commands](#cooperative-shell-boundary) or MCP calls.
 
 #### MCP and custom tool expectations
 
-The `mcp_tools` rules and fallback apply to MCP calls from every entry point: direct MCP tool calls, MCP resource tools, and MCP calls made from code mode. The MCP resource tools are `list_mcp_resources`, `read_mcp_resource`, and `list_mcp_resource_templates`. The same **allow** / **ask** / **deny** ceiling applies at each entry point. An organization **allow** does not bypass stricter local approval or denial: a local **ask** or **deny** still wins.
+In **MCP & Custom**, set a fallback for `mcp_tools`. Match tools by their normalized `{server}_{tool}` name. A name alone doesn't verify server identity.
 
-MCP tool keys use the normalized `{server}_{tool}` name, and MCP resource operations use a server-scoped key. An optional URL constraint matches only a remote server's origin and path; local stdio servers never satisfy a URL constraint. Name or glob matching is not verified server identity, and custom tool `source` distinguishes plugin tools from project tool files without proving which code runs inside the tool.
+**Example:** Ask before searching one catalog server. Block all other MCP calls.
 
-Managed MCP policy controls tool-call permission only. It does not provide network-egress control, enforce a proxy or firewall, install or remove MCP servers, police registries or marketplaces, manage OAuth or credential configuration, or secure the plugin supply chain. Use separate endpoint, network, server-allowlist, and dependency controls for those layers.
+| Tool pattern | Server URL | Action |
+|---|---|---|
+| `catalog_search` | `https://catalog.example.com/mcp` | **Ask** |
+| Fallback | Any | **Deny** |
+
+{% image src="/docs/img/enterprise/mcp-permission-policy.webp" alt="Policy editor showing the catalog_search rule with its server URL, Ask selected, and a Deny fallback for other MCP tools." width="100%" caption="Set the MCP tool and its optional URL constraint. Other MCP calls use the Deny fallback." /%}
+
+- **Server URL:** Optional. Use an exact HTTP(S) origin and `*` only in the path. In this example, `catalog_search` on another URL falls back to **Deny**. Even with the same name, local stdio servers never match a URL rule.
+- **Coverage:** `mcp_tools` covers direct MCP tool calls, MCP resource tools, and MCP calls made from code mode.
+- **Resources:** `list_mcp_resources`, `read_mcp_resource`, and `list_mcp_resource_templates` use a key per server.
+- **Limits:** Managed MCP policy controls tool-call permission only. It does not provide network-egress control or manage server installation, credentials, registries, or plugin security.
+
+For `custom_tools`, set a separate fallback. Filter by `source` to match plugin or project tools, or omit it to match both. The source doesn't verify the tool's code.
+
+#### Restrict-only allow and strictest-wins composition
+
+Organization policies are **restrict-only ceilings**. An organization **allow** does not bypass stricter local approval or denial.
+
+Across organization defaults, groups, OS additions, local rules, agent rules, MDM, and sandbox restrictions, **strictest wins**: **deny** beats **ask**, and **ask** beats **allow**.
+
+See [Agent Permissions](/docs/customize/agent-permissions) for local rules and [Organization-managed permissions](/docs/code-with-ai/platforms/vscode#organization-managed-permissions) for VS Code prompts.
+
+#### All OS baseline and OS additions
+
+For each policy, Cloud applies **All OS** plus the matching Linux, macOS, or Windows addition (`by_os`), if present. An OS-specific **allow** cannot weaken an All OS **ask** or **deny**.
+
+| All OS | Windows addition | Result on Windows |
+|---|---|---|
+| Ask for edits | Allow edits | **Ask** |
+| Allow edits | Deny edits | **Deny** |
+| Ask for unmatched commands | Allow `Get-Content *` | **Ask** if the All OS fallback applies |
 
 #### Cooperative shell boundary
+
+In **Built-in & Shell**, set `allowed_shells` (`bash`, `powershell`, or `zsh`), ordered rules, and a `fallback` under `shell`.
 
 Shell permissions are evaluated against the submitted command text with the selected shell's parser. For PowerShell, Kilo accounts for built-in alias spellings; when parsing is uncertain or a command cannot be resolved safely, the decision falls back to the stricter result of **ask** or the layer's **deny** fallback and never silently allows. A disabled or unsupported shell is refused with `<shell> is blocked by your organization's policy`, and Kilo does not suggest an alternative shell.
 
@@ -135,19 +203,20 @@ The permission flags are independent. An enabled flag anywhere in the applicable
 
 ### Composition and enforcement
 
-Cloud resolves the input policy for the selected member and execution OS: it selects the organization-default and group policies that apply, includes each applicable policy's All OS baseline and matching OS addition as resolved layers, and delivers the resulting anonymous permission layers, effective Client Configuration, revision, and cache lifetime to Core. Cloud does not evaluate commands or tool calls, predict the final runtime decision, or replace Core rule evaluation. Core evaluates rules within each layer and composes the managed layers with local, agent, MDM, sandbox, and hard-agent restrictions using strictest wins.
-
-Enforcement is **fail-closed**. If the client cannot retrieve or validate the active policy, its cached policy expires, it gets an unauthorized or invalid response, or it sees an unsupported policy schema version, new managed operations pause with an organization policy error instead of continuing unrestricted. Restarting the client does not renew an expired cache. Changes to managed permission policies take effect on the member's next policy fetch; pending approvals are rechecked before execution, and a stale approval from an older policy revision is refused so the action must be retried for a new authorization. Commands already started are not terminated.
+- **Cloud resolution:** Cloud selects the applicable organization-default and group policies, includes each applicable policy's All OS baseline and matching OS addition as resolved layers, and delivers anonymous permission layers, effective Client Configuration, revision, and cache lifetime to Core. Cloud does not evaluate commands or tool calls, predict the final runtime decision, or replace Core rule evaluation.
+- **Core evaluation:** Core evaluates rules within each layer and composes the managed layers with local, agent, MDM, sandbox, and hard-agent restrictions using strictest wins.
+- **Fail-closed:** If the client cannot retrieve or validate the active policy, its cached policy expires, it gets an unauthorized or invalid response, or it sees an unsupported policy schema version, new managed operations pause with an organization policy error instead of continuing unrestricted. Restarting the client does not renew an expired cache.
+- **Changes:** Managed permission policy changes take effect on the member's next policy fetch. Pending approvals are rechecked before execution, and a stale approval from an older policy revision is refused so the action must be retried for a new authorization. Commands already started are not terminated.
 
 ### Inspect member policy
 
-Use **Inspect member policy** to select a direct member and execution OS and inspect the **Cloud-resolved input to Core**: the applicable organization-default and group policy source names and kinds, the anonymous resolved permission layers, the effective Client Configuration flags, and the policy revision. Diagnostics also shows model access decisions for the current catalog. It is explicitly not a final runtime command decision: local, MDM, sandbox, and hard-agent restrictions are not represented and can still ask or deny.
+Use **Inspect member policy** to select a direct member and execution OS and inspect the **Cloud-resolved input to Core**: the organization-default and group policy source names and kinds, the anonymous resolved permission layers, the effective Client Configuration flags, the policy revision, and model access decisions for the current catalog. It is explicitly not a final runtime command decision: local, MDM, sandbox, and hard-agent restrictions are not represented and can still ask or deny. The diagnostic is available read-only to Owners, Admins, and Billing managers.
 
-This diagnostic is available read-only to Owners, Admins, and Billing managers.
+{% image src="/docs/img/enterprise/member-policy-diagnostics.webp" alt="Effective member policy drawer for synthetic example data showing the Supported clients notice, the selected Example member placeholder (member@example.com) with Windows execution OS, Example model access, group policy sources, and agent permission layers with a revision." width="100%" caption="Inspect member policy shows the Cloud-resolved input to Core for a selected placeholder synthetic member and execution OS." /%}
 
-### Pilot test matrix
+### Behavior matrix
 
-Use this matrix to validate member behavior during the limited pilot. The examples are illustrative, not an organization's real configuration.
+Use this matrix to understand member behavior in supported clients. The examples are illustrative, not an organization's real configuration.
 
 | Area | Scenario | Expected decision |
 |---|---|---|
@@ -162,4 +231,4 @@ Use this matrix to validate member behavior during the limited pilot. The exampl
 | MCP | `mcp_tools` allows a tool but local config asks or denies it | Local approval or denial still applies; organization `allow` does not bypass it. |
 | MCP | `mcp_tools` denies a tool or sets fallback `deny` | Direct MCP tool calls and code-mode MCP calls are denied; MCP resource tools follow the server-scoped fallback. |
 | MCP | `mcp_tools` has a URL-constrained allow rule and the member uses a local stdio server | The URL constraint never matches a local server; the server's tools use name rules and the fallback. |
-| Shell startup | Member defines an alias or function in a shell startup profile | Outside the pilot guarantee; evaluated command text may differ from executed behavior. Use endpoint, MDM, or sandbox controls for stronger assurance. |
+| Shell startup | Member defines an alias or function in a shell startup profile | Outside the cooperative boundary; evaluated command text may differ from executed behavior. Use endpoint, MDM, or sandbox controls for stronger assurance. |

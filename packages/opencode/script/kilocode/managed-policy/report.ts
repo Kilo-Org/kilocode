@@ -12,6 +12,8 @@ import {
 
 export type TuiResultStatus = "passed" | "failed" | "blocked" | "not_applicable" | "unavailable" | "not_run"
 
+export type ShellMode = "bash" | "dash" | "ksh" | "sh" | "zsh"
+
 export type TuiCaseResult = {
   id: string
   title: string
@@ -29,7 +31,7 @@ export type TuiCaseResult = {
 }
 
 export type TuiRun = {
-  mode: "bash" | "zsh"
+  mode: ShellMode
   selectors: string[]
   startedAt: string
   finishedAt: string
@@ -146,7 +148,17 @@ export async function finalizeTuiReport(
 ): Promise<{ report: ManagedPolicyReport; source: "container" | "fallback" }> {
   const existing = await existingTuiReport(file)
   if (existing) {
-    const report = validateManagedPolicyReport({ ...existing, cleanup })
+    const digests = input.digests
+      ? { ...existing.provenance.digests, ...input.digests }
+      : existing.provenance.digests
+    const report = validateManagedPolicyReport({
+      ...existing,
+      provenance: {
+        ...existing.provenance,
+        digests,
+      },
+      cleanup,
+    })
     await writeManagedPolicyReport(file, report)
     return { report, source: "container" }
   }

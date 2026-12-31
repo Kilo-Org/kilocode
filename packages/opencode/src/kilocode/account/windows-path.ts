@@ -185,14 +185,12 @@ export function windowsAccountDirectory(dir: string, create: boolean): boolean {
   if (!/^[A-Z]:\\/i.test(dir)) throw unsafe("requires a local Windows drive")
   const parts = dir.slice(3).split("\\")
   let path = dir.slice(0, 3)
-  for (const [index, part] of parts.entries()) {
+  for (const part of parts) {
     if (!part || /[\x00-\x1f/:*?"<>|]|[. ]$/.test(part)) throw unsafe("has an invalid path")
     path = win32.join(path, part)
-    const isLeaf = index === parts.length - 1
     let kind = attributes(path)
     if (kind === undefined) {
       if (!create) return false
-      if (!isLeaf) throw unsafe("parent directory does not exist")
       createDirectory(path)
       kind = attributes(path)
     }

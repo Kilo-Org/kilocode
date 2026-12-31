@@ -27,6 +27,9 @@ No credits are included with a Teams or Enterprise plan purchase.
 - **Complete transparency** - see every request, cost, and usage pattern
 - **Team management** - roles, permissions, and usage controls
 - **Organization Auto routing** - configure **Platform routing mode** and **Custom routers** for your organization
+- **Shared Modes (Custom Modes)** - share organization-wide [Custom Modes](/docs/collaborate/teams/custom-modes-org) with your team
+- **Data collection policy** - control your organization's [data collection policy](/docs/collaborate/teams/dashboard#organization-overview-cards)
+- **Project-level usage analytics** - monitor and report usage by project ([learn more](/docs/collaborate/teams/analytics))
 - **AI Adoption Score** - see how well your team is using AI to accelerate development
 
 **Cost:** $15 per user per month billed annually, or $18 per user per month billed monthly
@@ -37,6 +40,7 @@ No credits are included with a Teams or Enterprise plan purchase.
 
 - **Limit models and/or providers** to control costs and ensure compliance
 - **Audit Logs** for enhanced observability
+- **Groups and policies** - organize members into [Groups](/docs/collaborate/enterprise/groups) and attach model access and managed permission policies
 - **SSO, OIDC, & SCIM support**
 - **SLA commitments** for support issues
 - **Dedicated support channels** for private, direct communication

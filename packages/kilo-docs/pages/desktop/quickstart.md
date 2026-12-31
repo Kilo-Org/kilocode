@@ -34,9 +34,13 @@ A Kilo account is also required to use [conda environments](/docs/desktop/featur
 
 ### 3. Choose an autonomy level
 
-Choose **High autonomy** to leave existing permission overrides unchanged and otherwise use Kilo's defaults, or **Review first** to add permission prompts for file edits and commands, including commands that read `.env` files or print environment variables. High autonomy isn't auto-approve: the separate **Approval mode** control determines how permission requests are answered.
+Choose **High autonomy** to write no permission rules and leave existing permission overrides unchanged, or **Review first** to write a permission preset to your global Kilo config, which is shared with the Kilo CLI and VS Code extension. **Review first** adds permission prompts for file edits and commands, including commands that read `.env` files or print environment variables. It replaces matching existing permission rules, including extra patterns in pattern maps such as `bash` and `read`; when existing rules differ, Kilo warns you before replacing them. Permission keys outside the preset stay unchanged. High autonomy isn't auto-approve: the separate **Approval mode** control determines how permission requests are answered.
 
-### 4. Create a workspace
+### 4. Local model (optional)
+
+On supported NVIDIA RTX GPUs on Windows and Linux, onboarding offers an optional **Local model** step. Select **Install in the background** to start downloading a recommended model from the public NVIDIA catalog and continue setup while it downloads, or select **Skip** to continue without a local model. **Continue** becomes available after the download starts, and also when no model fits your hardware. If the catalog fails to load, retry or skip the step. See [Local inference](/docs/desktop/features/local-inference) for details.
+
+### 5. Create a workspace {% #5-create-a-workspace %}
 
 A workspace groups one or more folders on your machine. The primary folder is the session's working directory; the agent can also access the other folders. A workspace isn't a filesystem sandbox.
 
@@ -61,7 +65,7 @@ The sidebar on the left manages your sessions and workspaces.
 - **New session** (⌘N on macOS, Ctrl+Shift+N on Windows/Linux) opens the New Session page in the workspace selected in the sidebar.
 - **Search** (⌘K / Ctrl+Shift+K) finds past sessions and workspaces.
 - **Saved** lists the chats you've bookmarked and the text you've saved. See [Reading and Saved](/docs/desktop/features/reading#save-text-and-bookmark-chats).
-- **Workspace filter** — choose **All workspaces**, **No workspace** (sessions that aren't in a workspace), or a single workspace. You can also create a [**New workspace**](#4-create-a-workspace) here.
+- **Workspace filter** — choose **All workspaces**, **No workspace** (sessions that aren't in a workspace), or a single workspace. You can also create a [**New workspace**](#5-create-a-workspace) here.
 - **Session list options** {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} — organize the list:
   - **Grouping**: **Status**, **Workspace**, **Updated**, or **Workspace Board** (one section per [workspace board](/docs/desktop/features/workspace-board) column).
   - **Ordering**: **Updated** or **Title**.
@@ -112,6 +116,8 @@ The controls around the input let you:
 - **Pick a model** for the chat. The available models depend on how you're signed in and which providers you've connected. The list can include [Kilo Gateway](/docs/gateway) models, provider models you've added, or a [local model](/docs/desktop/features/local-inference) you've added. The picker labels free models **Free** and models that use your own API key **BYOK**. Select the {% svgIcon src="/docs/img/desktop/info.svg" /%} info button next to a model to see its details, such as pricing and context window; for models that don't come through the Kilo Gateway, such as local models or providers you've added, it also shows the model ID with **Copy**. Use the filter to show only free models. Free models may use your data for training; see [Privacy](/docs/desktop/settings/general#privacy). Each chat keeps its own model and effort. New chats start with the model you last picked for a new chat.
 
 Below the input, an open chat shows where its changes go: **Local** or the name of its worktree. You choose this when you [start the session](#start-a-session).
+
+After a chat has run, the footer also shows a circular context meter with the used percentage, session input and output token totals, and the session cost in USD. The meter shows **Unknown** instead of a percentage when the context window is unknown and uses warning styling above 85% full. Selecting the meter opens a popover with the used and total context (or **Unknown**), a progress bar, a **Token usage** breakdown (**Input**, **Output**, **Reasoning**, **Cache read**, **Cache write**), session and last-turn cost, and per-model cost shares with input and output tokens and cost. A new chat shows no usage before its first message.
 
 ### Send your first message
 

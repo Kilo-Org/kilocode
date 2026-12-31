@@ -92,9 +92,14 @@ describe("VS Code managed-policy CLI parsing", () => {
 describe("VS Code managed-policy selector and list parsing", () => {
   it("lists all VS Code catalog entries with shared groups", () => {
     const rows = listScenarios()
-    expect(rows).toHaveLength(106)
+    expect(rows).toHaveLength(109)
     expect(rows.map((row) => row.id)).toContain("BIN-01-neutral")
     expect(rows.map((row) => row.id)).toContain("CFG-01-byok")
+    expect(rows.filter((row) => row.group === "HIST").map((row) => row.id)).toEqual([
+      "HIST-01-org-history-visibility",
+      "HIST-02-org-history-scope-reconnect-expiry",
+      "HIST-03-org-history-agent-manager-restore",
+    ])
     expect(formatList(listScenarios(["BIN-01-neutral"]))).toBe(
       "BIN-01-neutral\tBIN\tManaged policy with no restrictions; read succeeds",
     )
@@ -103,6 +108,8 @@ describe("VS Code managed-policy selector and list parsing", () => {
   it("filters lists by groups and prefixes", () => {
     expect(listScenarios(["CFG-01-"]).map((row) => row.id)).toEqual(["CFG-01-byok"])
     expect(listScenarios(["RELOAD"]).map((row) => row.group)).toEqual(["RELOAD", "RELOAD", "RELOAD", "RELOAD"])
+    expect(listScenarios(["HIST"]).map((row) => row.group)).toEqual(["HIST", "HIST", "HIST"])
+    expect(listScenarios(["HIST-02-"]).map((row) => row.id)).toEqual(["HIST-02-org-history-scope-reconnect-expiry"])
     expect(listScenarios(["BIN-01-neutral", "CFG-01-byok"])).toHaveLength(2)
   })
 
@@ -111,9 +118,10 @@ describe("VS Code managed-policy selector and list parsing", () => {
     expect(() => resolveSelection(["BIN-04"])).toThrow("Unknown scenario selector")
   })
 
-  it("resolves UI, chat, and reload selections consistently", () => {
+  it("resolves UI, chat, reload, and history selections consistently", () => {
     const all = resolveSelection([])
     expect(all.ui).toHaveLength(18)
+    expect(all.history).toHaveLength(3)
     expect(all.chat.length + all.reload.size + all.ui.length).toBe(106)
 
     const targeted = resolveSelection(["BIN-01-neutral", "CFG-01-byok"])
@@ -121,5 +129,12 @@ describe("VS Code managed-policy selector and list parsing", () => {
     expect(targeted.ui.map((scenario) => scenario.id)).toEqual(["CFG-01-byok"])
     expect([...targeted.chatIds]).toEqual(["BIN-01-neutral"])
     expect(targeted.reload.size).toBe(0)
+    expect(targeted.history).toHaveLength(0)
+
+    const history = resolveSelection(["HIST-01-org-history-visibility"])
+    expect(history.history.map((scenario) => scenario.id)).toEqual(["HIST-01-org-history-visibility"])
+    expect(history.ui).toHaveLength(0)
+    expect(history.chat).toHaveLength(0)
+    expect(history.reload.size).toBe(0)
   })
 })

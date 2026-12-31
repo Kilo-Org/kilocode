@@ -43,4 +43,65 @@ describe("team management documentation", () => {
       "Only Owners and Admins can edit routes for Enterprise organizations where Organization Auto is available",
     )
   })
+
+  it("documents the current profile navigation and member removal flow", () => {
+    expect(teamManagement).toContain(
+      "**Your Organizations**, and select **View details**",
+    )
+    expect(teamManagement).toContain("**Select Edit member** next to the member")
+    expect(teamManagement).toContain("**Click Delete**, then **Confirm**")
+    expect(teamManagement).not.toContain("**Navigate to Organization Tab**")
+    expect(teamManagement).not.toContain("Click \"Remove\" button")
+    expect(teamManagement).not.toContain("Organization tab")
+  })
+
+  it("keeps the sub-organization invite rule out of the SSO-enforced section", () => {
+    const ssoStart = teamManagement.indexOf("### SSO-Enforced Organizations")
+    const removingStart = teamManagement.indexOf("## Removing Team Members")
+    expect(ssoStart).toBeGreaterThan(-1)
+    expect(removingStart).toBeGreaterThan(ssoStart)
+    const ssoSection = teamManagement.slice(ssoStart, removingStart)
+    const inviteRule =
+      "Inviting a member to a sub-organization requires that the invitee is a current human member of the live parent organization, both when the invitation is created and when it is accepted."
+    expect(ssoSection).not.toContain(
+      "Inviting a member to a sub-organization requires",
+    )
+    expect(teamManagement).toContain(inviteRule)
+    expect(teamManagement.split(inviteRule)).toHaveLength(2)
+  })
+
+  it("documents assigning parent-organization members to child teams", () => {
+    const sectionStart = teamManagement.indexOf(
+      "## Assigning Members to Child Teams",
+    )
+    const removingStart = teamManagement.indexOf("## Removing Team Members")
+    expect(sectionStart).toBeGreaterThan(-1)
+    expect(removingStart).toBeGreaterThan(sectionStart)
+    const section = teamManagement.slice(sectionStart, removingStart)
+
+    expect(section).toContain("parent organization's Organization page")
+    expect(section).toContain("**Active members** row")
+    expect(section).toContain("**Select Edit member**")
+    expect(section).toContain("**Under Child teams**")
+    expect(section).toContain("direct child teams")
+    expect(section).toContain("Owners, Admins, and Billing Managers")
+    expect(section).toContain("Members cannot assign child teams")
+    expect(section).toContain(
+      "adds them to each selected child team as a **Member**",
+    )
+    expect(section).toContain(
+      "without changing their parent-organization membership or role",
+    )
+    expect(section).toContain(
+      "Existing elevated child-team memberships (**Owner**, **Admin**, or **Billing Manager**) are locked",
+    )
+    expect(section).toContain("Manage those memberships in the child team itself")
+    expect(section).toContain(
+      "Plain **Member** child-team assignments can be added or removed",
+    )
+    expect(section).toContain(
+      "requires an available seat when that child team enforces seat capacity",
+    )
+    expect(section).toContain("Changes apply immediately")
+  })
 })

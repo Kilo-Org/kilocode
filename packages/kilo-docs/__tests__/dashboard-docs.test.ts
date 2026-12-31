@@ -71,6 +71,23 @@ describe("dashboard organization overview documentation", () => {
     expect(overview).not.toContain("Quick actions")
   })
 
+  it("documents the Integrations sidebar summary", () => {
+    const page = read()
+
+    expect(page).toContain(
+      "- **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, Slack, Linear, and DoltHub for organization workflows, plus existing Discord connections.",
+    )
+  })
+
+  it("documents the Providers tab filters", () => {
+    const page = read()
+
+    expect(page).toContain(
+      "- Filter the **Providers** tab further by **No training**, **ZDR**, **Requires**, and **Headquarters**",
+    )
+    expect(page).not.toContain("**No training**, **ZDR**, **Region**, and **Headquarters**")
+  })
+
   it("documents plan and role visibility for overview cards", () => {
     const page = read()
     const start = page.indexOf("### Organization overview cards")
@@ -122,17 +139,30 @@ describe("dashboard usage documentation", () => {
 
     const usage = page.slice(start, end)
 
-    expect(usage).toContain("- **Cost**")
-    expect(usage).toContain("- **Requests**")
-    expect(usage).toContain("- **Avg Cost / Req**")
-    expect(usage).toContain("- **Tokens**")
-    expect(usage).toContain("- **Active Users**")
+    expect(usage).toContain(
+      "- **Enterprise organizations** - See the **Overview**, **Feature adoption**, and **AI usage** tabs.",
+    )
+    expect(usage).toContain("- **Non-Enterprise organizations** - See a single **Usage** tab.")
+    expect(usage).toContain("- **Compute charges** - A separate tab")
+    expect(usage).toContain("kept distinct from model inference")
+    expect(usage).toContain("- **Spend alerts** - A separate tab")
+    expect(usage).toContain("additional tabs")
+    expect(usage).not.toContain(
+      "Compute usage** - Cloud Agent compute usage appears in its own dashboard section",
+    )
+
+    expect(usage).toContain("### Filters & Controls")
+    expect(usage).toContain("- **Scope** - Choose which usage data to view")
+    expect(usage).toContain("- **Period** - Choose the time period")
+    expect(usage).toContain("**Accounts**, **Cost Basis**, and **Filters** are also available")
+    expect(usage).toContain("sidebar drawer")
 
     expect(usage).toContain("- **My Usage**")
-    expect(usage).toContain("- **Page organization**")
+    expect(usage).toContain("shown by name")
     expect(usage).toContain("- **Child organizations**")
     expect(usage).toContain("- **All Organizations**")
-    expect(usage).not.toContain("Only my usage")
+    expect(usage).toContain("**Personal**, individual organizations, and **All Usage**")
+    expect(usage).not.toContain("- **Page organization**")
 
     expect(usage).toContain("- **Today**")
     expect(usage).toContain("- **Yesterday**")
@@ -141,19 +171,28 @@ describe("dashboard usage documentation", () => {
     expect(usage).toContain("- **Past Year**")
     expect(usage).not.toContain("- **All** - Complete usage history")
 
+    expect(usage).toContain("**Summary cards**")
+    expect(usage).toContain("**Cost**")
+    expect(usage).toContain("**Requests**")
+    expect(usage).toContain("**Avg Cost / Req**")
+    expect(usage).toContain("**Tokens**")
+    expect(usage).toContain("**Active Users** (only for organization-wide views)")
     expect(usage).toContain("**Trends** chart")
     expect(usage).toContain("**Features**")
     expect(usage).toContain("**Models**")
     expect(usage).toContain("**Projects**")
-    expect(usage).toContain("**Users**")
-    expect(usage).toContain("**Export CSV**")
+    expect(usage).toContain("for organization-wide scopes, **Users**")
+    expect(usage).toContain("**Detailed Breakdown** table")
+    expect(usage).toContain("**Download CSV**")
+    expect(usage).not.toContain("**Export CSV**")
+    expect(usage).not.toContain("Detailed usage table")
     expect(usage).not.toContain("By Day")
     expect(usage).not.toContain("By Model & Day")
 
     expect(usage).toContain(
-      "Owners, Admins, and Billing Managers can view organization-wide usage",
+      "Owners and Billing Managers can view organization-wide usage",
     )
-    expect(usage).toContain("Members only see their own usage")
+    expect(usage).toContain("Admins and Members only see their own usage")
     expect(usage).not.toContain("Members can view team usage data")
   })
 })
@@ -171,8 +210,16 @@ describe("team analytics usage documentation", () => {
     expect(analytics).not.toContain("Total Spent")
     expect(analytics).not.toContain("Avg Cost per Request")
 
+    expect(analytics).toContain("## Usage Tabs")
+    expect(analytics).toContain("- **Enterprise organizations**")
+    expect(analytics).toContain("- **Non-Enterprise organizations**")
+    expect(analytics).toContain("- **Compute charges** - A separate tab")
+    expect(analytics).toContain("- **Spend alerts** - A separate tab")
+    expect(analytics).toContain("## Filters & Controls")
+
     expect(analytics).toContain("- **My Usage**")
-    expect(analytics).toContain("- **Page organization**")
+    expect(analytics).toContain("- **Organization name**")
+    expect(analytics).not.toContain("- **Page organization**")
     expect(analytics).toContain("- **Child organizations**")
     expect(analytics).toContain("- **All Organizations**")
     expect(analytics).not.toContain("Only my usage")
@@ -188,15 +235,20 @@ describe("team analytics usage documentation", () => {
     expect(analytics).toContain("**Features**")
     expect(analytics).toContain("**Models**")
     expect(analytics).toContain("**Projects**")
-    expect(analytics).toContain("**Users**")
-    expect(analytics).toContain("**Export CSV**")
+    expect(analytics).toContain("for organization-wide scopes, **Users**")
+    expect(analytics).toContain("**Detailed Breakdown** table")
+    expect(analytics).toContain("**Download CSV**")
+    expect(analytics).not.toContain("**Export CSV**")
+    expect(analytics).not.toContain("Detailed usage table")
+    expect(analytics).toContain("**Compute charges** tab")
+    expect(analytics).not.toContain("own section of the dashboard")
     expect(analytics).not.toContain("By Day View")
     expect(analytics).not.toContain("By Model & Day View")
 
     expect(analytics).toContain(
-      "Owners, Admins, and Billing Managers can view organization-wide usage",
+      "Owners and Billing Managers can view organization-wide usage",
     )
-    expect(analytics).toContain("Members only see their own usage")
+    expect(analytics).toContain("Admins and Members only see their own usage")
   })
 
   it("keeps cost-controls usage documentation aligned with current controls and roles", () => {
@@ -209,7 +261,7 @@ describe("team analytics usage documentation", () => {
     expect(costControls).toContain("selected scope and time period (today, yesterday, past week, month, or year)")
     expect(costControls).toContain("broken down by features, models, projects, and users")
     expect(costControls).toContain(
-      "**Owners**, **Admins**, and **Billing Managers** can view per-user usage data",
+      "**Owners** and **Billing Managers** can view per-user usage data",
     )
     expect(costControls).not.toContain("past week, month, year, or all time")
     expect(costControls).not.toContain("broken down by day, by model and day, or by project")

@@ -93,9 +93,8 @@ open class WorktreeSessionEditorManager(
     private var resolvedBase = false
     private var baseResolved = false
     // The answer lands on the EDT after the lookup coroutine has already finished, so a second start()
-    // in between would launch a second lookup and open the first session twice. This spans the whole
+    // in between must not launch a second lookup and open the first session twice. This spans the whole
     // gap; the job's own lifetime does not.
-    private var resolving = false
     override val showsBranchDock: Boolean get() = base()
     override val supportsNewWorktree: Boolean get() = base()
     override val supportsMoveToWorktree: Boolean get() = base()
@@ -113,6 +112,8 @@ open class WorktreeSessionEditorManager(
     private var adopted = false
     private var adopting = false
     private var startedOnce = false
+    private var starting = false
+    private var retryPending = false
     private val refresh: () -> Unit = {
         if (startedOnce && baseResolved && currentUi()?.replaceable() != false) restoreSessions(true)
     }
@@ -140,20 +141,22 @@ open class WorktreeSessionEditorManager(
     }
 
     @RequiresEdt
-    fun start() {
+    open fun start() {
         startedOnce = true
+        if (starting || pending) {
+            retryPending = true
+            return
+        }
         if (baseResolved) {
             startSessions()
             return
         }
-        // A start() that arrives mid-lookup needs nothing: the lookup in flight opens the first session
-        // when it lands, and that is what this call would have done itself.
-        if (resolving) return
-        resolving = true
+        // A start() that arrives mid-lookup is deferred until it settles: a successful lookup already
+        // opens the first session, while a failure reruns start() from settle().
+        starting = true
         cs.launch {
             val resolved = runCatching { resolveBase(worktree.directory) }.getOrDefault(false)
             edt({ !Disposer.isDisposed(this@WorktreeSessionEditorManager) }) {
-                resolving = false
                 resolvedBase = resolved
                 baseResolved = true
                 startSessions()
@@ -161,11 +164,46 @@ open class WorktreeSessionEditorManager(
         }
     }
 
+    /**
+     * Retries a startup that failed while the editor was still in the background. A live session
+     * means startup succeeded (or the user already opened another one). A retry requested while a
+     * reload, lookup, or creation is in flight is deferred and runs only if that attempt leaves the
+     * panel without a session.
+     */
+    @RequiresEdt
+    open fun retryStartIfNeeded() {
+        if (!startedOnce) return
+        if (currentUi()?.id != null) return
+        if (starting || pending) {
+            retryPending = true
+            return
+        }
+        start()
+    }
+
+    @RequiresEdt
+    private fun settle() {
+        if (Disposer.isDisposed(this)) return
+        if (starting || pending) return
+        if (currentUi()?.id != null) {
+            retryPending = false
+            return
+        }
+        if (!retryPending) return
+        retryPending = false
+        start()
+    }
+
     @RequiresEdt
     private fun startSessions() {
+        starting = true
         val ui = currentUi()
         val id = ui?.id
-        val restore: (Boolean) -> Unit = { listed -> if (accepts(ui, id)) restoreSessions(listed) }
+        val restore: (Boolean) -> Unit = { listed ->
+            starting = false
+            if (accepts(ui, id)) restoreSessions(listed)
+            settle()
+        }
         list.reload(failed = { restore(false) }) { restore(true) }
     }
 
@@ -183,14 +221,21 @@ open class WorktreeSessionEditorManager(
         val ui = currentUi()
         val id = ui?.id
         // Root-only lists can omit a live session. Verify it before trusting the persisted binding.
+        starting = true
         list.get(saved) { result ->
-            if (!accepts(ui, id)) return@get
+            starting = false
+            if (!accepts(ui, id)) {
+                settle()
+                return@get
+            }
             val dto = result.getOrElse {
                 if (currentUi() == null) showBlank()
                 onListChanged?.invoke()
+                settle()
                 return@get
             }
             restoreBound(entry.id, saved, dto, listed)
+            settle()
         }
     }
 
@@ -304,6 +349,7 @@ open class WorktreeSessionEditorManager(
                 if (currentUi() == null) showBlank()
                 onListChanged?.invoke()
             }
+            settle()
         }
     }
 

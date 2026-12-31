@@ -13,6 +13,17 @@ https://ai-gateway.kilo.ai/api/v1
 
 For programmatic organization usage data, see the separate [Analytics API reference](https://app.kilo.ai/api/docs) and [organization analytics guide](/docs/collaborate/teams/analytics#analytics-api).
 
+## OpenAPI specification
+
+Retrieve the public OpenAPI 3.1.0 specification for the gateway API:
+
+```
+GET /openapi.json
+HEAD /openapi.json
+```
+
+The full URL is `https://ai-gateway.kilo.ai/api/v1/openapi.json`. No authentication is required, and both `GET` and `HEAD` are supported.
+
 ## Chat completions
 
 Create a chat completion. This is the primary endpoint for interacting with AI models.
@@ -77,7 +88,7 @@ type ChatCompletionRequest = {
 Use `provider` to control provider routing and privacy for a request. Organization policies can only tighten these preferences and routes — for example by restricting providers or requiring stricter privacy settings — and cannot relax a preference you request or an organization policy.
 
 {% callout type="warning" %}
-`providerOptions` is not supported on chat completion requests. Requests that include `providerOptions` are rejected with HTTP `400` and `error_type: "unsupported_field"`. Use `provider` for provider routing and privacy preferences instead.
+`providerOptions` is not supported on LLM proxy routes (chat completions, responses, messages, and Gemini), embeddings, or System One. Requests that include `providerOptions` are rejected with HTTP `400` and `error_type: "unsupported_field"`. Use `provider` for provider routing and privacy preferences instead.
 {% /callout %}
 
 ### Message types
@@ -303,6 +314,8 @@ type ResponsesRequest = {
 
 {% callout type="warning" %}
 The Responses API is stateless. Requests that include `store: true` or `previous_response_id` are rejected with HTTP `400` (`error_type: "unsupported_field"`). Other additional OpenAI Responses API fields pass through.
+
+`providerOptions` is also not supported on the Responses API. Requests that include `providerOptions` are rejected with HTTP `400` and `error_type: "unsupported_field"`. Use `provider` for provider routing and privacy preferences instead.
 {% /callout %}
 
 ### Response
@@ -335,6 +348,8 @@ The request accepts standard Anthropic Messages API fields, including `model`, `
 
 The gateway returns an Anthropic-compatible message object with `id`, `type`, `role`, `content`, `stop_reason`, and `usage`. When `stream` is `true`, the response is an Anthropic-compatible SSE stream.
 
+`providerOptions` is not supported on the Messages API. Requests that include `providerOptions` are rejected with HTTP `400` and `error_type: "unsupported_field"`. Use `provider` for provider routing and privacy preferences instead.
+
 ## Gemini API
 
 Call Gemini-native `generateContent` and `streamGenerateContent` routes. These routes are available under both the default base URL and the `v1beta` compatibility base URL:
@@ -344,11 +359,19 @@ POST https://ai-gateway.kilo.ai/api/v1/models/{model}:generateContent
 POST https://ai-gateway.kilo.ai/api/v1/models/{model}:streamGenerateContent?alt=sse
 POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:generateContent
 POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:streamGenerateContent?alt=sse
+POST https://ai-gateway.kilo.ai/api/v1/{model}:generateContent
+POST https://ai-gateway.kilo.ai/api/v1/{model}:streamGenerateContent?alt=sse
+POST https://ai-gateway.kilo.ai/api/v1beta/{model}:generateContent
+POST https://ai-gateway.kilo.ai/api/v1beta/{model}:streamGenerateContent?alt=sse
 ```
 
-`{model}` is the model ID. The request body uses Gemini API fields such as `contents`, `systemInstruction`, and `generationConfig`.
+`{model}` is the model ID. The gateway accepts both the `models/{model}` form and the bare `{model}` form under `/api/v1` and `/api/v1beta`. The request body uses Gemini API fields such as `contents`, `systemInstruction`, and `generationConfig`.
 
 Authentication follows the same rules as chat completions: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous access is limited to free models.
+
+Both Gemini route forms share the same OAuth resource rule: they have no endpoint-specific protected resource metadata documents, so use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` indicator instead of an exact endpoint URL. See [OAuth 2.1 for third-party apps](/docs/gateway/oauth).
+
+`providerOptions` is not supported on Gemini-style routes. Requests that include `providerOptions` are rejected with HTTP `400` and `error_type: "unsupported_field"`. Use `provider` for provider routing and privacy preferences instead.
 
 ### Request example
 
@@ -382,6 +405,10 @@ POST /systemone
 By default, the gateway forwards each request to OpenRouter using the platform credential, so no OpenRouter key is required. Requests route to the Vercel AI Gateway when your user or organization BYOK key, or your organization gateway settings, direct them there. Models served only by Vercel are not supported.
 
 Any System One model in OpenRouter's catalog is accepted; non-System One models return `404`. When a request omits the model, it defaults to `typesafe/jev-1.13`, and the bare `jev-1.13` SDK model ID is accepted as an alias for it.
+
+{% callout type="warning" %}
+`providerOptions` is not supported on System One requests. Requests that include `providerOptions` are rejected with HTTP `400` and `error_type: "unsupported_field"`. Use `provider` for provider routing and privacy preferences instead.
+{% /callout %}
 
 Gateway authentication, rate limits, and organization policy apply, and balance checks apply to default routes. Upstream usage on default routes is billed to your Kilo account. BYOK routes don't require Kilo credits and bill upstream usage to the BYOK provider key instead.
 
@@ -457,7 +484,52 @@ Retrieve available models grouped by provider.
 GET /models-by-provider
 ```
 
-No authentication required. The response groups models by provider ID. Each model entry uses the same fields as `GET /models`, including `id`, `name`, `context_length`, and `pricing`.
+No authentication required. The response returns provider groups and OpenRouter catalog model entries rather than the flat OpenAI-compatible model list from `GET /models`:
+
+```json
+{
+  "providers": [
+    {
+      "slug": "anthropic",
+      "name": "Anthropic",
+      "displayName": "Anthropic",
+      "dataPolicy": {
+        "training": false,
+        "retainsPrompts": false,
+        "canPublish": false
+      },
+      "models": [
+        {
+          "slug": "anthropic/claude-sonnet-4.6",
+          "name": "Claude Sonnet 4.6",
+          "author": "anthropic",
+          "description": "Claude Sonnet 4.6 model card",
+          "context_length": 200000,
+          "input_modalities": ["text", "image"],
+          "output_modalities": ["text"],
+          "group": "Anthropic",
+          "updated_at": "2026-01-15T00:00:00Z",
+          "endpoint": {
+            "provider_name": "Anthropic",
+            "context_length": 200000,
+            "pricing": {
+              "prompt": "0.000003",
+              "completion": "0.000015"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "total_providers": 1,
+  "total_models": 1,
+  "generated_at": "2026-01-15T00:00:00Z"
+}
+```
+
+The top-level response contains `providers`, `total_providers`, `total_models`, and `generated_at`. Each provider entry includes `slug`, `name`, `displayName`, `dataPolicy`, and `models`. Each model entry uses OpenRouter catalog fields such as `slug`, `name`, `author`, `description`, `context_length`, `input_modalities`, `output_modalities`, `group`, `updated_at`, and `endpoint`.
+
+Send the optional `X-KiloCode-OrganizationId` header to filter the response to the models available to an organization.
 
 ## List model endpoints
 
@@ -561,6 +633,10 @@ type EmbeddingRequest = {
 ```
 
 `input` accepts a single string, an array of strings, a single token-ID array (`number[]`), or an array of token-ID arrays (`number[][]`). Each request accepts up to 2048 inputs. `provider` uses the same routing and privacy preferences as chat completions, and organization policy can only tighten them. When `dimensions` is set, fixed-dimension embedding models reject conflicting values.
+
+{% callout type="warning" %}
+`providerOptions` is not supported on embeddings requests. Requests that include `providerOptions` are rejected with HTTP `400` and `error_type: "unsupported_field"`. Use `provider` for provider routing and privacy preferences instead.
+{% /callout %}
 
 ### Response
 
@@ -791,6 +867,16 @@ The gateway does not use a single error envelope. Always branch on the HTTP stat
   }
 }
 ```
+
+### Machine-readable error types
+
+Some responses include a machine-readable `error_type` so callers can handle them without parsing human-readable text:
+
+| `error_type` | HTTP Status | Details |
+|---|---|---|
+| `paid_model_auth_required` | `401` | The model requires authentication or a paid credential. The response includes `error.code: "PAID_MODEL_AUTH_REQUIRED"`. |
+| `model_data_consent_required` | `400` | Data collection consent is required for the requested model. The response sends `x-should-retry: false` and `error.code: "MODEL_DATA_CONSENT_REQUIRED"`. User requests include `metadata.modelId` and `metadata.consentUrl`; organization bot keys receive a message-only response. |
+| `data_collection_required` | `400` | The request requires data collection, or requests zero data retention (`zdr: true`) but no zero-data-retention provider is available. |
 
 {% callout type="info" %}
 When the gateway receives a 402 (Payment Required) from an upstream provider, it returns 503 to the client to avoid exposing internal billing details.

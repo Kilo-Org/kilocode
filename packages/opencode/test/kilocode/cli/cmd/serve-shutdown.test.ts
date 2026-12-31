@@ -35,7 +35,7 @@ process.stdin.once("data", () => process.emit("SIGTERM"))
       env: {
         ...process.env,
         HOME: tmp.path,
-        KILO_TEST_HOME: tmp.path,
+        USERPROFILE: tmp.path,
         XDG_CONFIG_HOME: path.join(tmp.path, "config"),
         XDG_DATA_HOME: path.join(tmp.path, "data"),
         XDG_STATE_HOME: path.join(tmp.path, "state"),

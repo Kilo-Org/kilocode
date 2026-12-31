@@ -47,6 +47,8 @@ import ai.kilocode.rpc.dto.HostedWorkspaceSessionDto
 import ai.kilocode.rpc.dto.HostedProviderDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloWorkspaceStateDto
+import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedIDs
@@ -175,6 +177,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         PropertiesComponent.getInstance(project).unsetValue("kilo.agentManager.layout")
         installBrowser()
         coroutines = TestCoroutines()
+        edt { service<PendingWorktreePrompt>().loadState(PendingWorktreePrompt.State()) }
         rpc = FakeWorktreeRpcApi()
         service = KiloWorktreeService(coroutines.scope, rpc)
         ApplicationManager.getApplication().replaceService(KiloWorktreeService::class.java, service, testRootDisposable)
@@ -192,6 +195,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
     override fun tearDown() {
         try {
             edt { service<WorktreeNameCache>().clear() }
+            edt { service<PendingWorktreePrompt>().loadState(PendingWorktreePrompt.State()) }
             coroutines.close(::pump)
         } finally {
             PropertiesComponent.getInstance(project).setValue("kilo.agentManager.layout", stored)
@@ -271,6 +275,43 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val file = edt {
             editors.openFiles.filterIsInstance<KiloVirtualFile>().single { it.path.params["path"] == "feature/y" }
         }
+        assertNull(edt { selectedValue(list) })
+        assertEquals(listOf(second), edt { editors.selectedFiles.toList() })
+        assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
+    }
+
+    fun `test background worktree creation with a prompt starts the agent without focusing its tab`() {
+        val sessions = fakeSessions("feature/y")
+        val gate = CompletableDeferred<Unit>()
+        rpc.beforeCreate = { gate.await() }
+        val controller = WorktreeController(service, "/test", coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        val editors = FileEditorManager.getInstance(project)
+        val first = myFixture.addFileToProject("src/First.kt", "fun first() = Unit").virtualFile
+        val second = myFixture.addFileToProject("src/Second.kt", "fun second() = Unit").virtualFile
+        val list = edt { tree(panel) }
+        edt { editors.openFile(first, true) }
+        flush()
+
+        edt { controller.create("feature/y", null, prompt = PendingPrompt("build it")) }
+        edt { editors.openFile(second, true) }
+        waitUntil { edt { selectedValue(list) == null } }
+
+        gate.complete(Unit)
+        waitUntil {
+            edt {
+                controller.model.size == 1 && !controller.isPending(controller.model.getElementAt(0).id) &&
+                    editors.openFiles.filterIsInstance<KiloVirtualFile>().any { it.path.params["path"] == "feature/y" }
+            }
+        }
+        val file = edt {
+            editors.openFiles.filterIsInstance<KiloVirtualFile>().single { it.path.params["path"] == "feature/y" }
+        }
+        edt { editors.getEditors(file).forEach { it.component } }
+        waitUntil { sessions.prompts.any { it.first == "ses_worktree" && it.second == "feature/y" } }
+        val sent = sessions.prompts.single { it.first == "ses_worktree" && it.second == "feature/y" }
+        assertEquals("build it", sent.third.parts.single().text)
+        assertEquals(1, sessions.prompts.size)
         assertNull(edt { selectedValue(list) })
         assertEquals(listOf(second), edt { editors.selectedFiles.toList() })
         assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
@@ -411,6 +452,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
 
     fun `test configure creates the worktree only after the dialog closes`() {
         val order = mutableListOf<String>()
+        fakeSessions("feature/y")
         val section = edt { AgentManagerLayout(PropertiesComponent.getInstance(project)).create("Planning") }
         val other = edt { AgentManagerLayout(PropertiesComponent.getInstance(project)).create("Shipping") }
         val plan = NewWorktreePlan.Create("feature/y", "main", PendingPrompt("build it"), section = section.key)
@@ -421,7 +463,11 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             AgentManagerPanel(testRootDisposable, controller, project, dialog = { _, _ -> FakeWorktreeDialog(plan, order) })
         }
         val view = tree(panel)
-        edt { assertTrue(view.select(other.key)) }
+        edt {
+            val entry = view.hierarchy.entries.getValue(section.key)
+            view.collapsePath(TreePath(entry.path))
+            assertTrue(view.select(other.key))
+        }
 
         edt { panel.configure(onCreate = { order += "switch" }) }
 
@@ -429,9 +475,12 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         assertEquals(listOf("show", "switch"), order)
         val pending = edt { controller.model.getElementAt(0) }
         edt {
+            val entry = view.hierarchy.entries.getValue(section.key)
+            assertTrue(view.isExpanded(TreePath(entry.path)))
             assertEquals(pending.id, view.selected()?.key)
+            assertTrue(view.isVisible(TreePath(view.hierarchy.entries.getValue(pending.id).path)))
             assertEquals(section.key, panel.section())
-            assertSame(view.hierarchy.entries.getValue(section.key), view.hierarchy.entries.getValue(pending.id).parent)
+            assertSame(entry, view.hierarchy.entries.getValue(pending.id).parent)
             assertEquals(pending.id, (view.hierarchy.entries.getValue(section.key).firstChild as ActiveEntry).key)
             assertTrue(view.select(other.key))
         }
@@ -560,6 +609,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
 
     fun `test Add Local opens the existing worktree dialog`() {
         val order = mutableListOf<String>()
+        fakeSessions("feature/local")
         val plan = NewWorktreePlan.Create("feature/local", "main", PendingPrompt("build locally"))
         val controller = WorktreeController(service, "/test", coroutines.scope)
         val panel = edt {
@@ -634,7 +684,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test move submenu follows section order and colors and leaves the destination collapsed`() {
+    fun `test move submenu follows section order and colors and expands the destination`() {
         val item = worktree("aardvark")
         rpc.listed += listOf(main(), item)
         val sections = edt {
@@ -685,11 +735,13 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
 
             val destination = view.hierarchy.entries.getValue(sections.first().key)
             view.collapsePath(TreePath(destination.path))
+            assertFalse(view.isExpanded(TreePath(destination.path)))
             actions.first().actionPerformed(event)
             assertSame(destination, view.hierarchy.entries.getValue(item.id).parent)
-            assertEquals(destination.key, view.selected()?.key)
+            assertEquals(item.id, view.selected()?.key)
             assertEquals(destination.key, panel.section())
-            assertFalse(view.isVisible(TreePath(view.hierarchy.entries.getValue(item.id).path)))
+            assertTrue(view.isExpanded(TreePath(destination.path)))
+            assertTrue(view.isVisible(TreePath(view.hierarchy.entries.getValue(item.id).path)))
             val current = AnActionEvent.createFromAnAction(actions.first(), null, ActionPlaces.POPUP, event.dataContext)
             actions.first().update(current)
             assertFalse(current.presentation.isEnabled)
@@ -868,6 +920,32 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             assertEquals(shipping.key, restored.parent(b.id))
         }
         assertTrue(rpc.reorders.isEmpty())
+    }
+
+    fun `test worktrees drag into a collapsed section and it expands`() {
+        val item = worktree("aardvark")
+        rpc.listed += listOf(main(), item)
+        val section = edt { AgentManagerLayout(PropertiesComponent.getInstance(project)).create("Planning") }
+        val controller = WorktreeController(service, project.basePath!!, coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        edt { controller.reload() }
+        flush()
+        val view = tree(panel)
+        layout(view)
+
+        edt {
+            val entry = view.hierarchy.entries.getValue(section.key)
+            val path = TreePath(entry.path)
+            view.collapsePath(path)
+            view.over(item.id, center(view.regions.cell(entry)))
+            view.drop()
+            assertTrue(view.isExpanded(path))
+            assertSame(entry, view.hierarchy.entries.getValue(item.id).parent)
+            assertEquals(item.id, view.selected()?.key)
+        }
+        edt { controller.reload() }
+        flush()
+        assertEquals(section.key, AgentManagerLayout(PropertiesComponent.getInstance(project)).parent(item.id))
     }
 
     fun `test worktrees drag into a section and back below the primary checkout using the shared tree`() {
@@ -4072,6 +4150,30 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
 
     private fun hostsFile(file: VirtualFile?): Boolean =
         (file as? KiloVirtualFile)?.path?.kind == HostedWorkspaceEditorKind.ID
+
+    private fun fakeSessions(path: String): FakeSessionRpcApi {
+        val sessions = FakeSessionRpcApi().also { it.session = it.session.copy(id = "ses_worktree", directory = path) }
+        project.replaceService(
+            KiloSessionService::class.java,
+            KiloSessionService(project, coroutines.scope, sessions),
+            testRootDisposable,
+        )
+        ApplicationManager.getApplication().replaceService(
+            KiloAppService::class.java,
+            KiloAppService(coroutines.scope, FakeAppRpcApi().also {
+                it.state.value = KiloAppStateDto(KiloAppStatusDto.READY)
+            }),
+            testRootDisposable,
+        )
+        ApplicationManager.getApplication().replaceService(
+            KiloWorkspaceService::class.java,
+            KiloWorkspaceService(coroutines.scope, FakeWorkspaceRpcApi().also {
+                it.state.value = KiloWorkspaceStateDto(KiloWorkspaceStatusDto.READY)
+            }),
+            testRootDisposable,
+        )
+        return sessions
+    }
 
     private fun main(): WorktreeDto {
         val base = project.basePath!!

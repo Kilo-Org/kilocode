@@ -324,7 +324,6 @@ export async function drive(
     npm_config_userconfig: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CEILING_DIRECTORIES: `${dirname(home)}:${build.root}/kilo`,
-    ...(session === "apply-patch" && { KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` }),
     ...(session === "code-mode" && { KILO_EXPERIMENTAL_CODE_MODE: "1" }),
     ...(session === "custom-tools" && { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }),
   }

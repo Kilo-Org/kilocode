@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect" // kilocode_change - Option added for kilo-exa transport dispatch
+import { Effect, Schema } from "effect" // kilocode_change
 import { HttpClient } from "effect/unstable/http"
 import * as Tool from "./tool"
 import * as McpWebSearch from "./mcp-websearch"
@@ -7,7 +7,6 @@ import DESCRIPTION from "./websearch.txt"
 import { checksum } from "@opencode-ai/core/util/encode"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { RuntimeFlags } from "@/effect/runtime-flags"
-import { Auth } from "@/auth" // kilocode_change - source Kilo bearer for Kilo-REST transport
 import { Env } from "@/env" // kilocode_change - config via Env.Service instead of process.env reads
 
 const MAX_RESULTS = 10 // kilocode_change - cap numResults across all transports
@@ -114,7 +113,6 @@ export const WebSearchTool = Tool.define(
   Effect.gen(function* () {
     const http = yield* HttpClient.HttpClient
     const flags = yield* RuntimeFlags.Service
-    const authSvc = yield* Auth.Service // kilocode_change - source Kilo bearer for Kilo-REST transport
     const env = yield* Env.Service // kilocode_change - config via Env.Service instead of process.env reads
 
     return {
@@ -140,36 +138,10 @@ export const WebSearchTool = Tool.define(
           )
           // kilocode_change end
           const title = webSearchProviderLabel(provider)
-          // kilocode_change start - Kilo-REST Exa transport
-          // Precedence:
-          //   provider="kilo-exa"          -> kilo-rest  (auth required)
-          //   provider="exa" + EXA_API_KEY -> mcp-exa-byok     (BYOK wins)
-          //   provider="exa" + Kilo auth   -> kilo-rest        (new default for authed users)
-          //   provider="exa" + no auth     -> mcp-exa-unauth   (preserves current fallback)
-          //   provider="parallel"          -> mcp-parallel     (unchanged)
-          const kiloToken = yield* Effect.gen(function* () {
-            if (provider !== "exa" && provider !== "kilo-exa") return undefined as string | undefined
-            const info = yield* authSvc.get("kilo")
-            if (!info) return undefined
-            return info.type === "api" ? info.key : info.type === "oauth" ? info.access : undefined
-          })
-          const transport =
-            provider === "kilo-exa"
-              ? "kilo-rest"
-              : provider === "parallel"
-                ? "mcp-parallel"
-                : provider === "exa" && exaKey
-                  ? "mcp-exa-byok"
-                  : provider === "exa" && kiloToken
-                    ? "kilo-rest"
-                    : "mcp-exa-unauth"
-          // kilocode_change end
-          // kilocode_change start - add transport to metadata
           yield* ctx.metadata({
             title: `${title} "${params.query}"`,
-            metadata: { provider, transport },
+            metadata: { provider }, // kilocode_change - resolve the transport only after permission
           })
-          // kilocode_change end
 
           yield* ctx.ask({
             permission: "websearch",
@@ -185,20 +157,21 @@ export const WebSearchTool = Tool.define(
             },
           })
 
-          // kilocode_change start - dispatch Kilo-REST transport
-          const result = yield* transport === "kilo-rest"
-            ? kiloToken
-              ? KiloExa.callKiloExa(
-                  http,
-                  {
-                    query: params.query,
-                    type: params.type,
-                    numResults: params.numResults,
-                  },
-                  kiloToken,
-                )
-              : Effect.die(new Error("KILO_WEBSEARCH_PROVIDER=kilo-exa requires Kilo auth; run `kilo auth login`"))
-            : callProvider(http, provider, params, ctx, { exa: exaKey, parallel: parallelKey }) // kilocode_change
+          // kilocode_change start - an explicit Kilo override never sends a query to an anonymous provider
+          const hosted =
+            provider === "kilo-exa" || (provider === "exa" && !exaKey)
+              ? yield* KiloExa.callKiloExa(params, ctx.abort, provider === "kilo-exa")
+              : undefined
+          const transport =
+            hosted !== undefined
+              ? "kilo-rest"
+              : provider === "parallel"
+                ? "mcp-parallel"
+                : exaKey
+                  ? "mcp-exa-byok"
+                  : "mcp-exa-unauth"
+          const result =
+            hosted ?? (yield* callProvider(http, provider, params, ctx, { exa: exaKey, parallel: parallelKey }))
           // kilocode_change end
 
           return {

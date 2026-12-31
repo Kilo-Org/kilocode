@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
 import {
   dockerTarget,
@@ -21,7 +21,16 @@ import {
   managedPolicyExitCode,
   type ManagedPolicyReport,
 } from "@kilocode/kilo-e2e/managed-policy/report"
-import { fallbackTuiCases, finalizeTuiReport, scanTuiArtifacts, type TuiReportInput } from "./report"
+import { fallbackTuiCases, finalizeTuiReport, scanTuiArtifacts, type ShellMode, type TuiReportInput } from "./report"
+import {
+  dockerBinaryTarget,
+  normalizeDigest,
+  PrebuiltError,
+  sha256,
+  validateDistribution,
+  validateHelpers,
+  type HelperDigests,
+} from "./prebuilt"
 
 const dir = import.meta.dir
 const packageRoot = resolve(dir, "../../..")
@@ -46,10 +55,13 @@ class SetupError extends Error {
 export type Options = {
   help: boolean
   list: boolean
-  zsh: boolean
+  shell: ShellMode
   noBuild: boolean
   artifacts?: string
   platform?: string
+  prebuilt?: string
+  expectedSha256?: string
+  helpers?: string
   selectors: string[]
 }
 
@@ -59,9 +71,13 @@ export function usage() {
     "       bun script/kilocode/managed-policy/run.ts [options] [-- selectors...]",
     "",
     "Options:",
-    "  --list             List matching scenario IDs and exit (106 Bash cases by default; 11 with --zsh)",
-    "  --zsh              Run the 11-case zsh group when no selectors are given (SHELL, BIN-04-, CFG-16-, RL-01-)",
+    "  --list             List matching scenario IDs and exit (106 Bash cases by default; 11 with a shell option)",
+    "  --zsh, --sh, --dash, --ksh  Run the 11-case shell group with that interpreter when no selectors are given",
+    "                     (SHELL, BIN-04-, CFG-16-, RL-01-)",
     "  --no-build         Reuse the existing dist/@kilocode/cli-<target>/bin/kilo",
+    "  --prebuilt <dir>   Reuse a staged CLI bin directory; verify complete distribution and target",
+    "  --expected-sha256 <hex>  Require the CLI binary SHA-256 to match (with --no-build or --prebuilt)",
+    "  --helpers <dir>    Reuse pre-staged helper inputs (container.js, seed.js, mcp-lifecycle-stdio.js)",
     "  --artifacts <dir>  Store run artifacts under <dir>/policy-<id> (default: packages/opencode/.artifacts)",
     "  --platform <value> Linux target: linux/arm64|linux/amd64 (also linux-arm64|linux-x64, arm64|x64)",
     "  --help, -h         Show this help",
@@ -77,7 +93,7 @@ export function usage() {
 }
 
 export function parseArgs(argv: string[]): Options {
-  const options: Options = { help: false, list: false, zsh: false, noBuild: false, selectors: [] }
+  const options: Options = { help: false, list: false, shell: "bash", noBuild: false, selectors: [] }
   let passthrough = false
   for (let index = 0; index < argv.length; index++) {
     const arg = argv.at(index)
@@ -98,12 +114,38 @@ export function parseArgs(argv: string[]): Options {
       options.list = true
       continue
     }
-    if (arg === "--zsh") {
-      options.zsh = true
+    if (arg === "--zsh" || arg === "--sh" || arg === "--dash" || arg === "--ksh") {
+      options.shell = arg.slice(2) as ShellMode
       continue
     }
     if (arg === "--no-build") {
       options.noBuild = true
+      continue
+    }
+    if (arg === "--prebuilt" || arg.startsWith("--prebuilt=")) {
+      const value = arg === "--prebuilt" ? argv[++index] : arg.slice("--prebuilt=".length)
+      if (!value || (arg === "--prebuilt" && value.startsWith("--"))) {
+        throw new UsageError(`Missing value for --prebuilt\n\n${usage()}`)
+      }
+      options.prebuilt = value
+      continue
+    }
+    if (arg === "--expected-sha256" || arg.startsWith("--expected-sha256=")) {
+      const value = arg === "--expected-sha256" ? argv[++index] : arg.slice("--expected-sha256=".length)
+      if (!value || (arg === "--expected-sha256" && value.startsWith("--"))) {
+        throw new UsageError(`Missing value for --expected-sha256\n\n${usage()}`)
+      }
+      const digest = normalizeDigest(value)
+      if (!digest) throw new UsageError(`Invalid --expected-sha256 value: expected 64 lowercase hex characters`)
+      options.expectedSha256 = digest
+      continue
+    }
+    if (arg === "--helpers" || arg.startsWith("--helpers=")) {
+      const value = arg === "--helpers" ? argv[++index] : arg.slice("--helpers=".length)
+      if (!value || (arg === "--helpers" && value.startsWith("--"))) {
+        throw new UsageError(`Missing value for --helpers\n\n${usage()}`)
+      }
+      options.helpers = value
       continue
     }
     if (arg === "--artifacts" || arg.startsWith("--artifacts=")) {
@@ -125,6 +167,12 @@ export function parseArgs(argv: string[]): Options {
     if (arg.startsWith("--")) throw new UsageError(`Unknown option: ${arg}\n\n${usage()}`)
     options.selectors.push(arg)
   }
+  if (options.prebuilt && options.noBuild) {
+    throw new UsageError(`Use either --prebuilt or --no-build, not both\n\n${usage()}`)
+  }
+  if (options.expectedSha256 && !options.noBuild && !options.prebuilt) {
+    throw new UsageError(`--expected-sha256 requires --no-build or --prebuilt\n\n${usage()}`)
+  }
   return options
 }
 
@@ -140,7 +188,7 @@ export function platformTarget(value: string | undefined): DockerTarget {
   throw new UsageError(`Unsupported --platform value "${value}". Use linux/arm64 or linux/amd64.`)
 }
 
-export function chosenSelectors(options: Pick<Options, "selectors" | "zsh">): string[] {
+export function chosenSelectors(options: Pick<Options, "selectors" | "shell">): string[] {
   if (options.selectors.some((selector) => !selector.trim())) {
     throw new UsageError("Scenario selector contains an empty token")
   }
@@ -151,10 +199,10 @@ export function chosenSelectors(options: Pick<Options, "selectors" | "zsh">): st
     throw new UsageError(error instanceof Error ? error.message : String(error))
   }
   if (tokens.length) return tokens
-  return options.zsh ? [...ZSH_SCENARIO_SELECTORS] : []
+  return options.shell === "bash" ? [] : [...ZSH_SCENARIO_SELECTORS]
 }
 
-export function resolveSelection(options: Pick<Options, "selectors" | "zsh">): ManagedPolicyCatalogEntry[] {
+export function resolveSelection(options: Pick<Options, "selectors" | "shell">): ManagedPolicyCatalogEntry[] {
   const tokens = chosenSelectors(options)
   try {
     return listManagedPolicyScenarios(tokens)
@@ -166,12 +214,14 @@ export function resolveSelection(options: Pick<Options, "selectors" | "zsh">): M
 export type ContainerOptionsInput = {
   artifactDir: string
   targetDir: string
+  helperDir: string
   target: DockerTarget
   image: string
   name: string
-  zsh: boolean
+  shell: ShellMode
   selectors: readonly string[]
   binarySha: string
+  helperDigests?: HelperDigests
   commit?: string | null
   securityOptions: string[]
   uid?: number
@@ -189,17 +239,30 @@ export function containerOptions(input: ContainerOptionsInput): ContainerRunOpti
     mounts: [
       { source: input.targetDir, target: "/opt/kilo/bin", readOnly: true },
       { source: input.artifactDir, target: "/artifacts" },
+      { source: input.helperDir, target: "/artifacts/driver", readOnly: true },
     ],
     env: {
       HOME: "/tmp/kilo-home",
+      USERPROFILE: "/tmp/kilo-home",
+      XDG_CONFIG_HOME: "/tmp/kilo-home/.config",
+      XDG_DATA_HOME: "/tmp/kilo-home/.local/share",
+      XDG_STATE_HOME: "/tmp/kilo-home/.local/state",
+      XDG_CACHE_HOME: "/tmp/kilo-home/.cache",
       KILO_BIN: "/opt/kilo/bin/kilo",
       KILO_SEED: "/artifacts/driver/seed.js",
       KILO_ARTIFACTS: "/artifacts",
       KILO_HOST_ARTIFACTS: input.artifactDir,
-      KILO_MODE: input.zsh ? "zsh" : "bash",
+      KILO_MODE: input.shell,
       KILO_SELECTORS: input.selectors.join(","),
       KILO_STDIO_MCP_FIXTURE: "/artifacts/driver/mcp-lifecycle-stdio.js",
       KILO_BINARY_SHA: input.binarySha,
+      ...(input.helperDigests
+        ? {
+            KILO_DRIVER_SHA: input.helperDigests.container,
+            KILO_SEED_SHA: input.helperDigests.seed,
+            KILO_MCP_SHA: input.helperDigests.mcp,
+          }
+        : {}),
       KILO_TARGET: input.target.target,
       KILO_IMAGE: input.image,
       ...(input.commit ? { KILO_COMMIT: input.commit } : {}),
@@ -240,12 +303,6 @@ function slug() {
   return Math.random().toString(36).slice(2, 8)
 }
 
-async function sha256(path: string) {
-  const hash = new Bun.CryptoHasher("sha256")
-  for await (const chunk of Bun.file(path).stream()) hash.update(chunk)
-  return hash.digest("hex")
-}
-
 function currentCommit(): string | null {
   const proc = Bun.spawnSync(["git", "rev-parse", "HEAD"], {
     cwd: repoRoot,
@@ -263,6 +320,33 @@ function selectorLabel(chosen: readonly string[], count: number) {
   return chosen.length ? `${chosen.join(",")} (${cases})` : `all (${cases})`
 }
 
+async function stageHelpers(helperDir: string): Promise<HelperDigests> {
+  mkdirSync(helperDir, { recursive: true })
+  console.log(`[policy-tui] bundling container driver into ${helperDir}`)
+  const bundle = await Bun.build({
+    entrypoints: [join(dir, "container.ts"), join(dir, "seed.ts")],
+    outdir: helperDir,
+    target: "bun",
+    format: "esm",
+    sourcemap: "none",
+  })
+  if (!bundle.success) {
+    throw new SetupError(`Failed to bundle TUI lab driver:\n${bundle.logs.map(String).join("\n")}`)
+  }
+  const mcp = await Bun.build({
+    entrypoints: [join(repoRoot, "packages/opencode/test/fixture/mcp-lifecycle-stdio.ts")],
+    outdir: helperDir,
+    naming: "mcp-lifecycle-stdio.js",
+    target: "bun",
+    format: "esm",
+    sourcemap: "none",
+  })
+  if (!mcp.success) {
+    throw new SetupError(`Failed to bundle stdio MCP fixture:\n${mcp.logs.map(String).join("\n")}`)
+  }
+  return (await validateHelpers({ dir: helperDir })).digests
+}
+
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const options = parseArgs(argv)
   if (options.help) {
@@ -276,15 +360,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return MANAGED_POLICY_EXIT_CODES.passed
   }
   const target = platformTarget(options.platform)
-  const zsh = options.zsh
+  const shell = options.shell
   const artifactsRoot = options.artifacts ? resolve(process.cwd(), options.artifacts) : defaultArtifactsRoot
   const dockerContext = join(dir, "docker")
   const image = labImage(dockerContext)
-  const targetDir = join(packageRoot, "dist", "@kilocode", `cli-${target.target}`, "bin")
+  const targetDir = options.prebuilt
+    ? resolve(process.cwd(), options.prebuilt)
+    : join(packageRoot, "dist", "@kilocode", `cli-${target.target}`, "bin")
   const binary = join(targetDir, "kilo")
   const id = slug()
   const artifactDir = join(artifactsRoot, `policy-${id}`)
-  const driverDir = join(artifactDir, "driver")
+  const helperDir = options.helpers ? resolve(process.cwd(), options.helpers) : join(artifactsRoot, `.helpers-${id}`)
   const reportFile = join(artifactDir, "report.json")
   const containerName = `kilo-tui-policy-${id}`
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined
@@ -292,8 +378,20 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   let ran = false
   try {
+    const strict = options.prebuilt != null || options.expectedSha256 != null
+    const validated = strict
+      ? await validateDistribution({
+          dir: targetDir,
+          target: dockerBinaryTarget(target),
+          expectedSha256: options.expectedSha256,
+        })
+      : undefined
+    const preparedHelpers = options.helpers ? await validateHelpers({ dir: helperDir }) : undefined
+    if (!strict && options.noBuild && !existsSync(binary)) {
+      throw new SetupError(`Missing CLI binary for --no-build: ${binary}`)
+    }
     const docker = await requireDocker()
-    if (!options.noBuild) {
+    if (!options.noBuild && options.prebuilt == null) {
       console.log(`[policy-tui] building ${target.target} CLI for the terminal lab`)
       const proc = Bun.spawn(["bun", "run", "script/build.ts", `--target=${target.target}`], {
         cwd: packageRoot,
@@ -303,37 +401,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       })
       const code = await proc.exited
       if (code !== 0) throw new SetupError(`CLI build failed with exit code ${code}`)
-    } else if (!existsSync(binary)) {
-      throw new SetupError(`Missing CLI binary for --no-build: ${binary}`)
     }
     if (!existsSync(binary)) throw new SetupError(`CLI binary not found after build: ${binary}`)
-
-    mkdirSync(driverDir, { recursive: true })
-    console.log(`[policy-tui] bundling container driver into ${driverDir}`)
-    const bundle = await Bun.build({
-      entrypoints: [join(dir, "container.ts"), join(dir, "seed.ts")],
-      outdir: driverDir,
-      target: "bun",
-      format: "esm",
-      sourcemap: "none",
-    })
-    if (!bundle.success) {
-      throw new SetupError(`Failed to bundle TUI lab driver:\n${bundle.logs.map(String).join("\n")}`)
-    }
-    const mcp = await Bun.build({
-      entrypoints: [join(repoRoot, "packages/opencode/test/fixture/mcp-lifecycle-stdio.ts")],
-      outdir: driverDir,
-      naming: "mcp-lifecycle-stdio.js",
-      target: "bun",
-      format: "esm",
-      sourcemap: "none",
-    })
-    if (!mcp.success) {
-      throw new SetupError(`Failed to bundle stdio MCP fixture:\n${mcp.logs.map(String).join("\n")}`)
-    }
-
-    const sha = await sha256(binary)
+    const sha = validated?.sha256 ?? (await sha256(binary))
     const commit = currentCommit()
+    const helperDigests = preparedHelpers ? preparedHelpers.digests : await stageHelpers(helperDir)
+    if (preparedHelpers) console.log(`[policy-tui] using prepared helper inputs from ${helperDir}`)
+    mkdirSync(artifactDir, { recursive: true })
     const prepared = await ensureDockerImage({
       image,
       context: dockerContext,
@@ -349,19 +423,21 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const runOptions = containerOptions({
       artifactDir,
       targetDir,
+      helperDir,
       target,
       image,
       name: containerName,
-      zsh,
+      shell,
       selectors: chosen,
       binarySha: sha,
+      helperDigests,
       commit,
       securityOptions: docker.securityOptions,
       uid,
       gid,
     })
     console.log(
-      `[policy-tui] running ${zsh ? "zsh" : "bash"} matrix in container ${containerName} (${chosen.length ? chosen.join(",") : "all cases"})`,
+      `[policy-tui] running ${shell} matrix in container ${containerName} (${chosen.length ? chosen.join(",") : "all cases"})`,
     )
     const startedAt = new Date().toISOString()
     const result = await runContainer(runOptions)
@@ -374,7 +450,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const artifacts = scanTuiArtifacts(artifactDir)
     const fallback: TuiReportInput = {
       run: {
-        mode: zsh ? "zsh" : "bash",
+        mode: shell,
         selectors: chosen,
         startedAt,
         finishedAt: new Date().toISOString(),
@@ -393,6 +469,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       selector: chosen,
       commit,
       platform: target.target,
+      digests: {
+        cli: sha,
+        driver: helperDigests.container,
+        seed: helperDigests.seed,
+        mcpFixture: helperDigests.mcp,
+      },
       artifactsDir: artifactDir,
       logs: artifacts.logs,
       screenshots: artifacts.screenshots,
@@ -406,8 +488,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error(`[policy-tui] ${message}`)
-    if (error instanceof DockerError || error instanceof SetupError || !ran) return MANAGED_POLICY_EXIT_CODES.usage
+    if (error instanceof DockerError || error instanceof SetupError || error instanceof PrebuiltError || !ran) {
+      return MANAGED_POLICY_EXIT_CODES.usage
+    }
     return MANAGED_POLICY_EXIT_CODES.failed
+  } finally {
+    if (!options.helpers) rmSync(helperDir, { recursive: true, force: true })
   }
 }
 

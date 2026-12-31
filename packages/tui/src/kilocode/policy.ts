@@ -1,7 +1,9 @@
-import type { PermissionManagedState } from "@kilocode/sdk/v2"
+import type { PermissionManagedState, PermissionRequest, PermissionRequestApproval } from "@kilocode/sdk/v2"
 import { errorMessage } from "../util/error"
 
 export const oneTimeApproval = "Your organization requires a one-time approval for this action."
+export const manualOnlyApproval =
+  "Your organization has disabled automatic approval, so this action needs your approval."
 export const byokRestricted =
   "Your organization restricts local inference credentials. Your saved credentials are unchanged."
 export const byokUnavailable = "Local provider access needs a verified account and permission policy."
@@ -125,6 +127,38 @@ export function policyStatusText(state: PermissionManagedState | undefined) {
 
 export function organizationError(error: string | undefined) {
   return Boolean(error && /organization/i.test(error))
+}
+
+type ApprovalRequest = Pick<PermissionRequest, "approval" | "managed">
+type HumanRequest = ApprovalRequest & { metadata?: PermissionRequest["metadata"] }
+
+const localApproval: PermissionRequestApproval = {
+  provenance: "local",
+  capabilities: { always: true, automatic: true },
+}
+
+export function permissionApproval(request: ApprovalRequest): PermissionRequestApproval {
+  if (request.approval) return request.approval
+  if (request.managed) {
+    return {
+      provenance: "organization_policy",
+      capabilities: { always: false, automatic: false },
+      revalidation: { revision: request.managed.revision },
+    }
+  }
+  return localApproval
+}
+
+export function approvalNotice(request: ApprovalRequest) {
+  const value = permissionApproval(request)
+  if (value.provenance === "organization_manual") return manualOnlyApproval
+  if (value.provenance === "organization_policy") return oneTimeApproval
+  return undefined
+}
+
+export function requiresHuman(request: HumanRequest) {
+  if (!permissionApproval(request).capabilities.automatic) return true
+  return request.metadata?.["skillShell"] === true || request.metadata?.["sandboxEscalation"] === true
 }
 
 export function canPromptProviderConnect(state: PermissionManagedState | undefined) {
