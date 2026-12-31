@@ -39,6 +39,7 @@ import {
   type CaseResult,
 } from "../test/managed-policy-e2e/report"
 import {
+  assertDockerHost,
   assertTargetBinary,
   builtCliBinary,
   builtVsix,
@@ -247,6 +248,12 @@ describe("managed policy build and container plans", () => {
     ])
     expect(steps[2]!.env.KILO_SKIP_BUNDLED_BWRAP).toBe("1")
     expect(steps[3]!.args).toEqual(["script/package.ts", "--target=linux-arm64"])
+  })
+
+  test("rejects Windows hosts for the Docker runner", () => {
+    expect(() => assertDockerHost("win32")).toThrow(UsageError)
+    expect(() => assertDockerHost("darwin")).not.toThrow()
+    expect(() => assertDockerHost("linux")).not.toThrow()
   })
 
   test("checks ELF architecture for the bundled runtime", () => {
