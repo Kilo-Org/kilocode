@@ -1769,7 +1769,15 @@ export function providerOptions(model: Provider.Model, options: { [x: string]: a
 
   // kilocode_change start
   if (model.api.npm === "@kilocode/kilo-gateway") {
-    return kiloProviderOptions(options)
+    return kiloProviderOptions(
+      options,
+      model.api.id.toLowerCase().includes("claude-")
+        ? {
+            byDefault: anthropicThinksByDefault(model.api.id),
+            summarized: anthropicUsesModernAdaptiveThinking(model.api.id),
+          }
+        : undefined,
+    )
   }
   // kilocode_change end
 
