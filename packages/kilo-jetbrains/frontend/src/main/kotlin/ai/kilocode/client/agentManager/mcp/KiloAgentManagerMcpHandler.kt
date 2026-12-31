@@ -7,6 +7,7 @@ import ai.kilocode.client.app.HostedScope
 import ai.kilocode.client.agentManager.hosted.hostedMessageID
 import ai.kilocode.client.agentManager.hosted.hostedPullRequest
 import ai.kilocode.client.agentManager.hosted.hostedRepository
+import ai.kilocode.client.agentManager.hosted.hostedRepositoryKey
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
 import ai.kilocode.client.app.KiloAgentBehaviorService
 import ai.kilocode.client.app.KiloAppService
@@ -165,9 +166,15 @@ internal class KiloAgentManagerMcpHandler {
                 ?: throw IllegalArgumentException(
                     "repository override is not supported when the active project has no git origin; remove repository or open the matching repository.",
                 )
-            if (wanted.type != active.type || !wanted.repo.equals(active.repo, ignoreCase = true)) {
+            val same = if (wanted.type == "github" && active.type == "github") {
+                wanted.repo.equals(active.repo, ignoreCase = true)
+            } else {
+                wanted.type == active.type && hostedRepositoryKey(override) == hostedRepositoryKey(projectRemote)
+            }
+            if (!same) {
+                val identity = active.repo ?: active.url ?: projectRemote
                 throw IllegalArgumentException(
-                    "repository must match the active project repository${active.repo?.let { " '$it'" }.orEmpty()}; open that repository to create its cloud workspace.",
+                    "repository must match the active project repository '$identity'; open that repository to create its cloud workspace.",
                 )
             }
             projectRemote
@@ -864,7 +871,14 @@ internal class KiloAgentManagerMcpHandler {
                 )
             }
             result.failure?.let { return EnvironmentCatalog(emptyList(), it) }
-            for (env in result.environments) items.putIfAbsent(env.id, env)
+            for (env in result.environments) {
+                if (items.putIfAbsent(env.id, env) != null) {
+                    return EnvironmentCatalog(
+                        emptyList(),
+                        HostedFailureDto("invalid_response", "Environment selection returned duplicate environment IDs"),
+                    )
+                }
+            }
             val next = result.nextPage ?: break
             if (next <= (page ?: 1) || next > 100) {
                 return EnvironmentCatalog(

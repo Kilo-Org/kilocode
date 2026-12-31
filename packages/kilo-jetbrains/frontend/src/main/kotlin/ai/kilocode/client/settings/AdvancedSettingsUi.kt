@@ -43,6 +43,8 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
     private var mcpRunning = false
     private var mcpConfig: String? = null
     private var mcpGeneration = 0
+    private var mcpDeferred: AgentManagerMcpStatusDto? = null
+    private var mcpReconcile = false
     private val indexWorktrees = SettingsToggle { touched = true }
     private val telemetry = SettingsToggle(telemetryEnabled == true) { telemetryTouched = true }
     private val mcp = SettingsToggle(mcpEnabled) {
@@ -165,16 +167,24 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
      */
     @RequiresEdt
     fun refreshMcp(status: AgentManagerMcpStatusDto?, generation: Int = mcpGeneration) {
-        if (generation != mcpGeneration || mcpPending) return
+        if (mcpPending) {
+            mcpDeferred = status
+            return
+        }
+        if (generation != mcpGeneration && !mcpReconcile) return
+        if (mcpReconcile) {
+            mcpReconcile = false
+            mcpDeferred = null
+        }
+        applyMcpStatus(status)
+    }
+
+    private fun applyMcpStatus(status: AgentManagerMcpStatusDto?) {
         val enabled = status?.enabled == true
         mcpRunning = status?.running == true && enabled
         mcpConfig = status?.config
         saved = saved.copy(mcp = enabled)
-        if (mcpTouched) {
-            syncMcpLink()
-            return
-        }
-        mcp.isSelected = enabled
+        if (!mcpTouched) mcp.isSelected = enabled
         syncMcpLink()
     }
 
@@ -194,12 +204,25 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
         mcp.isEnabled = true
         mcpTouched = false
         if (status != null) {
+            mcpDeferred = null
+            mcpReconcile = false
             mcpRunning = status.running && status.enabled
             mcpConfig = status.config
+            val enabled = status.enabled
+            saved = saved.copy(mcp = enabled)
+            mcp.isSelected = enabled
+        } else {
+            val deferred = mcpDeferred
+            mcpDeferred = null
+            if (deferred != null) {
+                mcpReconcile = false
+                applyMcpStatus(deferred)
+                return
+            }
+            mcpReconcile = true
+            saved = saved.copy(mcp = previous)
+            mcp.isSelected = previous
         }
-        val enabled = status?.enabled ?: previous
-        saved = saved.copy(mcp = enabled)
-        mcp.isSelected = enabled
         syncMcpLink()
     }
 

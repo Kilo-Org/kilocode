@@ -14,6 +14,7 @@ import com.intellij.openapi.project.ProjectManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -163,7 +165,9 @@ class KiloAgentManagerMcpService internal constructor(
         }
         if (current != null) {
             try {
-                dirs.forEach { unregisterCli(it) }
+                withContext(NonCancellable) {
+                    dirs.forEach { unregisterCli(it) }
+                }
             } finally {
                 runCatching { current.close() }
                 log.info("Agent Manager MCP server stopped")
@@ -237,10 +241,8 @@ class KiloAgentManagerMcpService internal constructor(
         return projects.mapNotNull { project -> project.basePath?.takeIf { it.isNotBlank() }?.let(::normalize) }
     }
 
-    private fun activeKnown(): List<String> {
-        val open = openDirectories()
-        return synchronized(lock) { if (open.isNullOrEmpty()) known.toList() else known.filter { it in open } }
-    }
+    private fun activeKnown(): List<String> =
+        synchronized(lock) { activeKnownDirectories(openDirectories(), known.toList()) }
 
     private fun defaultDirectory(): String? {
         val open = openDirectories()
@@ -388,4 +390,10 @@ class KiloAgentManagerMcpService internal constructor(
         const val RE_REGISTER_DELAY_MS = 200L
         val JSON = "application/json".toMediaType()
     }
+}
+
+internal fun activeKnownDirectories(open: List<String>?, known: List<String>): List<String> = when {
+    open == null -> known
+    open.isEmpty() -> emptyList()
+    else -> known.filter { it in open }
 }

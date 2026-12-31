@@ -67,6 +67,13 @@ class KiloAgentManagerMcpServiceTest {
     }
 
     @Test
+    fun `active directories distinguish unavailable project manager from no open projects`() {
+        assertEquals(listOf("/a", "/b"), activeKnownDirectories(null, listOf("/a", "/b")))
+        assertEquals(emptyList(), activeKnownDirectories(emptyList(), listOf("/a", "/b")))
+        assertEquals(listOf("/b"), activeKnownDirectories(listOf("/b"), listOf("/a", "/b")))
+    }
+
+    @Test
     fun `bridges tool calls to the frontend and returns its payload`() = runBlocking {
         val store = Store(value = true)
         val service = service(store)

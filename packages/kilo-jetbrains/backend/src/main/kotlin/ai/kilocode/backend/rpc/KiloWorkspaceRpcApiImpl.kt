@@ -131,19 +131,7 @@ class KiloWorkspaceRpcApiImpl internal constructor(
                 ?: ProjectManager.getInstance().openProjects.filter { !it.isDefault }.mapNotNull { it.basePath }.firstOrNull()
             return root?.takeIf { Files.isDirectory(Path.of(it)) }
         }
-        val clean = normalizeWorkspacePath(hint) ?: return null
-        val path = try {
-            val parsed = Path.of(clean)
-            if (parsed.isAbsolute) parsed else base?.let { Path.of(it).resolve(parsed).normalize() } ?: return null
-        } catch (e: InvalidPathException) {
-            return null
-        }
-        if (Files.isDirectory(path)) return path.toString()
-        val normalizedBase = base?.let(::normalizeWorkspacePath)
-        if (normalizedBase != null && clean == normalizedBase && Files.isDirectory(Path.of(normalizedBase))) {
-            return normalizedBase
-        }
-        return null
+        return resolveDirectoryPath(base, hint)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -544,6 +532,22 @@ class KiloWorkspaceRpcApiImpl internal constructor(
 }
 
 private fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8)
+
+internal fun resolveDirectoryPath(base: String?, hint: String): String? {
+    val value = hint.trim().takeIf { it.isNotBlank() } ?: return null
+    val raw = try {
+        if (value.startsWith("file:", ignoreCase = true)) Path.of(URI(value)) else Path.of(value)
+    } catch (e: Exception) {
+        return null
+    }
+    val path = try {
+        if (raw.isAbsolute) raw.normalize()
+        else base?.takeIf { it.isNotBlank() }?.let { Path.of(it).resolve(raw).normalize() } ?: return null
+    } catch (e: InvalidPathException) {
+        return null
+    }
+    return path.takeIf { Files.isDirectory(it) }?.toString()
+}
 
 internal fun normalizeWorkspacePath(path: String): String? {
     val raw = path.trim().takeIf { it.isNotBlank() } ?: return null

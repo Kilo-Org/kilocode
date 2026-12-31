@@ -446,7 +446,7 @@ class McpHandlerTest : BasePlatformTestCase() {
 
         val output = call(
             AgentManagerMcpToolNames.CLOUD_CREATE,
-            """{"environment":"Preview","section":"Cloud","prompt":"Start cloud task","model":"kilo/gpt-5","variant":"high"}""",
+            """{"environment":"Preview","section":"Cloud","prompt":"Start cloud task","model":"kilo/gpt-5","variant":"high","repository":"https://github.com/Kilo-Org/kilocode"}""",
         )
         val body = json.parseToJsonElement(output).jsonObject
         assertEquals(layout.key, body["section"]!!.jsonPrimitive.content)
@@ -548,6 +548,17 @@ class McpHandlerTest : BasePlatformTestCase() {
         assertContains(envFailure?.message.orEmpty(), "No environments")
         assertTrue(hostedRpc.creates.isEmpty())
 
+        hostedRpc.environmentHandler = { request ->
+            if (request.page == null) HostedWorkspaceEnvironmentPageDto(listOf(env("env-1", "Build", 4)), nextPage = 2)
+            else HostedWorkspaceEnvironmentPageDto(listOf(env("env-1", "Build", 7)))
+        }
+        val duplicate = runCatching {
+            call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"environment":"Build"}""")
+        }.exceptionOrNull()
+        assertNotNull(duplicate)
+        assertContains(duplicate?.message.orEmpty(), "duplicate environment")
+        assertTrue(hostedRpc.creates.isEmpty())
+
         hostedRpc.repositoryHandler = { HostedWorkspaceRepositoryPageDto(integrationID = null) }
         val repoFailure = runCatching {
             call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"additionalRepositories":["Kilo-Org/extra"]}""")
@@ -615,6 +626,17 @@ class McpHandlerTest : BasePlatformTestCase() {
         assertEquals(1, hostedRpc.creates.size)
     }
 
+    fun `test repository override rejects a different non-github repository`() {
+        val hostedRpc = FakeHostedRpc()
+        setupCloud(hostedRpc, repository = "https://gitlab.com/group/project.git")
+        val mismatch = runCatching {
+            call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"repository":"https://gitlab.com/group/other.git"}""")
+        }.exceptionOrNull()
+        assertNotNull(mismatch)
+        assertContains(mismatch?.message.orEmpty(), "repository must match")
+        assertTrue(hostedRpc.creates.isEmpty())
+    }
+
     fun `test hosted workflow run resolves models from the project directory`() {
         val hostedRpc = FakeHostedRpc()
         setupCloud(hostedRpc)
@@ -633,7 +655,7 @@ class McpHandlerTest : BasePlatformTestCase() {
         assertTrue(command.prompt.messageID!!.matches(Regex("msg_[0-9a-f]{12}[0-9A-Za-z]{14}")))
     }
 
-    private fun setupCloud(rpc: FakeHostedRpc): KiloHostedService {
+    private fun setupCloud(rpc: FakeHostedRpc, repository: String = "https://github.com/Kilo-Org/kilocode"): KiloHostedService {
         app._state.value = app._state.value.copy(
             profile = ProfileDto(email = "dev@example.com", currentOrgId = "org_1"),
         )
@@ -643,7 +665,7 @@ class McpHandlerTest : BasePlatformTestCase() {
             app,
             gate = { true },
             log = TestLog(),
-            repo = { "https://github.com/Kilo-Org/kilocode" },
+            repo = { repository },
         )
         project.replaceService(KiloHostedService::class.java, hosted, testRootDisposable)
         hosted.refresh(base)

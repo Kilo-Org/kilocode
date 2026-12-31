@@ -334,6 +334,61 @@ class AdvancedConfigurableTest : BasePlatformTestCase() {
         assertFalse(edt { cfg.isModified })
     }
 
+    fun `test failed mcp apply reconciles a deferred initial status`() {
+        val gate = CompletableDeferred<Unit>()
+        appRpc.mcpStatus = AgentManagerMcpStatusDto(
+            enabled = true,
+            running = true,
+            url = "http://127.0.0.1:1234/mcp",
+            token = "token",
+            config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+        )
+        appRpc.mcpStatusGate = gate
+        appRpc.mcpSaveError = IllegalStateException("write failed")
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+        assertTrue(ui.pumpUntil { edt { !mcpToggle(root).isSelected && !cfg.isModified } })
+
+        gate.complete(Unit)
+        ui.drain()
+
+        assertTrue(ui.pumpUntil { edt { mcpToggle(root).isSelected && mcpCopyLink(root).isEnabled && !cfg.isModified } })
+        assertTrue(appRpc.mcpSaves.isEmpty())
+    }
+
+    fun `test failed mcp apply reconciles a status that arrived while pending`() {
+        val statusGate = CompletableDeferred<Unit>()
+        val saveGate = CompletableDeferred<Unit>()
+        appRpc.mcpStatus = AgentManagerMcpStatusDto(
+            enabled = true,
+            running = true,
+            url = "http://127.0.0.1:1234/mcp",
+            token = "token",
+            config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+        )
+        appRpc.mcpStatusGate = statusGate
+        appRpc.mcpSaveGate = saveGate
+        appRpc.mcpSaveError = IllegalStateException("write failed")
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+        statusGate.complete(Unit)
+        ui.drain()
+        saveGate.complete(Unit)
+
+        assertTrue(ui.pumpUntil { edt { mcpToggle(root).isSelected && mcpCopyLink(root).isEnabled && !cfg.isModified } })
+        assertTrue(appRpc.mcpSaves.isEmpty())
+    }
+
     fun `test failed mcp write reverts the toggle`() {
         appRpc.mcpSaveError = IllegalStateException("write failed")
         val cfg = configurable()
