@@ -14,7 +14,26 @@ const oauth = fs.readFileSync(path.join(root, "pages/gateway/oauth.md"), "utf8")
 const oauthServiceAccountsSection =
   oauth.match(/## Organization Service Accounts[\s\S]*?(?=\n## )/)?.[0] ?? ""
 
+const credentialFlowsSection =
+  serviceAccounts.match(/## Credential flows[\s\S]*?(?=\n### )/)?.[0] ?? ""
+
 describe("service accounts documentation", () => {
+  it("lists all five credential flows in the summary table", () => {
+    const tableFlows = [
+      "Third-party OAuth 2.1",
+      "Workload OIDC token exchange",
+      "Identity Assertion JWT Authorization Grant (ID-JAG)",
+      "IdP-federated `client_credentials`",
+      "Service-Account API keys (`kilo_bot_...`)",
+    ]
+    let previousIndex = -1
+    for (const flow of tableFlows) {
+      const index = credentialFlowsSection.indexOf(`| ${flow} |`)
+      expect(index).toBeGreaterThan(previousIndex)
+      previousIndex = index
+    }
+  })
+
   it("documents default inference access and MCP scope opt-in", () => {
     expect(accessSection).toContain("`kilo-gateway:inference`")
     expect(accessSection).toContain("`kilo-mcp:catalog.read`")

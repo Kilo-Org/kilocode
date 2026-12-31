@@ -53,6 +53,7 @@ Choose the flow that matches your workload. Protocol details, token shapes, and 
 | Third-party OAuth 2.1 | Apps that run org-wide background inference alongside per-user OAuth |
 | Workload OIDC token exchange | CI/CD pipelines and cloud workloads without static secrets |
 | Identity Assertion JWT Authorization Grant (ID-JAG) | Enterprise IdPs that issue DPoP-bound ID-JAG assertions |
+| IdP-federated `client_credentials` | IdP-managed workloads using OIDC trust policies with optional MCP scope opt-in |
 | Service-Account API keys (`kilo_bot_...`) | Environments that cannot use OAuth or external OIDC |
 
 ### Third-party OAuth 2.1
