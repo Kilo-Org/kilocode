@@ -432,6 +432,7 @@ class KiloWorktreeRpcApiImpl(
     /**
      * Resolves a branch name to its local ref or, when no local branch exists, its remote-tracking
      * ref. Local wins when both exist, and origin is tried first when several remotes carry the name.
+     * An exact remote branch name wins over a legacy `<remote>/<branch>` prefix.
      */
     private fun branchRef(root: Path, branch: String): BranchRef? {
         if (runGit(root, "show-ref", "--verify", "--quiet", "refs/heads/$branch").ok) {
@@ -440,15 +441,15 @@ class KiloWorktreeRpcApiImpl(
         val remotes = runGit(root, "remote").stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
             .let { list -> list.filter { it == "origin" } + list.filter { it != "origin" } }
         for (remote in remotes) {
+            if (runGit(root, "show-ref", "--verify", "--quiet", "refs/remotes/$remote/$branch").ok) {
+                return BranchRef(branch, "$remote/$branch", remote)
+            }
+        }
+        for (remote in remotes) {
             if (!branch.startsWith("$remote/")) continue
             val name = branch.removePrefix("$remote/")
             if (name.isNotEmpty() && runGit(root, "show-ref", "--verify", "--quiet", "refs/remotes/$remote/$name").ok) {
                 return BranchRef(name, "$remote/$name", remote)
-            }
-        }
-        for (remote in remotes) {
-            if (runGit(root, "show-ref", "--verify", "--quiet", "refs/remotes/$remote/$branch").ok) {
-                return BranchRef(branch, "$remote/$branch", remote)
             }
         }
         return null
@@ -801,7 +802,8 @@ class KiloWorktreeRpcApiImpl(
                             return@lock CreateWorktreeResultDto(error = reason(fetched, "Could not fetch $remote/${source.name}"))
                         }
                     }
-                    return@lock addWorktree(base, branch, false, source.ref, source.name, remote)
+                    // Dereference so git does not configure the new branch to track the base.
+                    return@lock addWorktree(base, branch, false, "${source.ref}^{commit}", source.name, remote)
                 }
                 var parent = target
                 var parentRemote: String? = null
