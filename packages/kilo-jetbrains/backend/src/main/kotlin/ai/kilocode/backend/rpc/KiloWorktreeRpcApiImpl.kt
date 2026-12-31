@@ -257,11 +257,26 @@ class KiloWorktreeRpcApiImpl(
     override suspend fun listBranches(directory: String): WorktreeBranchesDto = withContext(Dispatchers.IO) {
         val base = Path.of(directory).normalize()
         val refs = runGit(base, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-        val branches = if (!refs.ok) emptyList() else refs.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val local = if (!refs.ok) emptyList() else refs.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val branches = local + originBranches(base).filterNot { it in local }
         val current = runGit(base, "branch", "--show-current").stdout.trim().takeIf { it.isNotEmpty() }
         val remote = runGit(base, "remote", "get-url", "origin")
         val origin = if (remote.ok) parseRepoSlug(remote.stdout) else null
         WorktreeBranchesDto(branches, current, origin)
+    }
+
+    private fun originBranches(root: Path): List<String> {
+        val refs = runGit(root, "for-each-ref", "--format=%(refname)%09%(symref)", "refs/remotes/origin")
+        if (!refs.ok) return emptyList()
+        return refs.stdout.lines().mapNotNull { line ->
+            val parts = line.split('\t', limit = 2)
+            val ref = parts.getOrNull(0)?.trim().orEmpty()
+            val symref = parts.getOrNull(1)?.trim().orEmpty()
+            if (ref == "refs/remotes/origin/HEAD" || symref.isNotEmpty() || !ref.startsWith("refs/remotes/origin/")) {
+                return@mapNotNull null
+            }
+            ref.removePrefix("refs/remotes/origin/").takeIf { it.isNotBlank() }
+        }
     }
 
     override suspend fun stats(directory: String): WorktreeStatsListDto = withContext(Dispatchers.IO) {
@@ -410,6 +425,33 @@ class KiloWorktreeRpcApiImpl(
     private fun branchRemote(root: Path, branch: String): String? {
         val remote = runGit(root, "config", "--get", "branch.$branch.remote").stdout.trim()
         return remote.takeIf { it.isNotEmpty() && it != "." }
+    }
+
+    private data class BranchRef(val name: String, val ref: String, val remote: String?)
+
+    /**
+     * Resolves a branch name to its local ref or, when no local branch exists, its remote-tracking
+     * ref. Local wins when both exist, and origin is tried first when several remotes carry the name.
+     */
+    private fun branchRef(root: Path, branch: String): BranchRef? {
+        if (runGit(root, "show-ref", "--verify", "--quiet", "refs/heads/$branch").ok) {
+            return BranchRef(branch, branch, null)
+        }
+        val remotes = runGit(root, "remote").stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            .let { list -> list.filter { it == "origin" } + list.filter { it != "origin" } }
+        for (remote in remotes) {
+            if (!branch.startsWith("$remote/")) continue
+            val name = branch.removePrefix("$remote/")
+            if (name.isNotEmpty() && runGit(root, "show-ref", "--verify", "--quiet", "refs/remotes/$remote/$name").ok) {
+                return BranchRef(name, "$remote/$name", remote)
+            }
+        }
+        for (remote in remotes) {
+            if (runGit(root, "show-ref", "--verify", "--quiet", "refs/remotes/$remote/$branch").ok) {
+                return BranchRef(branch, "$remote/$branch", remote)
+            }
+        }
+        return null
     }
 
     private fun main(all: List<WorktreeDto>): Path? =
@@ -731,11 +773,39 @@ class KiloWorktreeRpcApiImpl(
             val branch = request.branch.trim()
             if (branch.isEmpty()) return@withContext CreateWorktreeResultDto(error = "Branch name is required")
             lock(base, "create") {
-                var parent = if (request.existingBranch) null else request.baseBranch?.trim()?.takeIf { it.isNotEmpty() }
+                if (request.existingBranch) {
+                    val source = branchRef(base, branch)
+                    return@lock addWorktree(
+                        base,
+                        source?.name ?: branch,
+                        existing = true,
+                        baseRef = source?.ref ?: branch,
+                    )
+                }
+                val target = request.baseBranch?.trim()?.takeIf { it.isNotEmpty() }
+                if (request.fetchBase && target == null) {
+                    return@lock CreateWorktreeResultDto(error = "Base branch is required to fetch latest")
+                }
+                val source = target?.let { branchRef(base, it) }
+                if (source?.remote != null) {
+                    val remote = source.remote
+                    if (request.fetchBase) {
+                        val merge = "refs/heads/${source.name}"
+                        val fetched = runGit(
+                            base,
+                            listOf("fetch", "--quiet", "--no-tags", remote, "+$merge:refs/remotes/$remote/${source.name}"),
+                            GIT_WRITE_TIMEOUT_MS,
+                        )
+                        if (!fetched.ok) {
+                            LOG.warn("base fetch failed: branch=${source.name} upstream=$remote/${source.name} exit=${fetched.exit} stderr=${fetched.stderr.trim()}")
+                            return@lock CreateWorktreeResultDto(error = reason(fetched, "Could not fetch $remote/${source.name}"))
+                        }
+                    }
+                    return@lock addWorktree(base, branch, false, source.ref, source.name, remote)
+                }
+                var parent = target
                 var parentRemote: String? = null
-                val ref = if (request.fetchBase && !request.existingBranch) {
-                    val target = request.baseBranch?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: return@lock CreateWorktreeResultDto(error = "Base branch is required to fetch latest")
+                val ref = if (request.fetchBase && target != null) {
                     val upstreamRemote = runGit(base, "config", "--get", "branch.$target.remote").stdout.trim()
                     val merge = runGit(base, "config", "--get", "branch.$target.merge").stdout.trim()
                     if (upstreamRemote.isEmpty() || upstreamRemote == "." || !merge.startsWith("refs/heads/")) {
@@ -755,9 +825,9 @@ class KiloWorktreeRpcApiImpl(
                     parentRemote = upstreamRemote
                     "$upstreamRemote/$tracked"
                 } else {
-                    request.baseBranch
+                    target
                 }
-                addWorktree(base, branch, request.existingBranch, ref, parent, parentRemote)
+                addWorktree(base, branch, false, ref, parent, parentRemote)
             }
         }
 
@@ -841,7 +911,15 @@ class KiloWorktreeRpcApiImpl(
         Files.createDirectories(dir.parent)
         val args = buildList {
             addAll(listOf("worktree", "add"))
-            if (existing) {
+            if (existing && !baseRef.isNullOrBlank() && baseRef != branch) {
+                // A remote-tracking ref cannot be passed to a plain `worktree add`: git checks it
+                // out detached instead of creating the local branch the worktree is named after.
+                add("--track")
+                add("-b")
+                add(branch)
+                add(dir.toString())
+                add(baseRef)
+            } else if (existing) {
                 add(dir.toString())
                 add(branch)
             } else {

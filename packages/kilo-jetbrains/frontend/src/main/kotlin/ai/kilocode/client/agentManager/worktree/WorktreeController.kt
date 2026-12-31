@@ -104,7 +104,7 @@ class WorktreeController(
     var defaultBranch: String = "main"
         private set
 
-    /** Branches eligible as a base, i.e. local branches not already checked out in a worktree. */
+    /** Branches eligible as a base, i.e. local branches plus origin-only branches not checked out in a worktree. */
     @Volatile
     var branches: List<String> = emptyList()
         private set
@@ -241,7 +241,7 @@ class WorktreeController(
     /** Creates a worktree immediately with a generated friendly name, based on [defaultBranch]. */
     fun quickCreate() = create(suggestName(), defaultBranch)
 
-    /** Imports a worktree that checks out an existing local branch. */
+    /** Imports a worktree that checks out an existing branch, local or origin-only. */
     fun importBranch(branch: String, place: (String, String?) -> Unit = { _, _ -> }) =
         create(branch, base = null, existingBranch = true, kind = CreateKind.BRANCH, place = place)
 

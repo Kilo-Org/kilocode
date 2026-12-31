@@ -1294,6 +1294,27 @@ class KiloWorktreeRpcApiImplTest {
     }
 
     @Test
+    fun `listBranches includes origin branches without local counterparts and skips origin HEAD`() = runBlocking {
+        initRepo()
+        originWith(1, "feature/remote")
+        git(repo, "fetch", "origin")
+        val base = output(remote, "branch", "--show-current").trim()
+        git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/$base")
+
+        val result = api.listBranches(repo.toString())
+
+        assertTrue("feature/remote" in result.branches, "should list origin's remote-only branch: ${result.branches}")
+        assertFalse("HEAD" in result.branches, "should skip origin HEAD: ${result.branches}")
+        assertFalse("origin" in result.branches, "should skip the origin HEAD symref: ${result.branches}")
+        assertEquals(1, result.branches.count { it == "feature/remote" })
+
+        git(repo, "branch", "feature/remote", "origin/feature/remote")
+
+        val local = api.listBranches(repo.toString())
+        assertEquals(1, local.branches.count { it == "feature/remote" }, "local and origin branches share one entry")
+    }
+
+    @Test
     fun `importPr rejects a pull request url from a different repository`() = runBlocking {
         initRepo()
         git(repo, "remote", "add", "origin", "git@github.com:Kilo-Org/kilocode.git")
@@ -1514,6 +1535,66 @@ class KiloWorktreeRpcApiImplTest {
 
         assertNull(result.worktree, "unknown branch should not create a worktree")
         assertTrue(result.error != null, "failure should carry an error message")
+    }
+
+    @Test
+    fun `create with existingBranch adopts an origin-only branch as a local tracking branch`() = runBlocking {
+        initRepo()
+        originWith(1, "feature/remote")
+        git(repo, "fetch", "origin")
+
+        val result = api.create(repo.toString(), CreateWorktreeRequestDto("feature/remote", existingBranch = true))
+        val created = assertNotNull(result.worktree, "remote branch import failed: ${result.error}")
+
+        assertEquals("feature/remote", created.branch)
+        assertEquals("feature/remote", output(Path.of(created.path), "branch", "--show-current").trim())
+        assertEquals(head(remote, "feature/remote"), head(Path.of(created.path), "HEAD"))
+        assertEquals("origin", config("branch.feature/remote.remote"))
+        assertEquals("refs/heads/feature/remote", config("branch.feature/remote.merge"))
+        assertTrue(api.list(repo.toString()).worktrees.any { it.branch == "feature/remote" })
+    }
+
+    @Test
+    fun `create from an origin-only base branches from origin without taking over the branch name`() = runBlocking {
+        initRepo()
+        originWith(1, "feature/remote")
+        git(repo, "fetch", "origin")
+
+        val result = api.create(repo.toString(), CreateWorktreeRequestDto("feature/fresh", "feature/remote"))
+        val created = assertNotNull(result.worktree, result.error)
+
+        assertEquals("feature/fresh", output(Path.of(created.path), "branch", "--show-current").trim())
+        assertEquals(head(remote, "feature/remote"), head(Path.of(created.path), "HEAD"))
+        assertEquals("feature/remote", created.parentBranch)
+        assertEquals("origin", created.remote)
+        assertEquals(
+            "",
+            output(repo, "for-each-ref", "--format=%(refname)", "refs/heads/feature/remote").trim(),
+            "creating from a remote base must not create a local branch named after the base",
+        )
+    }
+
+    @Test
+    fun `create fetches the latest origin-only base when requested`() = runBlocking {
+        initRepo()
+        originWith(1, "feature/remote")
+        git(repo, "fetch", "origin")
+        git(remote, "checkout", "feature/remote")
+        Files.writeString(remote.resolve("latest.txt"), "latest\n")
+        git(remote, "add", "latest.txt")
+        git(remote, "commit", "-m", "latest base")
+        val latest = head(remote, "feature/remote")
+
+        val result = api.create(
+            repo.toString(),
+            CreateWorktreeRequestDto("feature/fresh", "feature/remote", fetchBase = true),
+        )
+        val created = assertNotNull(result.worktree, result.error)
+
+        assertEquals(latest, head(Path.of(created.path), "HEAD"))
+        assertEquals("latest\n", Files.readString(Path.of(created.path).resolve("latest.txt")))
+        assertEquals("feature/remote", created.parentBranch)
+        assertEquals("origin", created.remote)
     }
 
     @Test
