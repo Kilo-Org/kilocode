@@ -46,6 +46,27 @@ When an organization requires [Single Sign-On (SSO)](/docs/collaborate/enterpris
 - **Pending invitations**: Ordinary pending invitations become unusable once SSO is required for the organization.
 - **Enablement and domain changes**: You cannot enable SSO, narrow the SSO domains, or attach a sub-organization to an SSO-enforced parent while existing non-bot human members fall outside the resulting SSO domains. Adding an SSO domain to an organization that already enforces SSO remains allowed.
 
+## Assigning Members to Child Teams
+
+Owners, Admins, and Billing Managers can assign active human members of a parent organization to that organization's direct child teams. Members cannot assign child teams.
+
+To assign a parent-organization member to child teams:
+
+1. **Navigate to the parent organization's Organization page** (profile page → **Your Organizations** → **View details**)
+2. **Find the active member** in the **Active members** row
+3. **Select Edit member**
+4. **Under Child teams**, select the checkboxes for the direct child teams you want to add the member to
+5. Save your changes
+
+Assigning a member adds them to each selected child team as a **Member** without changing their parent-organization membership or role.
+
+Rules for child-team assignments:
+
+- Existing elevated child-team memberships (**Owner**, **Admin**, or **Billing Manager**) are locked from the parent organization's Organization page. Manage those memberships in the child team itself.
+- Plain **Member** child-team assignments can be added or removed from the parent Organization page.
+- Adding a member to a child team requires an available seat when that child team enforces seat capacity.
+- Changes apply immediately.
+
 ## Removing Team Members
 
 When team members leave:
