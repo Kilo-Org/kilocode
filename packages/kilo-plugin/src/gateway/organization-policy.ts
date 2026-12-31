@@ -162,10 +162,16 @@ export function shellKind(event: Pick<PermissionEvaluation, "metadata">): KiloPe
  * The member policy as v2 `ManagedPolicy` statements (`tool.use` deny rules), for consumers that speak that
  * seam. `ask` has no statement form, so only denies project here; the permission hook below applies the full
  * allow/ask/deny decision through `KiloPermissionPolicy.decide`. A cloud `bash`/`task` deny projects onto both
- * the v2 action (`shell`/`subagent`) and the cloud name, so no consumer spelling slips past it.
+ * the v2 action (`shell`/`subagent`) and the cloud name, so no consumer spelling slips past it. A layer with a
+ * valid section `decide` does not enforce yet (`shell`, `mcp_tools`, `custom_tools`) projects a wildcard deny,
+ * so this seam stays as restrictive as the evaluator.
  */
 export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPolicy.Info[] {
   if (!policy.managed) return []
+  const layers = policy.policy.agent_permissions?.layers ?? []
+  if (layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)) {
+    return [{ action: "tool.use", resource: "*", effect: "deny" }]
+  }
   const deny = (tool: string, resource: string): ConfigPolicy.Info => ({
     action: "tool.use",
     resource: `${tool}:${resource}`,
@@ -173,24 +179,15 @@ export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPol
   })
   const denies = (tool: string, resources: readonly string[]) =>
     (V2_TOOLS[tool] ?? [tool]).flatMap((name) => resources.map((resource) => deny(name, resource)))
-  return (policy.policy.agent_permissions?.layers ?? []).flatMap((layer) => {
-    const tools = Object.entries(layer.tools ?? {}).flatMap(([tool, rule]) => {
+  return layers.flatMap((layer) =>
+    Object.entries(layer.tools ?? {}).flatMap(([tool, rule]) => {
       if (typeof rule === "string") return rule === "deny" ? denies(tool, ["*"]) : []
       return denies(tool, [
         ...rule.rules.filter((item) => item.action === "deny").map((item) => item.pattern),
         ...(rule.fallback === "deny" ? ["*"] : []),
       ])
-    })
-    const shell = Object.values(layer.shell ?? {}).flatMap((profile) =>
-      profile
-        ? denies("bash", [
-            ...profile.rules.filter((item) => item.action === "deny").map((item) => item.pattern),
-            ...(profile.fallback === "deny" ? ["*"] : []),
-          ])
-        : [],
-    )
-    return [...tools, ...shell]
-  })
+    }),
+  )
 }
 
 const deniedMessage = "Blocked by your organization's policy"

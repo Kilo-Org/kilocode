@@ -1,6 +1,7 @@
 import { describe, expect, setSystemTime } from "bun:test"
 import { Plugin } from "@opencode/core/plugin"
 import { accountVersion, lookup } from "@opencode/core/kilocode/managed-gateway-transport"
+import { ManagedPolicy } from "@opencode/core/managed-policy"
 import { Model } from "@opencode/core/model"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
@@ -854,14 +855,14 @@ describe("managed organizations", () => {
 })
 
 const policyDocument = (organizationID: string) => ({
-  schema_version: 1,
+  schema_version: 2,
   organization_id: organizationID,
   revision: 1,
   max_age_seconds: 300,
   managed: true,
   policy: {
     agent_permissions: {
-      layers: [{ schema_version: 1, tools: { bash: "deny", webfetch: { rules: [{ pattern: "*", action: "ask" }] } } }],
+      layers: [{ schema_version: 2, tools: { bash: "deny", webfetch: { rules: [{ pattern: "*", action: "ask" }] } } }],
     },
     client_configuration: { disable_auto_approve: true, disable_telemetry: true },
   },
@@ -1077,6 +1078,47 @@ describe("organization permission policy", () => {
       const expired = event("read", ["/tmp/file"])
       evaluate(snapshot, expired, 301_000)
       expect(expired.effect).toBe("deny")
+    }),
+  )
+
+  it.effect("projects statements() to deny everything for valid v2 sections the evaluator does not enforce yet", () =>
+    Effect.sync(() => {
+      const parsed = (...layers: Record<string, unknown>[]) => {
+        const policy = KiloPermissionPolicy.parse({
+          schema_version: 2,
+          organization_id: orgA,
+          revision: 1,
+          max_age_seconds: 300,
+          managed: true,
+          policy: { agent_permissions: { layers: layers.map((layer) => ({ schema_version: 2, ...layer })) } },
+        })
+        if (!policy) throw new Error("expected the policy document to parse")
+        return policy
+      }
+      const wildcard: ReturnType<typeof statements> = [{ action: "tool.use", resource: "*", effect: "deny" }]
+      const toolsOnly = statements(parsed({ tools: { bash: "deny" } }))
+      expect(toolsOnly).toEqual([
+        { action: "tool.use", resource: "shell:*", effect: "deny" },
+        { action: "tool.use", resource: "bash:*", effect: "deny" },
+      ])
+      expect(ManagedPolicy.decision(toolsOnly, "tool.use", "read:/tmp/file")).toBe("allow")
+      for (const section of [
+        { shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
+        { mcp_tools: { fallback: "allow", rules: [] } },
+        { custom_tools: { fallback: "allow", rules: [] } },
+      ]) {
+        const projected = statements(parsed({ tools: { webfetch: "ask" }, ...section }))
+        expect(projected).toEqual(wildcard)
+        for (const action of ["shell", "bash", "read", "webfetch"]) {
+          expect(ManagedPolicy.decision(projected, "tool.use", `${action}:anything`)).toBe("deny")
+        }
+      }
+      // A single layer with such a section denies the whole policy, matching decide().
+      expect(
+        statements(
+          parsed({ tools: { bash: "deny" } }, { shell: { allowed_shells: ["bash"], fallback: "deny", rules: [] } }),
+        ),
+      ).toEqual(wildcard)
     }),
   )
 
@@ -1805,7 +1847,7 @@ describe("organization permission policy", () => {
                 ...policyDocument(orgB),
                 policy: {
                   ...policyDocument(orgB).policy,
-                  agent_permissions: { layers: [{ schema_version: 1, tools: { webfetch: "deny" } }] },
+                  agent_permissions: { layers: [{ schema_version: 2, tools: { webfetch: "deny" } }] },
                 },
               },
               { headers: { etag: '"policy-b"' } },
@@ -1906,7 +1948,7 @@ describe("organization permission policy", () => {
                 ...policyDocument(orgB),
                 policy: {
                   ...policyDocument(orgB).policy,
-                  agent_permissions: { layers: [{ schema_version: 1, tools: { webfetch: "deny" } }] },
+                  agent_permissions: { layers: [{ schema_version: 2, tools: { webfetch: "deny" } }] },
                 },
               },
               { headers: { etag: '"policy-always-b"' } },
