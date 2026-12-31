@@ -75,4 +75,34 @@ describe("postinstall installer loop", () => {
     expect(fn).toThrow()
     expect(logs.some((l) => l.includes("status=null signal=SIGILL"))).toBe(true)
   })
+
+  it.each([
+    {
+      case: "glibc",
+      libc: "glibc" as const,
+      names: [arm, musl],
+      error: `It seems your package manager failed to install the right Kilo CLI package. Try manually installing ${JSON.stringify(arm)}. Or download the pre-built binary from the GitHub Releases page.`,
+    },
+    {
+      case: "musl",
+      libc: "musl" as const,
+      names: [arm, musl],
+      error: `It seems your package manager failed to install the right Kilo CLI package. Try manually installing ${JSON.stringify(musl)}. Or download the pre-built binary from the GitHub Releases page.`,
+    },
+    {
+      case: "unknown",
+      libc: "unknown" as const,
+      names: [arm, musl],
+      error: `It seems your package manager failed to install the right Kilo CLI package. Try manually installing ${JSON.stringify(arm)} or ${JSON.stringify(musl)}. Or download the pre-built binary from the GitHub Releases page.`,
+    },
+    {
+      case: "no compatible candidate",
+      libc: "glibc" as const,
+      names: [musl],
+      error: "It seems your package manager failed to install the right Kilo CLI package. Or download the pre-built binary from the GitHub Releases page.",
+    },
+  ])("throws final installer hint for $case", (row) => {
+    const result = run({ libc: row.libc, names: [...row.names], installed: [...row.names], status: 1 })
+    expect(result.fn).toThrow(row.error)
+  })
 })

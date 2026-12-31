@@ -261,11 +261,14 @@ export function main(deps = {}) {
   }
 
   // kilocode_change start
-  throw new Error(
-    `It seems your package manager failed to install the right Kilo CLI package. Try manually installing ${names
-      .map((name) => JSON.stringify(name))
-      .join(" or ")}. Or download the pre-built binary from the GitHub Releases page.`,
-  )
+  const hint = names
+    .filter((name) => isLibcCompatible(name, libc))
+    .map((name) => JSON.stringify(name))
+    .join(" or ")
+  const parts = ["It seems your package manager failed to install the right Kilo CLI package."]
+  if (hint) parts.push(`Try manually installing ${hint}.`)
+  parts.push("Or download the pre-built binary from the GitHub Releases page.")
+  throw new Error(parts.join(" "))
 // kilocode_change end
 }
 // kilocode_change start - only run main if executed directly (allows importing in tests)
