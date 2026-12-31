@@ -2,6 +2,7 @@ package ai.kilocode.client.testing
 
 import ai.kilocode.rpc.KiloAppRpcApi
 import ai.kilocode.rpc.dto.AgentConfigDto
+import ai.kilocode.rpc.dto.AgentManagerMcpStatusDto
 import ai.kilocode.rpc.dto.CompactionConfigDto
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.ConfigPatchDto
@@ -285,6 +286,44 @@ class FakeAppRpcApi : KiloAppRpcApi {
         indexWorktreesSaveGate?.await()
         indexWorktrees = value
         indexWorktreesSaves.add(value)
+    }
+
+    var mcpStatus = AgentManagerMcpStatusDto(
+        enabled = true,
+        running = true,
+        url = "http://127.0.0.1:1234/mcp",
+        token = "secret-token",
+        config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+    )
+    val mcpSaves = mutableListOf<Boolean>()
+    var mcpSaveGate: CompletableDeferred<Unit>? = null
+    var mcpSaveError: Exception? = null
+    var mcpStatusGate: CompletableDeferred<Unit>? = null
+    var mcpStatusError: Exception? = null
+
+    override suspend fun agentManagerMcpStatus(): AgentManagerMcpStatusDto {
+        assertNotEdt("agentManagerMcpStatus")
+        val snapshot = mcpStatus
+        mcpStatusGate?.await()
+        mcpStatusError?.let { throw it }
+        return snapshot
+    }
+
+    override suspend fun setAgentManagerMcp(enabled: Boolean): AgentManagerMcpStatusDto {
+        assertNotEdt("setAgentManagerMcp")
+        mcpSaveGate?.await()
+        mcpSaveError?.let { throw it }
+        mcpSaves.add(enabled)
+        mcpStatus = if (enabled) {
+            AgentManagerMcpStatusDto(
+                enabled = true,
+                running = true,
+                url = "http://127.0.0.1:1234/mcp",
+                token = "secret-token",
+                config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+            )
+        } else AgentManagerMcpStatusDto()
+        return mcpStatus
     }
 
     var backendLog: LogFileDto? = null

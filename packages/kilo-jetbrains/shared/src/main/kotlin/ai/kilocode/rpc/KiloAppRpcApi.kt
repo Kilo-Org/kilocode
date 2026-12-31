@@ -1,5 +1,6 @@
 package ai.kilocode.rpc
 
+import ai.kilocode.rpc.dto.AgentManagerMcpStatusDto
 import ai.kilocode.rpc.dto.DeviceAuthDto
 import ai.kilocode.rpc.dto.ConfigPatchDto
 import ai.kilocode.rpc.dto.HealthDto
@@ -110,6 +111,12 @@ interface KiloAppRpcApi : RemoteApi<Unit> {
 
     /** Read the backend diagnostic log file for download in split mode. Null when absent. */
     suspend fun backendLogFile(): LogFileDto?
+
+    /** State of the JetBrains Agent Manager MCP server. Disabled by default. */
+    suspend fun agentManagerMcpStatus(): AgentManagerMcpStatusDto
+
+    /** Persist the Agent Manager MCP setting and start or stop the loopback server. */
+    suspend fun setAgentManagerMcp(enabled: Boolean): AgentManagerMcpStatusDto
 
     /** Refresh the user profile and return the latest data, or null if not logged in. */
     suspend fun refreshProfile(): ProfileDto?

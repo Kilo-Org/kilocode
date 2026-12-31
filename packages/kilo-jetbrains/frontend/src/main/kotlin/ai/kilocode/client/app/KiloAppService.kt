@@ -2,6 +2,7 @@
 
 package ai.kilocode.client.app
 
+import ai.kilocode.rpc.dto.AgentManagerMcpStatusDto
 import ai.kilocode.client.KiloNotifications
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.profile.organizationRefusal
@@ -502,6 +503,30 @@ class KiloAppService internal constructor(
         } catch (e: Exception) {
             LOG.warn("log config apply failed", e)
         }
+    }
+
+    /** State of the JetBrains Agent Manager MCP server. */
+    suspend fun agentManagerMcpStatus(): AgentManagerMcpStatusDto? = try {
+        call { agentManagerMcpStatus() }
+    } catch (e: Exception) {
+        LOG.warn("Agent Manager MCP status read failed", e)
+        null
+    }
+
+    /** Read the MCP status on the app scope so the Integrations page updates when the RPC lands. */
+    fun agentManagerMcpStatusAsync(done: (AgentManagerMcpStatusDto?) -> Unit): Job = cs.launch {
+        done(agentManagerMcpStatus())
+    }
+
+    /** Persist the MCP toggle on the app scope so it survives the settings dialog closing on OK. */
+    fun setAgentManagerMcpAsync(enabled: Boolean, done: (AgentManagerMcpStatusDto?) -> Unit): Job = cs.launch {
+        val result = try {
+            call { setAgentManagerMcp(enabled) }
+        } catch (e: Exception) {
+            LOG.warn("Agent Manager MCP setting apply failed", e)
+            null
+        }
+        done(result)
     }
 
     /** Whether Kilo-managed worktrees under `.kilo/worktrees` are indexed by their containing project. */

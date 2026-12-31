@@ -19,6 +19,7 @@ class FakeAgentBehaviorRpcApi : KiloAgentBehaviorRpcApi {
     var agents = emptyList<AgentDetailDto>()
     var skills = emptyList<SkillDto>()
     var commandFiles = emptyList<CommandFileDto>()
+    var commands = emptyList<CommandDto>()
     var mcps = emptyList<McpStatusDto>()
 
     /** Per-directory MCP status, overriding [mcps], so tests can distinguish sessions. */
@@ -152,7 +153,8 @@ class FakeAgentBehaviorRpcApi : KiloAgentBehaviorRpcApi {
 
     override suspend fun commands(directory: String): List<CommandDto> {
         assertNotEdt("agentBehavior.commands")
-        return emptyList()
+        commandCalls.add(directory)
+        return commands
     }
 
     override suspend fun commandFiles(directory: String): List<CommandFileDto> {

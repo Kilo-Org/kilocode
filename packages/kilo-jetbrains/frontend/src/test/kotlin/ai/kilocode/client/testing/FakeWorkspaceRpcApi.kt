@@ -40,6 +40,7 @@ class FakeWorkspaceRpcApi : KiloWorkspaceRpcApi {
     var models = ModelsWorkspaceDto()
     @Volatile var modelsError: Exception? = null
     val modelsCalls = AtomicInteger()
+    val modelsDirs = CopyOnWriteArrayList<String>()
     var config = ConfigDto()
     var configCalls = 0
         private set
@@ -96,6 +97,12 @@ class FakeWorkspaceRpcApi : KiloWorkspaceRpcApi {
         return directory
     }
 
+    override suspend fun resolveDirectory(projectId: ProjectId?, hint: String): String? {
+        assertNotEdt("resolveDirectory")
+        if (hint.isBlank()) return directory
+        return hint.takeIf { it == directory || java.nio.file.Files.isDirectory(java.nio.file.Path.of(it)) }
+    }
+
     override suspend fun state(directory: String): Flow<KiloWorkspaceStateDto> {
         assertNotEdt("state")
         return state
@@ -115,6 +122,7 @@ class FakeWorkspaceRpcApi : KiloWorkspaceRpcApi {
     override suspend fun models(directory: String): ModelsWorkspaceDto {
         assertNotEdt("models")
         modelsCalls.incrementAndGet()
+        modelsDirs.add(directory)
         modelsGate?.await()
         modelsError?.let { throw it }
         return models
