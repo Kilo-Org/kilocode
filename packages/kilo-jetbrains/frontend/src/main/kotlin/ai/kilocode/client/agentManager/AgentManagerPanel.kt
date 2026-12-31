@@ -167,6 +167,10 @@ class AgentManagerPanel(
     private val provider = RowDeleteProvider()
     private val edit = RenameAction()
     private val ordering = AgentManagerLayout(project?.let(PropertiesComponent::getInstance))
+
+    init {
+        project?.service<AgentManagerPanelRegistry>()?.register(this)
+    }
     private val missed = mutableMapOf<String, Int>()
     private val rows = ActionManager.getInstance().getAction("Kilo.Worktree.RowMenu") as? DefaultActionGroup ?: DefaultActionGroup()
     private val manager get() = ActionManager.getInstance()
@@ -558,6 +562,29 @@ class AgentManagerPanel(
         sync()
         tree.select(key)
         touch()
+    }
+
+    internal fun automationSections(): List<AgentManagerLayout.Section> = ordering.sections()
+
+    /** Places a row created through automation in the requested section key or title. */
+    @RequiresEdt
+    internal fun automationPlace(key: String, section: String?): String? {
+        val resolved = resolveAutomationSection(section)
+        ordering.insert(key, resolved)
+        sync()
+        return resolved
+    }
+
+    @RequiresEdt
+    internal fun resolveAutomationSection(section: String?): String? {
+        if (section.isNullOrBlank()) return null
+        val match = ordering.sections().firstOrNull { it.key == section }
+            ?: ordering.sections().firstOrNull { it.title.equals(section.trim(), ignoreCase = true) }
+            ?: throw IllegalArgumentException(
+                "Unknown Agent Manager section '$section'. Available sections: " +
+                    ordering.sections().joinToString { "${it.title} (${it.key})" }.ifEmpty { "none" },
+            )
+        return match.key
     }
 
     @RequiresEdt
@@ -1548,6 +1575,7 @@ class AgentManagerPanel(
     }
 
     override fun dispose() {
+        project?.service<AgentManagerPanelRegistry>()?.unregister(this)
         hostedRefresh?.cancel()
         hostedCs.cancel()
         controller.onSelect = null

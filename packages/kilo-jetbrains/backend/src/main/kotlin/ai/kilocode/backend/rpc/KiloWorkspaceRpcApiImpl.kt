@@ -124,6 +124,16 @@ class KiloWorkspaceRpcApiImpl internal constructor(
      * the flow falls back to PENDING again and re-subscribes to
      * the new workspace once Ready returns.
      */
+    override suspend fun resolveDirectory(projectId: ProjectId?, hint: String): String? {
+        val base = projectId?.findProjectOrNull()?.takeIf { !it.isDefault }?.basePath
+        if (hint.isBlank()) {
+            val root = base?.takeIf { it.isNotBlank() }
+                ?: ProjectManager.getInstance().openProjects.filter { !it.isDefault }.mapNotNull { it.basePath }.firstOrNull()
+            return root?.takeIf { Files.isDirectory(Path.of(it)) }
+        }
+        return resolveDirectoryPath(base, hint)
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun state(directory: String): Flow<KiloWorkspaceStateDto> =
         app.appState.flatMapLatest { state ->
@@ -522,6 +532,22 @@ class KiloWorkspaceRpcApiImpl internal constructor(
 }
 
 private fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8)
+
+internal fun resolveDirectoryPath(base: String?, hint: String): String? {
+    val value = hint.trim().takeIf { it.isNotBlank() } ?: return null
+    val raw = try {
+        if (value.startsWith("file:", ignoreCase = true)) Path.of(URI(value)) else Path.of(value)
+    } catch (e: Exception) {
+        return null
+    }
+    val path = try {
+        if (raw.isAbsolute) raw.normalize()
+        else base?.takeIf { it.isNotBlank() }?.let { Path.of(it).resolve(raw).normalize() } ?: return null
+    } catch (e: InvalidPathException) {
+        return null
+    }
+    return path.takeIf { Files.isDirectory(it) }?.toString()
+}
 
 internal fun normalizeWorkspacePath(path: String): String? {
     val raw = path.trim().takeIf { it.isNotBlank() } ?: return null

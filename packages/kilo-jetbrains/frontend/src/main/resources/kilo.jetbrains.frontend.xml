@@ -15,6 +15,7 @@
         <applicationService serviceImplementation="ai.kilocode.client.onboarding.KiloOnboardingService"/>
         <customPasteProvider implementation="ai.kilocode.client.session.ui.prompt.PromptAttachmentPasteProvider"/>
         <customPasteProvider implementation="ai.kilocode.client.session.ui.prompt.PromptTextPasteProvider"/>
+        <postStartupActivity implementation="ai.kilocode.client.agentManager.mcp.KiloAgentManagerMcpStartupActivity"/>
 
         <notificationGroup id="Kilo Code"
                            displayType="BALLOON"

@@ -141,6 +141,23 @@ class WorkspacePathScopingTest {
     }
 
     @Test
+    fun `raw directory hints keep special path characters and reject missing paths`() {
+        val root = Files.createTempDirectory("kilo-directory-hint-")
+        try {
+            val special = Files.createDirectories(root.resolve("a+b 100% foo#1"))
+            val nested = Files.createDirectories(root.resolve("plain"))
+            assertEquals(special.normalize().toString(), resolveDirectoryPath(root.toString(), special.fileName.toString()))
+            assertEquals(special.normalize().toString(), resolveDirectoryPath(null, special.toString()))
+            assertEquals(special.normalize().toString(), resolveDirectoryPath(null, special.toUri().toString()))
+            assertEquals(nested.normalize().toString(), resolveDirectoryPath(root.toString(), "./plain"))
+            assertNull(resolveDirectoryPath(root.toString(), "${root}#missing"))
+            assertNull(resolveDirectoryPath(root.toString(), root.resolve("missing+dir").toString()))
+        } finally {
+            delete(root)
+        }
+    }
+
+    @Test
     fun `project directory hint matches second open project`() {
         assertEquals(
             "/repo/wt-b",

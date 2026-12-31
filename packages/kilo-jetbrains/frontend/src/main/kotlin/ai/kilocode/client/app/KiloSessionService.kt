@@ -313,6 +313,9 @@ class KiloSessionService internal constructor(
     suspend fun enhancePrompt(dir: String, text: String): String =
         call { enhancePrompt(dir, text) }
 
+    /** Resolve the effective directory for a session (worktree override, hosted key, or fallback). */
+    suspend fun getDirectory(id: String, fallback: String): String = call { getDirectory(id, fallback) }
+
     /** Send a prompt to a session. */
     suspend fun prompt(id: String, dir: String, dto: PromptDto) {
         val meta = if (log.isDebugEnabled) {

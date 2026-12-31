@@ -69,4 +69,39 @@ describe("team management documentation", () => {
     expect(teamManagement).toContain(inviteRule)
     expect(teamManagement.split(inviteRule)).toHaveLength(2)
   })
+
+  it("documents assigning parent-organization members to child teams", () => {
+    const sectionStart = teamManagement.indexOf(
+      "## Assigning Members to Child Teams",
+    )
+    const removingStart = teamManagement.indexOf("## Removing Team Members")
+    expect(sectionStart).toBeGreaterThan(-1)
+    expect(removingStart).toBeGreaterThan(sectionStart)
+    const section = teamManagement.slice(sectionStart, removingStart)
+
+    expect(section).toContain("parent organization's Organization page")
+    expect(section).toContain("**Active members** row")
+    expect(section).toContain("**Select Edit member**")
+    expect(section).toContain("**Under Child teams**")
+    expect(section).toContain("direct child teams")
+    expect(section).toContain("Owners, Admins, and Billing Managers")
+    expect(section).toContain("Members cannot assign child teams")
+    expect(section).toContain(
+      "adds them to each selected child team as a **Member**",
+    )
+    expect(section).toContain(
+      "without changing their parent-organization membership or role",
+    )
+    expect(section).toContain(
+      "Existing elevated child-team memberships (**Owner**, **Admin**, or **Billing Manager**) are locked",
+    )
+    expect(section).toContain("Manage those memberships in the child team itself")
+    expect(section).toContain(
+      "Plain **Member** child-team assignments can be added or removed",
+    )
+    expect(section).toContain(
+      "requires an available seat when that child team enforces seat capacity",
+    )
+    expect(section).toContain("Changes apply immediately")
+  })
 })
