@@ -50,7 +50,7 @@ Go to your **Personal** or **Organization Dashboard**, and navigate to the [Inte
 ### 2. Start the Connection Flow
 
 1. Click **Configure** on the GitHub panel.
-2. You'll be redirected to GitHub to authorize the **KiloConnect** App.
+2. You'll be redirected to GitHub to authorize the **Kilo GitHub App**.
 3. Select the GitHub account or organization you want to connect.
 
 ### 3. Choose Repository Access
@@ -216,7 +216,7 @@ From the **Integrations** page, open DoltHub to:
 ### GitHub
 
 **"I don't see my repositories."**
-Ensure the KiloConnect App is installed for the correct GitHub org and that repo access includes the repositories you need.
+Ensure the Kilo GitHub App is installed for the correct GitHub org and that repo access includes the repositories you need.
 
 **"My organization blocks third-party apps."**
 You may need an admin to approve installing GitHub Apps.
