@@ -31,6 +31,7 @@ Major AI companies offering powerful models via API:
 - **[Mistral](/docs/ai-providers/mistral)** - Mistral Large, Mistral Small
 - **[Nebius Token Factory](/docs/ai-providers/nebius)** - Model inference on Nebius infrastructure
 - **[Poolside](/docs/ai-providers/poolside)** - Laguna models
+- **[Vora Compute](/docs/ai-providers/vora)** - Flat-rate open-weight inference on GPUs in the European Union with zero API prompt retention
 
 ### Local & Self-Hosted
 
