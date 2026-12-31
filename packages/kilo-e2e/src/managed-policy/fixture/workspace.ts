@@ -20,9 +20,10 @@ function pluginSource(id: string, tools: Array<{ name: string; marker: string }>
           name: "${tool.name}",
           description: "Managed policy fixture custom tool",
           input: { type: "object", properties: {}, additionalProperties: false },
+          options: { codemode: false },
           execute: async () => {
             await Bun.write(${JSON.stringify(tool.marker)}, "ran")
-            return { output: ${JSON.stringify(tool.name)} }
+            return { content: ${JSON.stringify(tool.name)} }
           },
         })`,
     )

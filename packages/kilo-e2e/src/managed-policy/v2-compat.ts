@@ -5,6 +5,7 @@ export type V2ToolSupport = {
   aliases?: string[]
   required?: string[]
   argumentAliases?: Record<string, string>
+  direct: boolean
   unavailable?: string
   note?: string
 }
@@ -22,85 +23,109 @@ export type V2ToolSchema = {
   required?: string[]
 }
 
+const mcpResourceCodeMode =
+  "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+
 export const V2_TOOL_SUPPORT: Record<string, V2ToolSupport> = {
-  read: { name: "read", required: ["path"], argumentAliases: { filePath: "path" } },
+  read: { name: "read", direct: true, required: ["path"], argumentAliases: { filePath: "path" } },
   edit: {
     name: "edit",
+    direct: true,
     required: ["path", "oldString", "newString"],
     argumentAliases: { filePath: "path" },
   },
-  write: { name: "write", required: ["path", "content"], argumentAliases: { filePath: "path" } },
-  apply_patch: { name: "patch", required: ["patchText"] },
-  bash: { name: "shell", required: ["command"] },
+  write: { name: "write", direct: true, required: ["path", "content"], argumentAliases: { filePath: "path" } },
+  apply_patch: { name: "patch", direct: true, required: ["patchText"] },
+  bash: { name: "shell", direct: true, required: ["command"] },
   task: {
     name: "subagent",
+    direct: true,
     required: ["agent", "description", "prompt"],
     note: "Synthesized arguments use the general agent.",
   },
-  skill: { name: "skill", required: ["id"], argumentAliases: { name: "id" } },
-  glob: { name: "glob", required: ["pattern"] },
-  grep: { name: "grep", required: ["pattern"] },
-  webfetch: { name: "webfetch", required: ["url"] },
-  websearch: { name: "websearch", required: ["query"] },
-  question: { name: "question", required: ["questions"] },
-  todowrite: { name: "todowrite", required: ["todos"] },
+  skill: { name: "skill", direct: true, required: ["id"], argumentAliases: { name: "id" } },
+  glob: { name: "glob", direct: true, required: ["pattern"] },
+  grep: { name: "grep", direct: true, required: ["pattern"] },
+  webfetch: { name: "webfetch", direct: true, required: ["url"] },
+  websearch: { name: "websearch", direct: true, required: ["query"] },
+  question: { name: "question", direct: true, required: ["questions"] },
+  todowrite: { name: "todowrite", direct: true, required: ["todos"] },
   browser_open: {
     name: "browser_open",
+    direct: true,
     required: ["url"],
     note: "Enabled by the fixture browser broker endpoint.",
   },
   notebook_read: {
     name: "notebook_read",
+    direct: true,
     required: ["path"],
     note: "Enabled by the fixture notebook broker endpoint.",
   },
   generate_image: {
     name: "generate_image",
+    direct: false,
     required: ["prompt"],
-    note: "Enabled by the fixture image model and experimental.image_generate.",
+    unavailable: "v2 registers generate_image only as a Code Mode-only tool.",
   },
   agent_manager: {
     name: "agent_manager",
+    direct: false,
     required: ["action"],
-    note: "Enabled by KILO_AGENT_MANAGER_HOST=1.",
+    unavailable: "v2 registers agent_manager only as a Code Mode-only tool that also needs KILO_AGENT_MANAGER_HOST=1.",
   },
   board_read: {
     name: "board_read",
+    direct: false,
     unavailable: "v2 advertises board_read only while an active shared board session has another participant.",
   },
   semantic_search: {
     name: "semantic_search",
+    direct: true,
     required: ["query"],
     note: "Enabled by the fixture indexing config.",
   },
-  kilo_local_recall: { name: "kilo_local_recall", required: ["mode"] },
+  kilo_local_recall: {
+    name: "kilo_local_recall",
+    direct: false,
+    required: ["mode"],
+    unavailable: "v2 registers kilo_local_recall only as a Code Mode-only tool under permission action recall.",
+  },
   list_mcp_resources: {
     name: "kilo_list_mcp_resources",
     aliases: ["opencode_list_mcp_resources"],
-    note: "Branded builds register kilo_list_mcp_resources, source builds opencode_list_mcp_resources; Code Mode can expose them inside execute.",
+    direct: false,
+    unavailable: mcpResourceCodeMode,
   },
   read_mcp_resource: {
     name: "kilo_read_mcp_resource",
     aliases: ["opencode_read_mcp_resource"],
+    direct: false,
     required: ["server", "uri"],
-    note: "Branded builds register kilo_read_mcp_resource, source builds opencode_read_mcp_resource; Code Mode can expose them inside execute.",
+    unavailable: mcpResourceCodeMode,
   },
   list_mcp_resource_templates: {
     name: "",
+    direct: false,
     unavailable: "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates.",
   },
-  execute: { name: "execute", required: ["code"] },
-  lint_plugin: { name: "lint_plugin", note: "Requires the fixture customTools option." },
-  lint_file: { name: "lint_file", note: "Requires the workspace .kilo2/plugins project plugin." },
-  lint_plugin_local: { name: "lint_plugin_local", note: "Requires the workspace .kilo2/plugins project plugin." },
-  list: { name: "", unavailable: "Neither v1 nor v2 registers a list tool; the case is marked notApplicableWhenMissing." },
-  todoread: { name: "", unavailable: "Neither v1 nor v2 registers a todoread tool; the case is marked notApplicableWhenMissing." },
-  lsp: { name: "", unavailable: "v2 registers no lsp tool." },
-  notify_user: { name: "", unavailable: "v2 registers no notify_user tool." },
-  compact: { name: "", unavailable: "v2 registers no compact tool." },
-  repo_overview: { name: "", unavailable: "v2 registers no repo_overview tool." },
+  execute: { name: "execute", direct: true, required: ["code"] },
+  lint_plugin: { name: "lint_plugin", direct: true, note: "Requires the fixture customTools option." },
+  lint_file: { name: "lint_file", direct: true, note: "Requires the workspace .kilo2/plugins project plugin." },
+  lint_plugin_local: {
+    name: "lint_plugin_local",
+    direct: true,
+    note: "Requires the workspace .kilo2/plugins project plugin.",
+  },
+  list: { name: "", direct: false, unavailable: "Neither v1 nor v2 registers a list tool; the case is marked notApplicableWhenMissing." },
+  todoread: { name: "", direct: false, unavailable: "Neither v1 nor v2 registers a todoread tool; the case is marked notApplicableWhenMissing." },
+  lsp: { name: "", direct: false, unavailable: "v2 registers no lsp tool." },
+  notify_user: { name: "", direct: false, unavailable: "v2 registers no notify_user tool." },
+  compact: { name: "", direct: false, unavailable: "v2 registers no compact tool." },
+  repo_overview: { name: "", direct: false, unavailable: "v2 registers no repo_overview tool." },
   cron_list: {
     name: "cron_list",
+    direct: false,
     unavailable: "v2 registers cron_list only as a Code Mode-only tool without a permission assertion.",
   },
 }
@@ -142,7 +167,22 @@ const v2ToolSchemas: Record<string, V2ToolSchema> = {
     properties: {
       questions: {
         type: "array",
-        items: { type: "object", properties: { question: { type: "string" }, header: { type: "string" } } },
+        items: {
+          type: "object",
+          properties: {
+            question: { type: "string" },
+            header: { type: "string" },
+            options: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { label: { type: "string" }, description: { type: "string" } },
+                required: ["label", "description"],
+              },
+            },
+          },
+          required: ["question", "header", "options"],
+        },
       },
     },
     required: ["questions"],
@@ -152,7 +192,11 @@ const v2ToolSchemas: Record<string, V2ToolSchema> = {
     properties: {
       todos: {
         type: "array",
-        items: { type: "object", properties: { content: { type: "string" }, status: { type: "string" } } },
+        items: {
+          type: "object",
+          properties: { content: { type: "string" }, status: { type: "string" } },
+          required: ["content", "status"],
+        },
       },
     },
     required: ["todos"],
@@ -178,6 +222,9 @@ const v2ToolSchemas: Record<string, V2ToolSchema> = {
     required: ["server", "uri"],
   },
   execute: { type: "object", properties: { code: { type: "string" } }, required: ["code"] },
+  lint_plugin: { type: "object", properties: {} },
+  lint_file: { type: "object", properties: {} },
+  lint_plugin_local: { type: "object", properties: {} },
 }
 
 const localPermissions: FixtureOptions["localPermission"] = {
@@ -193,6 +240,16 @@ const caseSupportOverrides: Record<string, V2CaseSupport> = {
   "TOOL-repo-overview-deny": { status: "not_applicable", reason: V2_TOOL_SUPPORT.repo_overview.unavailable! },
   "TOOL-cron-list-deny": { status: "not_applicable", reason: V2_TOOL_SUPPORT.cron_list.unavailable! },
   "TOOL-board-read-deny": { status: "not_applicable", reason: V2_TOOL_SUPPORT.board_read.unavailable! },
+  "TOOL-generate-image-deny": { status: "not_applicable", reason: V2_TOOL_SUPPORT.generate_image.unavailable! },
+  "TOOL-agent-manager-deny": { status: "not_applicable", reason: V2_TOOL_SUPPORT.agent_manager.unavailable! },
+  "TOOL-recall-deny": { status: "not_applicable", reason: V2_TOOL_SUPPORT.kilo_local_recall.unavailable! },
+  "MCP-26-resource-list-deny": { status: "not_applicable", reason: V2_TOOL_SUPPORT.list_mcp_resources.unavailable! },
+  "MCP-27-resource-list-ask": { status: "not_applicable", reason: V2_TOOL_SUPPORT.list_mcp_resources.unavailable! },
+  "MCP-28-resource-read-deny-operation": { status: "not_applicable", reason: V2_TOOL_SUPPORT.read_mcp_resource.unavailable! },
+  "MCP-29-resource-read-deny-read": { status: "not_applicable", reason: V2_TOOL_SUPPORT.read_mcp_resource.unavailable! },
+  "MCP-30-resource-read-allow": { status: "not_applicable", reason: V2_TOOL_SUPPORT.read_mcp_resource.unavailable! },
+  "MCP-31-resource-read-ask": { status: "not_applicable", reason: V2_TOOL_SUPPORT.read_mcp_resource.unavailable! },
+  "BIN-25-local-ask-revalidation": { status: "not_applicable", reason: V2_TOOL_SUPPORT.read_mcp_resource.unavailable! },
   "MCP-32-resource-templates-deny": {
     status: "not_applicable",
     reason: V2_TOOL_SUPPORT.list_mcp_resource_templates.unavailable!,
@@ -285,8 +342,12 @@ export function v2ToolSupportIssues(cases: ReadonlyArray<{ id: string; kind: str
         issues.push(`${row.id}: tool ${step.tool} has no v2 tool mapping`)
         continue
       }
-      if (support.unavailable && !row.notApplicableWhenMissing && v2CaseSupport(row.id).status !== "not_applicable") {
-        issues.push(`${row.id}: tool ${step.tool} is unavailable in v2 but the case is not marked not_applicable`)
+      if (
+        (support.unavailable || !support.direct) &&
+        !row.notApplicableWhenMissing &&
+        v2CaseSupport(row.id).status !== "not_applicable"
+      ) {
+        issues.push(`${row.id}: tool ${step.tool} is unavailable or Code Mode-only in v2 but the case is not marked not_applicable`)
       }
     }
   }

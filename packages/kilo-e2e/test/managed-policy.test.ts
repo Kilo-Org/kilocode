@@ -13,8 +13,10 @@ import { parseSelector, selectScenarios } from "../src/managed-policy/selector"
 import {
   V2_TOOL_SUPPORT,
   v2ArgumentAliases,
+  v2CaseSupport,
   v2FixtureOptionsForCase,
   v2ToolNames,
+  v2ToolSchema,
   v2ToolSupportIssues,
 } from "../src/managed-policy/v2-compat"
 
@@ -178,5 +180,34 @@ describe("managed policy catalog and selector", () => {
     expect(v2FixtureOptionsForCase("BIN-03-local-ask-org-allow", "local-permissions")).toEqual({
       localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } },
     })
+    expect(V2_TOOL_SUPPORT.read?.direct).toBe(true)
+    expect(V2_TOOL_SUPPORT.execute?.direct).toBe(true)
+    expect(V2_TOOL_SUPPORT.lint_plugin?.direct).toBe(true)
+    for (const tool of ["generate_image", "agent_manager", "kilo_local_recall", "list_mcp_resources", "read_mcp_resource"]) {
+      expect(V2_TOOL_SUPPORT[tool]?.direct).toBe(false)
+      expect(V2_TOOL_SUPPORT[tool]?.unavailable).toBeTruthy()
+    }
+    for (const id of [
+      "TOOL-generate-image-deny",
+      "TOOL-agent-manager-deny",
+      "TOOL-recall-deny",
+      "MCP-26-resource-list-deny",
+      "MCP-27-resource-list-ask",
+      "MCP-28-resource-read-deny-operation",
+      "MCP-29-resource-read-deny-read",
+      "MCP-30-resource-read-allow",
+      "MCP-31-resource-read-ask",
+      "BIN-25-local-ask-revalidation",
+    ]) {
+      expect(v2CaseSupport(id).status).toBe("not_applicable")
+      expect(v2CaseSupport(id).reason).toBeTruthy()
+    }
+    const question = v2ToolSchema("question") as unknown as {
+      properties: { questions: { items: { required: string[]; properties: { options: { items: { required: string[] } } } } } }
+    }
+    expect(question.properties.questions.items.required).toEqual(expect.arrayContaining(["question", "header", "options"]))
+    expect(question.properties.questions.items.properties.options.items.required).toEqual(
+      expect.arrayContaining(["label", "description"]),
+    )
   })
 })

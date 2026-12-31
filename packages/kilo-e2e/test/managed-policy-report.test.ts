@@ -263,6 +263,20 @@ describe("managed policy report contract", () => {
         cases: [{ ...report.cases[0], accessToken: "value" }],
       }),
     ).toBe("secret")
+    for (const detail of [
+      '{"token":"abcdefgh"}',
+      'api_key="abcdefgh"',
+      "client_secret=abcdefgh",
+      "db_password: hunter2long",
+      "Authorization: Basic dXNlcjpwYXNzMQ==",
+    ]) {
+      expect(errorCode({ ...report, cases: [{ ...report.cases[0], detail }] })).toBe("secret")
+    }
+    for (const detail of ["Basic authentication failed", "Basic settings", "task manager loaded"]) {
+      expect(() =>
+        createManagedPolicyReport(input({ cases: [{ ...report.cases[0], detail }] })),
+      ).not.toThrow()
+    }
     expect(errorCode({ ...report, credentials: { apiKey: "value" } })).toBe("secret")
   })
 

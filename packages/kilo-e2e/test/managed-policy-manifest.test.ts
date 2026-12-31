@@ -80,7 +80,8 @@ describe("portable managed policy manifest", () => {
         match: { source: "Your organization requires a one-time approval for this action\\." },
       },
     })
-    expect(manifest.v2.toolSupport.bash).toMatchObject({ name: "shell" })
+    expect(manifest.v2.toolSupport.bash).toMatchObject({ name: "shell", direct: true })
+    expect(manifest.v2.toolSupport.generate_image).toMatchObject({ direct: false })
     expect(manifest.v2.caseSupport["TOOL-lsp-deny"]).toMatchObject({ status: "not_applicable" })
     expect(manifest.v2.caseSupport["MCP-20-stdio-url-rule-fallback"]).toMatchObject({
       status: "requires_fixture_options",
@@ -288,5 +289,12 @@ describe("portable managed policy manifest", () => {
     const unavailable = v2CaseSupport("TOOL-lsp-deny")
     expect(unavailable.status).toBe("not_applicable")
     expect(unavailable.reason).toContain("lsp")
+
+    const directIssues = v2ToolSupportIssues([
+      { id: "NEW-02", kind: "chat", steps: [{ kind: "tool", tool: "generate_image" }] },
+    ])
+    expect(directIssues).toEqual([
+      "NEW-02: tool generate_image is unavailable or Code Mode-only in v2 but the case is not marked not_applicable",
+    ])
   })
 })

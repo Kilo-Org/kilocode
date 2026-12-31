@@ -158,13 +158,13 @@ const secretKeys = new Set([
 
 const secretValues = [
   /\bbearer\s+[a-z0-9._~+/-]{16,}/i,
-  /\bbasic\s+[a-z0-9+/=]{8,}/i,
+  /\bbasic\s+(?=[a-z0-9+/=]{8,}\b)(?=[a-z0-9+/=]*[0-9+/=])[a-z0-9+/=]{8,}/i,
   /gh[pousr]_[A-Za-z0-9]{8,}/,
   /(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/,
   /AKIA[0-9A-Z]{16}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./,
-  /\b(?:token|access_token|refresh_token|api[_-]?key|secret|password)\b\s*[=:]\s*[^\s"']{8,}/i,
+  /["']?[a-z0-9_-]*(?:token|api[_-]?key|secret|password|passwd|credential)[a-z0-9_-]*["']?\s*[=:]\s*["']?[^\s"',;}{]{8,}/i,
 ]
 
 function normalizedKey(key: string) {

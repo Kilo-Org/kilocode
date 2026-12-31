@@ -78,6 +78,7 @@ const V2ToolSupportSchema = z.strictObject({
   aliases: z.array(z.string().min(1)).optional(),
   required: z.array(z.string().min(1)).optional(),
   argumentAliases: z.record(z.string(), z.string().min(1)).optional(),
+  direct: z.boolean(),
   unavailable: z.string().min(1).optional(),
   note: z.string().min(1).optional(),
 })

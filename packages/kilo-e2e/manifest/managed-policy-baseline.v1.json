@@ -4155,6 +4155,7 @@
     "toolSupport": {
       "read": {
         "name": "read",
+        "direct": true,
         "required": [
           "path"
         ],
@@ -4164,6 +4165,7 @@
       },
       "edit": {
         "name": "edit",
+        "direct": true,
         "required": [
           "path",
           "oldString",
@@ -4175,6 +4177,7 @@
       },
       "write": {
         "name": "write",
+        "direct": true,
         "required": [
           "path",
           "content"
@@ -4185,18 +4188,21 @@
       },
       "apply_patch": {
         "name": "patch",
+        "direct": true,
         "required": [
           "patchText"
         ]
       },
       "bash": {
         "name": "shell",
+        "direct": true,
         "required": [
           "command"
         ]
       },
       "task": {
         "name": "subagent",
+        "direct": true,
         "required": [
           "agent",
           "description",
@@ -4206,6 +4212,7 @@
       },
       "skill": {
         "name": "skill",
+        "direct": true,
         "required": [
           "id"
         ],
@@ -4215,42 +4222,49 @@
       },
       "glob": {
         "name": "glob",
+        "direct": true,
         "required": [
           "pattern"
         ]
       },
       "grep": {
         "name": "grep",
+        "direct": true,
         "required": [
           "pattern"
         ]
       },
       "webfetch": {
         "name": "webfetch",
+        "direct": true,
         "required": [
           "url"
         ]
       },
       "websearch": {
         "name": "websearch",
+        "direct": true,
         "required": [
           "query"
         ]
       },
       "question": {
         "name": "question",
+        "direct": true,
         "required": [
           "questions"
         ]
       },
       "todowrite": {
         "name": "todowrite",
+        "direct": true,
         "required": [
           "todos"
         ]
       },
       "browser_open": {
         "name": "browser_open",
+        "direct": true,
         "required": [
           "url"
         ],
@@ -4258,6 +4272,7 @@
       },
       "notebook_read": {
         "name": "notebook_read",
+        "direct": true,
         "required": [
           "path"
         ],
@@ -4265,24 +4280,28 @@
       },
       "generate_image": {
         "name": "generate_image",
+        "direct": false,
         "required": [
           "prompt"
         ],
-        "note": "Enabled by the fixture image model and experimental.image_generate."
+        "unavailable": "v2 registers generate_image only as a Code Mode-only tool."
       },
       "agent_manager": {
         "name": "agent_manager",
+        "direct": false,
         "required": [
           "action"
         ],
-        "note": "Enabled by KILO_AGENT_MANAGER_HOST=1."
+        "unavailable": "v2 registers agent_manager only as a Code Mode-only tool that also needs KILO_AGENT_MANAGER_HOST=1."
       },
       "board_read": {
         "name": "board_read",
+        "direct": false,
         "unavailable": "v2 advertises board_read only while an active shared board session has another participant."
       },
       "semantic_search": {
         "name": "semantic_search",
+        "direct": true,
         "required": [
           "query"
         ],
@@ -4290,76 +4309,92 @@
       },
       "kilo_local_recall": {
         "name": "kilo_local_recall",
+        "direct": false,
         "required": [
           "mode"
-        ]
+        ],
+        "unavailable": "v2 registers kilo_local_recall only as a Code Mode-only tool under permission action recall."
       },
       "list_mcp_resources": {
         "name": "kilo_list_mcp_resources",
         "aliases": [
           "opencode_list_mcp_resources"
         ],
-        "note": "Branded builds register kilo_list_mcp_resources, source builds opencode_list_mcp_resources; Code Mode can expose them inside execute."
+        "direct": false,
+        "unavailable": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "read_mcp_resource": {
         "name": "kilo_read_mcp_resource",
         "aliases": [
           "opencode_read_mcp_resource"
         ],
+        "direct": false,
         "required": [
           "server",
           "uri"
         ],
-        "note": "Branded builds register kilo_read_mcp_resource, source builds opencode_read_mcp_resource; Code Mode can expose them inside execute."
+        "unavailable": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "list_mcp_resource_templates": {
         "name": "",
+        "direct": false,
         "unavailable": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
       },
       "execute": {
         "name": "execute",
+        "direct": true,
         "required": [
           "code"
         ]
       },
       "lint_plugin": {
         "name": "lint_plugin",
+        "direct": true,
         "note": "Requires the fixture customTools option."
       },
       "lint_file": {
         "name": "lint_file",
+        "direct": true,
         "note": "Requires the workspace .kilo2/plugins project plugin."
       },
       "lint_plugin_local": {
         "name": "lint_plugin_local",
+        "direct": true,
         "note": "Requires the workspace .kilo2/plugins project plugin."
       },
       "list": {
         "name": "",
+        "direct": false,
         "unavailable": "Neither v1 nor v2 registers a list tool; the case is marked notApplicableWhenMissing."
       },
       "todoread": {
         "name": "",
+        "direct": false,
         "unavailable": "Neither v1 nor v2 registers a todoread tool; the case is marked notApplicableWhenMissing."
       },
       "lsp": {
         "name": "",
+        "direct": false,
         "unavailable": "v2 registers no lsp tool."
       },
       "notify_user": {
         "name": "",
+        "direct": false,
         "unavailable": "v2 registers no notify_user tool."
       },
       "compact": {
         "name": "",
+        "direct": false,
         "unavailable": "v2 registers no compact tool."
       },
       "repo_overview": {
         "name": "",
+        "direct": false,
         "unavailable": "v2 registers no repo_overview tool."
       },
       "cron_list": {
         "name": "cron_list",
+        "direct": false,
         "unavailable": "v2 registers cron_list only as a Code Mode-only tool without a permission assertion."
       }
     },
@@ -4499,7 +4534,8 @@
         "reason": "v2 registers no notify_user tool."
       },
       "TOOL-generate-image-deny": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers generate_image only as a Code Mode-only tool."
       },
       "TOOL-cron-list-deny": {
         "status": "not_applicable",
@@ -4510,7 +4546,8 @@
         "reason": "v2 registers no compact tool."
       },
       "TOOL-agent-manager-deny": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers agent_manager only as a Code Mode-only tool that also needs KILO_AGENT_MANAGER_HOST=1."
       },
       "TOOL-board-read-deny": {
         "status": "not_applicable",
@@ -4524,7 +4561,8 @@
         "status": "supported"
       },
       "TOOL-recall-deny": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers kilo_local_recall only as a Code Mode-only tool under permission action recall."
       },
       "SH-03-command-deny": {
         "status": "supported"
@@ -4597,22 +4635,28 @@
         "status": "supported"
       },
       "MCP-26-resource-list-deny": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "MCP-27-resource-list-ask": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "MCP-28-resource-read-deny-operation": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "MCP-29-resource-read-deny-read": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "MCP-30-resource-read-allow": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "MCP-31-resource-read-ask": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "BIN-03-local-ask-org-allow": {
         "status": "supported"
@@ -4692,7 +4736,8 @@
         "status": "supported"
       },
       "BIN-25-local-ask-revalidation": {
-        "status": "supported"
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
       },
       "CUS-01-git-allow": {
         "status": "supported"
@@ -4714,5 +4759,5 @@
       }
     }
   },
-  "digest": "9f541523d6d58c67a63ceb4612d12792df207b57b711911a7a6d63761496bb49"
+  "digest": "c2dfd802cab45aaa5e44f84ae2376d6c6819d1dcbbb7805ba3e491195e4707cf"
 }

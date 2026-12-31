@@ -45,7 +45,7 @@ const managedPolicyModels: ManagedPolicyModel[] = [
     name: "Managed Policy Image Model",
     context_length: 100_000,
     max_completion_tokens: 10_000,
-    supported_parameters: [],
+    supported_parameters: ["temperature"],
     pricing: { prompt: "0.001", completion: "0.002" },
     isFree: false,
     architecture: { input_modalities: ["text", "image"], output_modalities: ["image"] },

@@ -110,9 +110,9 @@ export function startMcpServer(state: FixtureState) {
       }
       if (Array.isArray(payload)) return errorResponse(null, -32600, "Invalid Request")
       if (!payload || typeof payload !== "object") return errorResponse(null, -32600, "Invalid Request")
-      const message = payload as { id?: unknown; method?: unknown; params?: unknown }
+      const message = payload as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown }
       const id = requestId(message.id)
-      if (typeof message.method !== "string") {
+      if (message.jsonrpc !== "2.0" || typeof message.method !== "string") {
         return errorResponse(id ?? null, -32600, "Invalid Request")
       }
       if ("id" in message && id === undefined) return errorResponse(null, -32600, "Invalid Request")

@@ -118,9 +118,8 @@ export function startIssuerServer(state: FixtureState) {
       const code = form.get("device_code") ?? ""
       const pending = state.devices.get(code)
       state.devices.delete(code)
-      if (!pending || isExpired(pending.expiresAt)) {
-        return Response.json({ error: "invalid_grant" }, { status: 400 })
-      }
+      if (!pending) return Response.json({ error: "invalid_grant" }, { status: 400 })
+      if (isExpired(pending.expiresAt)) return Response.json({ error: "expired_token" }, { status: 400 })
       return grantResponse(pending.org)
     }
     if (grantType === "authorization_code") {

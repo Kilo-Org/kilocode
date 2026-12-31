@@ -1088,6 +1088,9 @@
                   "minLength": 1
                 }
               },
+              "direct": {
+                "type": "boolean"
+              },
               "unavailable": {
                 "type": "string",
                 "minLength": 1
@@ -1098,7 +1101,8 @@
               }
             },
             "required": [
-              "name"
+              "name",
+              "direct"
             ],
             "additionalProperties": false
           }

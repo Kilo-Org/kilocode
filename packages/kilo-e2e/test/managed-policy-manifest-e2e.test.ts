@@ -26,6 +26,47 @@ import {
 
 const tokenMarkers = ["$BASE", "$MCP_CATALOG_URL", "$MCP_OTHER_URL", "$WS", "$ROOT"]
 
+type ToolContract = { name: string; direct: boolean; required: string[] }
+
+// Independent of the production compatibility tables: a mapping change must be reflected here and must match v2's
+// direct-tool registration mode and required input fields.
+const v2Contract: Record<string, ToolContract> = {
+  read: { name: "read", direct: true, required: ["path"] },
+  edit: { name: "edit", direct: true, required: ["path", "oldString", "newString"] },
+  write: { name: "write", direct: true, required: ["path", "content"] },
+  apply_patch: { name: "patch", direct: true, required: ["patchText"] },
+  bash: { name: "shell", direct: true, required: ["command"] },
+  webfetch: { name: "webfetch", direct: true, required: ["url"] },
+  websearch: { name: "websearch", direct: true, required: ["query"] },
+  glob: { name: "glob", direct: true, required: ["pattern"] },
+  grep: { name: "grep", direct: true, required: ["pattern"] },
+  task: { name: "subagent", direct: true, required: ["agent", "description", "prompt"] },
+  skill: { name: "skill", direct: true, required: ["id"] },
+  todowrite: { name: "todowrite", direct: true, required: ["todos"] },
+  question: { name: "question", direct: true, required: ["questions"] },
+  browser_open: { name: "browser_open", direct: true, required: ["url"] },
+  notebook_read: { name: "notebook_read", direct: true, required: ["path"] },
+  semantic_search: { name: "semantic_search", direct: true, required: ["query"] },
+  execute: { name: "execute", direct: true, required: ["code"] },
+  lint_plugin: { name: "lint_plugin", direct: true, required: [] },
+  lint_file: { name: "lint_file", direct: true, required: [] },
+  lint_plugin_local: { name: "lint_plugin_local", direct: true, required: [] },
+  generate_image: { name: "generate_image", direct: false, required: ["prompt"] },
+  agent_manager: { name: "agent_manager", direct: false, required: ["action"] },
+  kilo_local_recall: { name: "kilo_local_recall", direct: false, required: ["mode"] },
+  list_mcp_resources: { name: "kilo_list_mcp_resources", direct: false, required: [] },
+  read_mcp_resource: { name: "kilo_read_mcp_resource", direct: false, required: ["server", "uri"] },
+  list_mcp_resource_templates: { name: "", direct: false, required: [] },
+  lsp: { name: "", direct: false, required: [] },
+  notify_user: { name: "", direct: false, required: [] },
+  compact: { name: "", direct: false, required: [] },
+  repo_overview: { name: "", direct: false, required: [] },
+  cron_list: { name: "cron_list", direct: false, required: [] },
+  board_read: { name: "board_read", direct: false, required: [] },
+  list: { name: "", direct: false, required: [] },
+  todoread: { name: "", direct: false, required: [] },
+}
+
 function assertNoTokens(value: unknown) {
   const text = JSON.stringify(value)
   for (const marker of tokenMarkers) expect(text).not.toContain(marker)
@@ -75,6 +116,62 @@ function expectValidExpectations(row: ManifestCase) {
       if (pattern) compilePattern(pattern)
     }
   }
+}
+
+type SchemaNode = {
+  type?: string
+  properties?: Record<string, SchemaNode>
+  required?: string[]
+  items?: SchemaNode
+}
+
+function validateAgainstSchema(value: unknown, schema: unknown, path = "$") {
+  if (!schema || typeof schema !== "object") return
+  const node = schema as SchemaNode
+  if (node.type === "object") {
+    expect(value !== null && typeof value === "object" && !Array.isArray(value)).toBe(true)
+    const record = value as Record<string, unknown>
+    for (const key of node.required ?? []) expect(key in record).toBe(true)
+    for (const [key, child] of Object.entries(node.properties ?? {})) {
+      if (key in record) validateAgainstSchema(record[key], child, `${path}.${key}`)
+    }
+    return
+  }
+  if (node.type === "array") {
+    expect(Array.isArray(value)).toBe(true)
+    ;(value as unknown[]).forEach((entry, index) => validateAgainstSchema(entry, node.items, `${path}[${index}]`))
+    return
+  }
+  if (node.type === "string") expect(typeof value).toBe("string")
+  if (node.type === "number") expect(typeof value).toBe("number")
+  if (node.type === "boolean") expect(typeof value).toBe("boolean")
+}
+
+function assertToolContract(row: ManifestChatCase, tool: string) {
+  const contract = v2Contract[tool]
+  if (!contract) throw new Error(`Missing independent v2 contract for ${tool}`)
+  const support = V2_TOOL_SUPPORT[tool]
+  expect(support).toBeDefined()
+  expect(support?.direct).toBe(contract.direct)
+  expect(v2ToolNames(tool)[0] ?? "").toBe(contract.name)
+  const schema = v2ToolSchema(tool)
+  if (contract.direct) expect(schema).toBeDefined()
+  if (schema) expect(schema.required ?? []).toEqual(contract.required)
+  if (tool === "question") {
+    const questions = (schema?.properties as Record<string, any> | undefined)?.questions
+    expect(questions?.items?.required).toEqual(expect.arrayContaining(["question", "header", "options"]))
+    expect(questions?.items?.properties?.options?.items?.required).toEqual(
+      expect.arrayContaining(["label", "description"]),
+    )
+  }
+  if (tool === "todowrite") {
+    const todos = (schema?.properties as Record<string, any> | undefined)?.todos
+    expect(todos?.items?.required).toEqual(expect.arrayContaining(["content", "status"]))
+  }
+  if (contract.direct) return
+  if (row.notApplicableWhenMissing) return
+  expect(v2CaseSupport(row.id).status).toBe("not_applicable")
+  expect(v2CaseSupport(row.id).reason).toBeTruthy()
 }
 
 async function parseToolCall(response: Response) {
@@ -254,6 +351,10 @@ describe("portable manifest end-to-end fixture flow", () => {
           continue
         }
 
+        const step = row.steps[0]
+        if (!step || step.kind !== "tool") throw new Error(`Case ${row.id} has no tool step`)
+        if (!step.tool.startsWith("mcp:")) assertToolContract(row, step.tool)
+
         const support = v2CaseSupport(row.id)
         expect(support.reason || support.status === "supported").toBeTruthy()
         if (support.status === "not_applicable") {
@@ -271,8 +372,6 @@ describe("portable manifest end-to-end fixture flow", () => {
         const document = (await response.json()) as Record<string, unknown>
         assertPolicyDocument({ document, row, context })
 
-        const step = row.steps[0]
-        if (!step || step.kind !== "tool") throw new Error(`Case ${row.id} has no tool step`)
         const config = JSON.parse(entry.fixture.env.KILO_CONFIG_CONTENT) as Record<string, any>
         if (options.stdioMcp) expect(config.mcp.local).toBeDefined()
         if (options.mcpCodeMode) expect(config.mcp.catalog.codemode).toBe(true)
@@ -303,30 +402,14 @@ describe("portable manifest end-to-end fixture flow", () => {
 
         const mcp = /^mcp:([^/]+)\/(.+)$/.exec(step.tool)
         if (mcp) {
-          const [, server, tool] = mcp
-          const toolCall = {
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: tool, arguments: args },
-          }
-          const shouldCall = row.expect.kind !== "error" && server !== "local"
-          if (shouldCall && server) {
-            const call = await fetch(entry.fixture.mcpUrl(server), {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(toolCall),
-            })
-            expect(call.status).toBe(200)
-          }
-          const expectedCalls = shouldCall ? 1 : 0
-          if (row.checks?.mcpCalls !== undefined) expect(row.checks.mcpCalls).toBe(expectedCalls)
-          expect(entry.fixture.mcpCalls()).toHaveLength(server === "local" ? 0 : expectedCalls)
-          if (server === "local") expect(config.mcp.local).toBeDefined()
+          const server = mcp[1]
+          if (!server) throw new Error(`Invalid MCP tool name: ${step.tool}`)
+          expect(config.mcp[server]).toBeDefined()
+          expect(config.mcp[server].codemode).toBe(false)
         } else {
           const spec = V2_TOOL_SUPPORT[step.tool]
           if (!spec) throw new Error(`No v2 tool mapping for ${step.tool}`)
-          for (const key of spec.required ?? []) expect(args).toHaveProperty(key)
+          validateAgainstSchema(args, offeredToolSchema(step.tool))
           for (const [from, to] of Object.entries(spec.argumentAliases ?? {})) {
             expect(args).not.toHaveProperty(from)
             const explicit = step.args && typeof step.args === "object" ? step.args[from] : undefined
@@ -334,9 +417,8 @@ describe("portable manifest end-to-end fixture flow", () => {
               expect(args[to]).toEqual(resolveManagedPolicyContext(explicit, context))
             }
           }
-          if (row.checks?.mcpCalls !== undefined) expect(row.checks.mcpCalls).toBe(step.tool === "execute" ? 2 : 0)
-          expect(entry.fixture.mcpCalls()).toHaveLength(0)
         }
+        expect(entry.fixture.mcpCalls()).toHaveLength(0)
         if (row.checks?.sideEffectAbsent) {
           expect(existsSync(join(entry.workspace, sideEffect))).toBe(false)
         }
@@ -344,18 +426,15 @@ describe("portable manifest end-to-end fixture flow", () => {
           for (const path of row.checks.fileExists) expect(path.startsWith("/") || path.startsWith("..")).toBe(false)
           if (row.group === "CUSTOM") {
             const marker = join(entry.workspace, row.checks.fileExists[0]!)
-            const plugin = readFileSync(
-              join(entry.root, "managed-policy-plugin", "index.ts"),
-              "utf8",
-            )
+            const plugin = readFileSync(join(entry.root, "managed-policy-plugin", "index.ts"), "utf8")
             const projectPlugin = readFileSync(join(entry.workspace, ".kilo2", "plugins", "local.ts"), "utf8")
             expect(`${plugin}\n${projectPlugin}`).toContain(JSON.stringify(marker))
           }
         }
         executed += 1
       }
-      expect(executed).toBe(93)
-      expect(notApplicable).toBe(9)
+      expect(executed).toBe(83)
+      expect(notApplicable).toBe(19)
       expect(executed + notApplicable).toBe(102)
     } finally {
       for (const entry of fixtures.values()) entry.fixture.stop()

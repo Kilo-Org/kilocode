@@ -190,6 +190,9 @@ describe("managed policy loopback fixture", () => {
         input_modalities: ["text", "image"],
         output_modalities: ["image"],
       })
+      expect(managedPolicyModelCatalog().find((model) => model.id === "kilo-image")?.supported_parameters).toEqual([
+        "temperature",
+      ])
       expect(fixture.serverBase).toStartWith("http://127.0.0.1:")
       expect(fixture.mcpUrl("catalog")).toStartWith("http://127.0.0.1:")
       expect(fixture.mcpUrl("catalog")).not.toBe(fixture.serverBase)
@@ -308,8 +311,14 @@ describe("managed policy loopback fixture", () => {
       expect(projectPlugin).toContain('name: "lint_plugin_local"')
       expect(projectPlugin).toContain(JSON.stringify(join(workspace, "file")))
       expect(projectPlugin).not.toContain("args: {}")
+      expect(projectPlugin).toContain("options: { codemode: false }")
+      expect(projectPlugin).toContain("return { content:")
+      expect(projectPlugin).not.toContain("output:")
       const configPlugin = readFileSync(join(root, "managed-policy-plugin", "index.ts"), "utf8")
       expect(configPlugin).toContain('name: "lint_plugin"')
+      expect(configPlugin).toContain("options: { codemode: false }")
+      expect(configPlugin).toContain("return { content:")
+      expect(configPlugin).not.toContain("output:")
       expect(configPlugin).toContain(JSON.stringify(join(workspace, "plugin")))
 
       for (const app of ["kilo", "kilo2"]) {
@@ -518,6 +527,7 @@ describe("managed policy loopback fixture", () => {
         }),
       })
       expect(expiredDeviceToken.status).toBe(400)
+      expect(await expiredDeviceToken.json()).toEqual({ error: "expired_token" })
 
       const authorize = new URL(`${fixture.serverBase}/authorize`)
       authorize.searchParams.set("redirect_uri", `${fixture.serverBase}/callback`)
@@ -714,6 +724,12 @@ describe("managed policy loopback fixture", () => {
         body: JSON.stringify([]),
       })
       expect(await batch.json()).toMatchObject({ id: null, error: { code: -32600 } })
+      const wrongVersion = await fetch(fixture.mcpUrl("catalog"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "1.0", id: "v", method: "tools/list" }),
+      })
+      expect(await wrongVersion.json()).toMatchObject({ id: "v", error: { code: -32600 } })
       const notification = await fetch(fixture.mcpUrl("catalog"), {
         method: "POST",
         headers: { "content-type": "application/json" },
