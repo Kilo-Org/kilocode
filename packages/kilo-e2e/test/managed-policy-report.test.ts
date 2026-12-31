@@ -269,6 +269,7 @@ describe("managed policy report contract", () => {
       "client_secret=abcdefgh",
       "db_password: hunter2long",
       "Authorization: Basic dXNlcjpwYXNzMQ==",
+      "Authorization: Basic dXNlcjpwYXNz",
     ]) {
       expect(errorCode({ ...report, cases: [{ ...report.cases[0], detail }] })).toBe("secret")
     }

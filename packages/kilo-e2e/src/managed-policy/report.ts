@@ -158,7 +158,7 @@ const secretKeys = new Set([
 
 const secretValues = [
   /\bbearer\s+[a-z0-9._~+/-]{16,}/i,
-  /\bbasic\s+(?=[a-z0-9+/=]{8,}\b)(?=[a-z0-9+/=]*[0-9+/=])[a-z0-9+/=]{8,}/i,
+  /\b[Bb][Aa][Ss][Ii][Cc]\s+(?=[A-Za-z0-9+/=]{8,}\b)(?=[A-Za-z0-9+/=]*(?:[0-9+/=]|[A-Z]))[A-Za-z0-9+/=]{8,}/,
   /gh[pousr]_[A-Za-z0-9]{8,}/,
   /(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/,
   /AKIA[0-9A-Z]{16}/,
