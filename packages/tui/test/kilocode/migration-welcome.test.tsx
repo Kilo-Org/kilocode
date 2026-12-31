@@ -61,6 +61,7 @@ const report: KiloMigrationRpc.Report = {
 /** A scripted server whose status the test sets; calls are recorded. */
 function server(first: Status | Error) {
   const state = { status: first, calls: [] as { method: string; input?: unknown }[] }
+  const refusals: { start?: Error; resume?: Error } = {}
   const answer = <A,>(value: A | Error) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value))
   const api: MigrationApi.Api = {
     status: () => {
@@ -73,18 +74,25 @@ function server(first: Status | Error) {
     },
     start: async (input) => {
       state.calls.push({ method: "start", input })
+      if (refusals.start) throw refusals.start
       state.status = { state: "backing_up" }
       return state.status
     },
     resume: async (input) => {
       state.calls.push({ method: "resume", input })
+      if (refusals.resume) throw refusals.resume
       state.status = { state: "converting" }
       return state.status
     },
     report: async () => report,
   }
-  return { api, state }
+  return { api, state, refusals }
 }
+
+const statusReads = (fake: ReturnType<typeof server>) =>
+  fake.state.calls.filter((call) => call.method === "status").length
+
+const refused = (type: string, data?: unknown) => Object.assign(new Error(type), { type, message: type, data })
 
 /** A lease that waits until `free` resolves. */
 function lease(free: Promise<void> = Promise.resolve()) {
@@ -281,7 +289,6 @@ test("a move bound to another store shows only the message and Quit", async () =
 })
 
 test("start's refusals are explained; another window that started first is not an error", () => {
-  const refused = (type: string, data?: unknown) => Object.assign(new Error(type), { type, message: type, data })
   expect(MigrationFlow.explain(refused("v1_running", ["Kilo (42)"]))).toBe(
     `${MigrationCopy.text("tui.migration.error.running")}\n  Kilo (42)`,
   )
@@ -292,6 +299,89 @@ test("start's refusals are explained; another window that started first is not a
   expect(MigrationFlow.explain(new ClientError("Transport", { cause: new Error("x") }))).toBe(
     MigrationCopy.text("tui.migration.error.lost"),
   )
+})
+
+test("a start refusal stays while pending is unchanged and clears once the move advances", async () => {
+  const fake = server({ state: "pending" })
+  const { flow, dispose } = flowOf(fake.api, lease().take)
+  await until(() => flow.phase().kind === "ask")
+  flow.answer({ sessions: { kind: "all" } })
+  flow.answer({ backup: false })
+  fake.refusals.start = refused("v1_running", ["Kilo (42)"])
+  await flow.start()
+  const refusal = `${MigrationCopy.text("tui.migration.error.running")}\n  Kilo (42)`
+  expect(flow.error()).toBe(refusal)
+  const reads = statusReads(fake)
+  await until(() => statusReads(fake) >= reads + 3)
+  expect(flow.phase().kind).toBe("ask")
+  expect(flow.error()).toBe(refusal)
+  fake.state.status = { state: "backing_up", progress: { unit: "bytes", done: 1, total: 4 } }
+  await until(() => flow.phase().kind === "running")
+  expect(flow.error()).toBeUndefined()
+  dispose()
+})
+
+test("a resume refusal stays while the failure is unchanged and clears once the move advances", async () => {
+  const failed: Status = {
+    state: "failed",
+    error: { code: "x", message: "disk full", during: "converting", resumable: true },
+  }
+  const fake = server(failed)
+  const { flow, dispose } = flowOf(fake.api, lease().take)
+  await until(() => flow.phase().kind === "failed")
+  fake.refusals.resume = refused("insufficient_space", { required: 2 * 1024 ** 3, available: 1024 ** 3 })
+  await flow.resume()
+  const refusal = MigrationCopy.text("cli.migrate.error.space", { required: "2 GB", available: "1 GB" })
+  expect(flow.error()).toBe(refusal)
+  const reads = statusReads(fake)
+  await until(() => statusReads(fake) >= reads + 3)
+  expect(flow.phase().kind).toBe("failed")
+  expect(flow.error()).toBe(refusal)
+  fake.state.status = { state: "converting" }
+  await until(() => flow.phase().kind === "running")
+  expect(flow.error()).toBeUndefined()
+  dispose()
+})
+
+test("a server failure replaces an obsolete refusal and keeps its failure and recovery", async () => {
+  const fake = server({ state: "pending" })
+  const { flow, dispose } = flowOf(fake.api, lease().take)
+  await until(() => flow.phase().kind === "ask")
+  flow.answer({ sessions: { kind: "all" } })
+  flow.answer({ backup: false })
+  fake.refusals.start = refused("v1_running", ["Kilo (42)"])
+  await flow.start()
+  expect(flow.error()).toContain("Kilo (42)")
+  const failed: Status = {
+    state: "failed",
+    error: { code: "x", message: "it broke", during: "backing_up", resumable: true },
+  }
+  fake.state.status = failed
+  await until(() => flow.phase().kind === "failed")
+  const phase = flow.phase()
+  if (phase.kind !== "failed") throw new Error("not failed")
+  expect(phase.status.error).toEqual(failed.error)
+  expect(flow.error()).toBeUndefined()
+  dispose()
+})
+
+test("a start refusal that rejects after the status advanced does not restore an obsolete error", async () => {
+  const fake = server({ state: "pending" })
+  const call = Promise.withResolvers<Status>()
+  const { flow, dispose } = flowOf({ ...fake.api, start: () => call.promise }, lease().take)
+  await until(() => flow.phase().kind === "ask")
+  flow.answer({ sessions: { kind: "all" } })
+  flow.answer({ backup: false })
+  const starting = flow.start()
+  expect(flow.busy()).toBe(true)
+  fake.state.status = { state: "backing_up" }
+  await until(() => flow.phase().kind === "running")
+  call.reject(refused("v1_running", ["Kilo (42)"]))
+  await starting
+  expect(flow.busy()).toBe(false)
+  expect(flow.phase().kind).toBe("running")
+  expect(flow.error()).toBeUndefined()
+  dispose()
 })
 
 test("the warnings, progress and report read as on every welcome screen", () => {
@@ -383,6 +473,46 @@ test("the screens: questions with the keyboard, Not ready quits", async () => {
   app.mockInput.pressEnter()
   await until(() => quit.count === 1)
   expect(fake.state.calls.some((call) => call.method === "start")).toBe(false)
+  app.renderer.destroy()
+})
+
+test("the welcome shows a start refusal while pending and drops it on the report", async () => {
+  const fake = server({ state: "pending" })
+  const holder = {} as { flow?: MigrationFlow.Flow }
+  function Mount() {
+    holder.flow = MigrationFlow.create({ api: fake.api, lease: lease().take, onMoved: () => {}, interval: 1 })
+    return <Welcome flow={holder.flow} onQuit={() => {}} />
+  }
+  const app = await testRender(
+    () => (
+      <TestTuiContexts>
+        <Screen>
+          <Mount />
+        </Screen>
+      </TestTuiContexts>
+    ),
+    { width: 100, height: 30, kittyKeyboard: true },
+  )
+  app.renderer.start()
+  await app.waitForFrame((frame) => frame.includes(MigrationCopy.text("cli.migrate.ask.sessions")))
+  holder.flow!.answer({ sessions: { kind: "all" } })
+  holder.flow!.answer({ backup: false })
+  fake.refusals.start = refused("v1_running", ["Kilo (42)"])
+  await holder.flow!.start()
+  const refusal = MigrationCopy.text("tui.migration.error.running")
+  await app.waitForFrame((frame) => frame.includes("Kilo (42)"))
+  expect(app.captureCharFrame()).toContain(refusal)
+  const reads = statusReads(fake)
+  await until(() => statusReads(fake) >= reads + 3)
+  await app.renderOnce()
+  expect(app.captureCharFrame()).toContain(refusal)
+  fake.state.status = { state: "done" }
+  await until(() => {
+    const frame = app.captureCharFrame()
+    return frame.includes(MigrationCopy.text("migration.done")) && !frame.includes("Kilo (42)")
+  })
+  expect(app.captureCharFrame()).not.toContain(refusal)
+  expect(holder.flow!.error()).toBeUndefined()
   app.renderer.destroy()
 })
 

@@ -62,6 +62,14 @@ export function create(options: Options) {
   const [away, setAway] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
+  /**
+   * The state of the last status read, and the state an in-flight start or resume acts from: an error clears when the
+   * status moves on, not on every poll of the same state.
+   */
+  const seen = {
+    state: undefined as Status["state"] | undefined,
+    acting: undefined as Status["state"] | undefined,
+  }
   const abort = new AbortController()
   const questions = new AbortController()
   const held = { release: undefined as (() => Promise<void>) | undefined, asking: false }
@@ -78,6 +86,11 @@ export function create(options: Options) {
   /** Moves to the phase `status` calls for. Questions already open stay as they are while the move is pending. */
   async function apply(status: Status) {
     if (abort.signal.aborted) return
+    if (status.state !== seen.state) {
+      seen.state = status.state
+      seen.acting = undefined
+      setError(undefined)
+    }
     if (status.state !== "pending" || status.elsewhere) leave()
     if (status.elsewhere) return setPhase({ kind: "elsewhere" })
     if (status.state === "no_v1_data") return options.onMoved()
@@ -165,13 +178,15 @@ export function create(options: Options) {
   }
 
   /** Calls `start` or `resume`; the poll moves on to the progress when the server confirms it. */
-  async function act(call: () => Promise<Status>) {
+  async function act(from: Status["state"], call: () => Promise<Status>) {
     if (busy()) return
     setBusy(true)
     setError(undefined)
+    seen.acting = from
     const status = await call()
       .catch((cause: unknown) => {
-        setError(explain(cause))
+        // A rejection after the status left `from` would restore a refusal that no longer applies.
+        if (seen.acting === from) setError(explain(cause))
         return undefined
       })
       .finally(() => setBusy(false))
@@ -182,7 +197,7 @@ export function create(options: Options) {
     const current = phase()
     if (current.kind !== "ask" || current.answers.sessions === undefined || current.answers.backup === undefined) return
     const choices = { sessions: current.answers.sessions, backup: current.answers.backup }
-    return act(() => options.api.start({ choices }))
+    return act("pending", () => options.api.start({ choices }))
   }
 
   return {
@@ -194,7 +209,7 @@ export function create(options: Options) {
     back,
     start,
     /** Resumes; after a failed backup check, with the user's choice (none checks again). */
-    resume: (backup?: KiloMigrationRpc.BackupChoice) => act(() => options.api.resume(backup ? { backup } : {})),
+    resume: (backup?: KiloMigrationRpc.BackupChoice) => act("failed", () => options.api.resume(backup ? { backup } : {})),
     /** The move finished and the user moves on to the app. */
     finish: () => options.onMoved(),
   }
