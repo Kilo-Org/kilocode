@@ -276,7 +276,15 @@ async function main() {
     failed?: string[]
     error?: string
     ideaLog?: string
-    screenshots?: { collapsed?: string; background?: string; focused?: string; foreground?: string }
+    screenshots?: {
+      collapsed?: string
+      background?: string
+      focused?: string
+      foreground?: string
+      originBranch?: string
+      originBase?: string
+      originBranchesCreated?: string
+    }
     [key: string]: unknown
   }
   let child: ChildResult | null = null
@@ -329,6 +337,9 @@ async function main() {
     console.log(`[worktree-ui] backgroundScreenshot=${childResult.screenshots.background}`)
     console.log(`[worktree-ui] focusedScreenshot=${childResult.screenshots.focused}`)
     console.log(`[worktree-ui] foregroundScreenshot=${childResult.screenshots.foreground}`)
+    console.log(`[worktree-ui] originBranchScreenshot=${childResult.screenshots.originBranch}`)
+    console.log(`[worktree-ui] originBaseScreenshot=${childResult.screenshots.originBase}`)
+    console.log(`[worktree-ui] originBranchesCreatedScreenshot=${childResult.screenshots.originBranchesCreated}`)
   }
   if (!report.passed) {
     throw new ExitError(

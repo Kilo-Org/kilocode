@@ -62,8 +62,10 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.tabs.JBTabs
 import com.intellij.util.EnvironmentUtil
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -382,6 +384,16 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             }
             "worktreeDialogSection" -> {
                 selectWorktreeDialogSection(value)
+                return emptyMap()
+            }
+            "worktreeDialogTab" -> {
+                selectWorktreeDialogTab(value)
+                pause(100)
+                return emptyMap()
+            }
+            "worktreeDialogPick" -> {
+                pickWorktreeDialog(value)
+                pause(100)
                 return emptyMap()
             }
             "worktreeDialogSubmit" -> {
@@ -1189,24 +1201,47 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             }
         }
 
-    private fun createButton(components: List<Component>): AbstractButton? =
+    private fun dialogTabs(components: List<Component>): JBTabs? =
+        components.filterIsInstance<JBTabs>().firstOrNull()
+
+    private fun branchPicker(components: List<Component>): JComboBox<*>? =
+        components.filterIsInstance<JComboBox<*>>().firstOrNull { it.javaClass.simpleName == "BranchPicker" }
+
+    private fun pickerValue(combo: JComboBox<*>?): String {
+        if (combo == null) return ""
+        val field = combo.editor?.editorComponent as? JTextComponent
+        return (field?.text ?: combo.selectedItem?.toString().orEmpty()).trim()
+    }
+
+    private fun submitButton(components: List<Component>): AbstractButton? =
         components.filterIsInstance<AbstractButton>().firstOrNull {
-            it.isShowing && it.text == KiloBundle.message("worktree.dialog.create")
+            it.isShowing && (
+                it.text == KiloBundle.message("worktree.dialog.create") ||
+                    it.text == KiloBundle.message("worktree.dialog.import")
+            )
         }
 
     private fun worktreeDialogStatus(): Map<String, String> = edt {
         val components = dialogComponents().filter { it.isShowing }
         val prompt = components.filterIsInstance<PromptPanel>().firstOrNull { it.isShowing }
         val combo = sectionCombo(components)
-        val button = createButton(components)
+        val tabs = dialogTabs(components)
+        val picker = branchPicker(components)
+        val button = submitButton(components)
         mapOf(
             "dialog" to (prompt != null && button != null).toString(),
+            "tab" to (tabs?.selectedInfo?.text.orEmpty()),
             "prompt" to (prompt?.text().orEmpty()),
             "sections" to ((0 until (combo?.itemCount ?: 0)).joinToString("|") {
                 sectionTitle(combo?.getItemAt(it)).ifEmpty { "(none)" }
             }),
             "section" to sectionTitle(combo?.selectedItem).ifEmpty { "(none)" },
             "enabled" to (button?.isEnabled == true).toString(),
+            "submit" to (button?.text.orEmpty()),
+            "pickerValue" to pickerValue(picker),
+            "pickerOptions" to ((0 until (picker?.itemCount ?: 0)).joinToString("|") {
+                picker?.getItemAt(it)?.toString().orEmpty()
+            }),
             "buttons" to components.filterIsInstance<AbstractButton>()
                 .filter { it.text.isNotBlank() }.joinToString("|") { it.text },
         )
@@ -1226,13 +1261,33 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         combo.selectedIndex = index
     }
 
+    private fun selectWorktreeDialogTab(value: String) = edt {
+        val tabs = dialogTabs(dialogComponents().filter { it.isShowing })
+            ?: error("New Worktree tabs are missing")
+        val info = tabs.tabs.firstOrNull { it.text == value }
+            ?: error("Tab $value is missing from the New Worktree dialog")
+        tabs.select(info, true)
+        UIUtil.dispatchAllInvocationEvents()
+    }
+
+    private fun pickWorktreeDialog(value: String) = edt {
+        val combo = branchPicker(dialogComponents().filter { it.isShowing })
+            ?: error("New Worktree branch picker is missing")
+        val index = (0 until combo.itemCount).firstOrNull { combo.getItemAt(it)?.toString() == value }
+            ?: error("Option $value is missing from the New Worktree picker")
+        combo.selectedItem = combo.getItemAt(index)
+        (combo.editor?.editorComponent as? JTextComponent)?.text = value
+        UIUtil.dispatchAllInvocationEvents()
+        combo.isPopupVisible = false
+    }
+
     private fun submitWorktreeDialog() {
         val panel = checkNotNull(edt { agentPanel() })
         val before = edt { worktreeRows(panel).map { it.id }.toSet() }
         edt {
-            val button = createButton(dialogComponents().filter { it.isShowing })
-                ?: error("Create Worktree button is missing")
-            check(button.isEnabled) { "Create Worktree button is disabled" }
+            val button = submitButton(dialogComponents().filter { it.isShowing })
+                ?: error("Worktree dialog submit button is missing")
+            check(button.isEnabled) { "Worktree dialog submit button is disabled" }
             button.doClick()
         }
         awaitEdt("New Worktree creation to start", 20_000) {
