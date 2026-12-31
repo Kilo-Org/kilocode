@@ -482,10 +482,11 @@ export namespace KiloSessionPrompt {
    */
   export function injectEditorContext(input: {
     msgs: MessageV2.WithParts[]
-    session: Pick<Session.Info, "directory" | "path">
+    session: Pick<Session.Info, "directory" | "path" | "parentID">
     sessionID: SessionID
     cache: EnvCache
   }) {
+    if (input.session.parentID) return
     const route = {
       directory: input.session.directory,
       worktree: path.resolve(
