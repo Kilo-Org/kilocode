@@ -2,7 +2,6 @@ import { Config } from "@opencode/core/config"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { projectMarkdown } from "@opencode/core/kilocode/config/project-markdown"
 import { define } from "@opencode/plugin/effect/plugin"
-import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import { Effect, Option, Stream } from "effect"
 import path from "node:path"
 
@@ -11,7 +10,7 @@ const folders = ["rules", "rules-code", "rules-architect", "rules-ask", "rules-d
 export const KiloProjectRules = define({
   id: "kilocode.project-rules",
   effect: Effect.fn(function* (ctx) {
-    if (!KiloConfigFiles.releaseNames || ctx.location.workspaceID) return
+    if (ctx.location.workspaceID) return
     const config = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
     const discovery = Option.getOrUndefined(yield* Effect.serviceOption(InstructionDiscovery.Service))
     if (!config || !discovery?.project) return

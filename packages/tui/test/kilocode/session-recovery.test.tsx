@@ -5,7 +5,7 @@ import { directory, json } from "../fixture/tui-client"
 
 test("recovering a session accepts a directory that is not in the worktree list", async () => {
   const previous = process.env.OPENCODE_APP_DIR_NAME
-  process.env.OPENCODE_APP_DIR_NAME = "kilo2"
+  process.env.OPENCODE_APP_DIR_NAME = "kilo"
   try {
     const original = `${directory}/original`
     const moved = `${directory}/moved folder`

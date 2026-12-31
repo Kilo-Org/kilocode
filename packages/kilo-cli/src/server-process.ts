@@ -22,6 +22,9 @@ import { RemoteTunnel } from "@opencode/cli/services/remote-tunnel"
 import { WebUi } from "@opencode/cli/services/web-ui"
 import { databasePath } from "@opencode/cli/database-path"
 import { KiloBinary } from "./binary"
+import { KiloDatabase } from "./database"
+import { MigrationGate } from "./migration/gate"
+import { MigrationRestart } from "./migration/restart"
 import { RemoteHttp } from "./remote/http"
 
 export type Mode = "default" | "service" | "stdio"
@@ -37,21 +40,33 @@ export type Options = {
 
 // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
 export const run = Effect.fnUntraced(function* (options: Options) {
-  return yield* processEffect(options).pipe(
-    Effect.provide(
-      LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
-        replacements: [
-          Global.node.replace(
-            Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
-          ),
-        ],
-      }),
-    ),
-    Effect.provide(NodeServices.layer),
-  )
+  // Kilo: once the move to Kilo v2 opens `kilo.db`, a server the store gate kept in memory starts again on it, on the
+  // same port and with the same password, so clients only reconnect (./migration/restart).
+  const relaunch: Relaunch = {}
+  while (true) {
+    const restarted = yield* processEffect(options, relaunch).pipe(
+      Effect.as(false),
+      Effect.raceFirst(MigrationRestart.requested.pipe(Effect.as(true))),
+      Effect.provide(
+        LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
+          replacements: [
+            Global.node.replace(
+              Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
+            ),
+          ],
+        }),
+      ),
+      Effect.provide(NodeServices.layer),
+    )
+    if (!restarted) return
+    yield* Effect.promise(() => KiloDatabase.select(process.env))
+  }
 })
 
-const processEffect = Effect.fnUntraced(function* (options: Options) {
+/** Kilo: the port and password of the first start, which a restart onto `kilo.db` keeps. */
+type Relaunch = { port?: number; password?: string }
+
+const processEffect = Effect.fnUntraced(function* (options: Options, relaunch: Relaunch) {
   const inherited = process.env.OPENCODE_PTY_HANDOFF
   delete process.env.OPENCODE_PTY_HANDOFF
   const handoff =
@@ -76,7 +91,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const registrationFile = options.mode === "service" ? yield* ServiceConfig.registrationFile() : undefined
       const config = options.mode === "service" ? yield* ServiceConfig.read() : {}
       const hostname = options.hostname ?? config.hostname ?? "127.0.0.1"
-      const port = options.port ?? config.port ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
+      const port =
+        relaunch.port ??
+        options.port ??
+        config.port ??
+        (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
       const findIncumbent =
         registrationFile !== undefined && port !== undefined
           ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
@@ -94,12 +113,14 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         delete process.env.OPENCODE_PASSWORD
         delete process.env.OPENCODE_SERVER_PASSWORD
       }
+      const first = relaunch.password === undefined
       const password =
-        options.mode === "service"
+        relaunch.password ??
+        (options.mode === "service"
           ? config.password || randomBytes(32).toString("base64url")
           : environmentPassword
             ? Redacted.value(environmentPassword)
-            : randomBytes(32).toString("base64url")
+            : randomBytes(32).toString("base64url"))
       if (!password) return yield* Effect.fail(new Error("Missing server password"))
       const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
@@ -115,6 +136,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           port,
           cors: options.cors ?? config.cors,
           managedReconnect: options.managedReconnect,
+          // Kilo: the move to Kilo v2 converts the v1 store with the user's choices (./migration/engine), never upstream's
+          // startup conversion, which converts every session as soon as a server opens the store.
+          v1Migration: false,
           password,
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),
@@ -176,10 +200,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                   })
                 }),
             },
-        (app) => RemoteHttp.transform(transform ? transform(app) : app),
+        // Kilo: on a machine with Kilo v1 data the server serves only the move to Kilo v2 until it is done.
+        (app) => MigrationGate.transform(global.data, password)(RemoteHttp.transform(transform ? transform(app) : app)),
         () => remote.urls,
         options.overrides,
-        options.mode === "stdio" && process.env.OPENCODE_PRIVATE_TUI_LEASE === "1"
+        first && options.mode === "stdio" && process.env.OPENCODE_PRIVATE_TUI_LEASE === "1"
           ? (address) => console.log(JSON.stringify({ bound: HttpServer.formatAddress(address) }))
           : undefined,
       )
@@ -227,9 +252,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           }),
         )
       }
+      if (NetAddress.isInetAddress(server.address)) relaunch.port = server.address.port
+      relaunch.password = password
       const url = HttpServer.formatAddress(server.address)
-      console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)
-      if (foreground && !environmentPassword) console.log(`server password ${password}`)
+      if (first) console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)
+      if (first && foreground && !environmentPassword) console.log(`server password ${password}`)
       return yield* options.mode === "service"
         ? server.shutdown
         : options.mode === "stdio"

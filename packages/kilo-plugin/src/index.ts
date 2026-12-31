@@ -21,9 +21,11 @@ import { KiloOpenAIPlugin } from "./openai"
 import { KiloMarketplacePlugin } from "./marketplace"
 import { KiloSessionSync } from "./session-sync"
 import { KiloRemote } from "./remote"
+import { KiloMigration } from "./migration"
 
 export { KiloSessionSync }
 export { KiloRemote }
+export { KiloMigration }
 export { KiloManagedGatewayPlugin, ManagedAccount }
 export type { ManagedAccountController, ManagedOrganizations } from "./gateway/managed"
 export { KiloOrganizationPolicyPlugin }
@@ -77,6 +79,8 @@ export { KiloSandbox }
 // the RPC of a plugin in this list.
 export const KiloPlugins = [
   KiloHandshakePlugin,
+  // The machine-wide move of a Kilo v1 install into v2 (kilocode.migration), served from the host's global service.
+  KiloMigration.plugin,
   KiloProjectRules,
   // Global saved auto-approve: runs before Flow, Browser, Agent Manager, managed Policy and Sandbox hardening hooks.
   KiloAutoApprovePlugin,

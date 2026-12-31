@@ -434,7 +434,7 @@ test(
       const own = path.join(directory, "parent.ts")
       yield* parent.run("write", { path: own, content: "export const x = 1\n" })
       expect(yield* Effect.promise(() => Bun.file(own).text())).toContain("export const x = 1")
-      const state = path.join(workerDir, ".kilo2")
+      const state = path.join(workerDir, ".kilo")
       const blocked = yield* worker.run("write", { path: "agent-manager.json", content: "{}" }).pipe(
         Effect.provideService(Environment.CurrentWorkingDirectory, {
           absolute: AbsolutePath.make(state),

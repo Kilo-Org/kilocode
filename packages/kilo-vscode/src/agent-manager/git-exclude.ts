@@ -1,12 +1,11 @@
 import * as fs from "fs"
 import * as path from "path"
 import type { SimpleGit } from "simple-git"
-import { STATE_DIR } from "./constants"
+import { KILO_DIR, STATE_FILE } from "./constants"
 
 const EXCLUDE_ITEMS = [
   [".kilo/worktrees/", "Kilo Code agent worktrees"],
-  [`${STATE_DIR}/agent-manager.json`, "Kilo Agent Manager state"],
-  [".kilo/agent-manager.json", "Kilo Agent Manager legacy state"],
+  [`${KILO_DIR}/${STATE_FILE}`, "Kilo Agent Manager state"],
   [".kilo/setup-script", "Kilo Code worktree setup script"],
   [".kilo/setup-script.sh", "Kilo Code worktree setup script"],
   [".kilo/setup-script.ps1", "Kilo Code worktree setup script"],

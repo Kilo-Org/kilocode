@@ -1,209 +1,63 @@
-// The Kilo v1 session store import (host composition, rung 2). ./database copies a v1 `kilo.db` to a private file; this
-// module converts that file into a kilo2 store before ./database links it into place, so no server ever opens a store
-// that is still being converted. The conversion itself is upstream's: the v2 schema migrations, then the V1 migration
-// that also converts an OpenCode v1 database. Kilo only runs it in one process on a file nobody else can see, and adds
-// the Kilo-specific steps (`finish`).
+// The guards that tell a Kilo v1 session store apart (host composition, rung 2). ./database keeps every server off a
+// store that still holds v1 data until the move to Kilo v2 opens it, and refuses a v1 store named by `KILO_DB`; the
+// server gate (./migration/gate) reads the same answer. Each check opens the store read-only and creates no file
+// beside an at-rest store (./sqlite-readonly). The move itself converts the store (./migration).
 export * as KiloV1Store from "./v1-store"
 
-import { Database as SQLite } from "bun:sqlite"
 import { openReadonly } from "./sqlite-readonly"
 
-export type Options = {
-  /** The kilo2 data directory the converted store belongs to. */
-  readonly data: string
-  /** Called with converted and total sessions while the conversion runs. */
-  readonly progress?: (done: number, total: number) => void
-}
-
 /**
- * Converts the private copy of a Kilo v1 store at `file` in place and returns its number of sessions. Throws when the
- * file is not a Kilo v1 store or a step fails; the caller then discards the copy.
- */
-export async function convert(file: string, options: Options) {
-  requireV1Store(file)
-  const { migrate } = await import("./v1-migration")
-  const total = count(file, "session")
-  // Progress between the blocking phases: the caller refreshes its import lock with every report.
-  options.progress?.(0, total)
-  prepare(file)
-  options.progress?.(0, total)
-  // The conversion yields after each session, so the timer reports progress while it runs.
-  const timer = setInterval(() => options.progress?.(count(file, "session_v2"), total), 2_000)
-  try {
-    await migrate(file, options.data)
-  } finally {
-    clearInterval(timer)
-  }
-  finish(file)
-  options.progress?.(total, total)
-  return total
-}
-
-/**
- * Whether `file` holds a v1 session schema the V1 migration can convert: the tables it reads and no `session_v2` of a
- * kilo2 or V2 store. This is the check for a store the user names as the import source, so it accepts every v1 store,
- * also one that no Kilo v1 version has opened since its own tables were added.
- */
-export function isV1Store(file: string) {
-  return tablesOf(file)?.v1 === true
-}
-
-/**
- * The store at `file` for the guard that protects Kilo v1's only copy: a Kilo v1 store, another SQLite database, or a
- * file that cannot be read, which the caller must not treat as a normal store. It is stricter than `isV1Store`: a v1
- * schema counts only with a table that only Kilo v1 creates, so an older upstream `opencode.db` (which the server may
- * still migrate in place) and a kilo2 store from before the `session_v2` split do not stop a start. A store that another
- * process holds is `other`: it is in use, not a v1 store to protect.
+ * The store at `file` for the guard of a store named by `KILO_DB`: a Kilo v1 store, another SQLite database, or a file
+ * that cannot be read, which the caller must not treat as a normal store. A v1 schema counts only with a table that only
+ * Kilo v1 creates, so an older upstream `opencode.db` (which the server may still migrate in place) and a Kilo v2 store
+ * from before the `session_v2` split do not stop a start. A store that another process holds is `other`: it is in use,
+ * not a v1 store to protect. The default store has a stricter guard, `holdsV2Store`.
  */
 export function inspect(file: string): "v1" | "other" | "unreadable" {
   try {
-    const found = tablesOf(file, { strict: true })
-    return found?.v1 && found.kilo ? "v1" : "other"
-  } catch (error) {
-    return /locked|busy/i.test(String(error)) ? "other" : "unreadable"
-  }
-}
-
-/** Whether `file` is a Kilo v1 store by the guard's strict check. */
-export function isKiloV1Store(file: string) {
-  return inspect(file) === "v1"
-}
-
-/** The v1 traits of the tables in `file`; undefined when it cannot be read, unless `strict` asks for the error. */
-function tablesOf(file: string, options: { strict?: boolean } = {}) {
-  try {
     const db = openReadonly(file).db
     try {
+      // A v1 app checkpointing its WAL can hold the lock for a moment; wait for it instead of reading "busy" as "not a
+      // v1 store", which would let the server open and migrate it.
+      db.run("PRAGMA busy_timeout = 5000")
       const tables = new Set(
         db
           .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
           .all()
           .map((table) => table.name),
       )
-      return {
-        v1: !tables.has("session_v2") && ["session", "message", "part", "project"].every((name) => tables.has(name)),
-        kilo: kiloV1Tables.some((name) => tables.has(name)),
-      }
+      const v1 = !tables.has("session_v2") && ["session", "message", "part", "project"].every((name) => tables.has(name))
+      return v1 && kiloV1Tables.some((name) => tables.has(name)) ? "v1" : "other"
     } finally {
       db.close()
     }
   } catch (error) {
-    if (options.strict) throw error
-    // Not a readable SQLite file, so not a store to import.
-    return undefined
-  }
-}
-
-/** Tables that only a Kilo v1 store creates: the v2 schema never does, and a conversion of v1 keeps `session_v2`. */
-const kiloV1Tables = [
-  "kilo_am_project",
-  "kilo_am_section",
-  "kilo_am_tab",
-  "kilo_am_worktree",
-  "kilo_board",
-  "kilo_board_message",
-  "kilo_continuation_intent",
-  "kilo_subscription",
-]
-
-export function requireV1Store(file: string) {
-  if (!isV1Store(file)) throw new Error("not a v1 session store")
-}
-
-/**
- * The Kilo-specific steps before the upstream conversion, on the legacy tables of the copy:
- * - Kilo v1 never sent ignored text parts or its transient progress parts (`kilocode.lifecycle`, such as "Initializing
- *   snapshot…") to the model, and a crash can leave the latter behind. The upstream conversion keeps every assistant
- *   text part, so it would add them to the model context of a continued session.
- * - A v1 workspace is a git worktree record that the v2 migrations replace with a different workspace model, so a v1
- *   workspace ID points at nothing in v2. Without it the conversion resolves the session by its directory, like any
- *   other session; Agent Manager keeps its own state in the project's `.kilo` directory.
- * - The v1 credentials and account tokens are removed before the v2 migrations touch their rows (see `clearCredentials`).
- * Rows with malformed JSON stay for the upstream conversion, which skips and reports them.
- */
-function prepare(file: string) {
-  const db = new SQLite(file)
-  try {
-    db.run("PRAGMA secure_delete = ON")
-    db.transaction(() => {
-      db.run(`
-        DELETE FROM part
-        WHERE CASE WHEN json_valid(data) THEN
-          json_extract(data, '$.type') = 'text'
-            AND (json_extract(data, '$.ignored') = 1
-              OR json_extract(data, '$.metadata."kilocode.lifecycle"') = 'transient')
-        ELSE 0 END
-      `)
-      db.run("UPDATE session SET workspace_id = NULL WHERE workspace_id IS NOT NULL")
-      clearCredentials(db)
-    })()
-  } finally {
-    db.close()
+    return /locked|busy/i.test(String(error)) ? "other" : "unreadable"
   }
 }
 
 /**
- * The Kilo-specific steps after the upstream conversion:
- * - The editor context the VS Code client sent with each v1 prompt (open files, active file, shell) has no field in the
- *   v2 user message, so it moves to the message metadata under `kilocode.editorContext`.
- * - Credentials are cleared again: the v2 migration `import_legacy_credentials` adds the ones of an `auth.json` in the
- *   data directory, which after the release rename is v1's own.
- * - The WAL is folded into the file, so the file is complete without a `-wal` file when ./database links it into place.
- *   It stays in WAL mode: servers that open it at the same time would otherwise race to switch it back, and that switch
- *   fails with "database is locked".
+ * Whether `file` can be read and holds the v2 session table, the guard of the default session store (./database). Only
+ * that positive answer lets a server open the store before `v2-install.json` exists: a Kilo v1 store, a file without
+ * tables, another file, and a store that is locked or cannot be read all count as unconverted v1 data. Kilo v1 never
+ * creates `session_v2`. The read creates no file beside an at-rest store (./sqlite-readonly).
  */
-function finish(file: string) {
-  const db = new SQLite(file)
-  try {
-    db.run("PRAGMA secure_delete = ON")
-    db.transaction(() => {
-      db.run(`
-        UPDATE session_message
-        SET data = json_set(data, '$.metadata."kilocode.editorContext"', json(
-          (SELECT json_extract(message.data, '$.editorContext') FROM message
-           WHERE message.id = session_message.id AND json_valid(message.data))
-        ))
-        WHERE type = 'user'
-          AND json_valid(data)
-          AND EXISTS (
-            SELECT 1 FROM message
-            WHERE message.id = session_message.id
-              AND CASE WHEN json_valid(message.data) THEN json_extract(message.data, '$.editorContext') IS NOT NULL
-                ELSE 0 END
-          )
-      `)
-      clearCredentials(db)
-    })()
-    const result = db.query<{ busy: number }, []>("PRAGMA wal_checkpoint(TRUNCATE)").get()
-    if (result?.busy) throw new Error("could not fold the WAL into the converted store")
-  } finally {
-    db.close()
-  }
-}
-
-/**
- * Whether the import brings credentials is a product decision that is still open, so the copy keeps no provider
- * credential, account token or OAuth continuation; the v1 store keeps them. The connection runs with `secure_delete`, so
- * SQLite overwrites the deleted content instead of leaving it in free pages of the file.
- */
-function clearCredentials(db: SQLite) {
-  for (const table of ["credential", "account", "account_state", "control_account", "kilo_continuation_intent"])
-    if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table))
-      db.run(`DELETE FROM "${table}"`)
-  // The origins of the well-known credentials `import_legacy_credentials` added.
-  if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kv'").get())
-    db.run("DELETE FROM kv WHERE key = 'wellknown:sources'")
-}
-
-function count(file: string, table: string) {
+export function holdsV2Store(file: string) {
   try {
     const db = openReadonly(file).db
     try {
-      return db.query<{ n: number }, []>(`SELECT count(*) AS n FROM "${table}"`).get()?.n ?? 0
+      db.run("PRAGMA busy_timeout = 5000")
+      return db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'").get() !== null
     } finally {
       db.close()
     }
   } catch {
-    return 0
+    return false
   }
 }
+
+/**
+ * Tables that only a Kilo v1 store creates: its own migrations make these three, and the v2 schema never does. A v1
+ * store from before them is not taken for a store to protect by `inspect`.
+ */
+const kiloV1Tables = ["kilo_board", "kilo_board_message", "kilo_continuation_intent"]

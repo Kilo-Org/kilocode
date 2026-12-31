@@ -56,7 +56,7 @@ async function sessionApp(input: { config?: Config.Info; auto?: boolean }) {
         return json({ output: { state: autoApprove ? "enabled" : "disabled" } })
       if (url.pathname === "/api/rpc/kilocode.settings/target")
         return json({
-          output: { scope: "global", path: `${directory}/kilo2.json`, revision: "rev", exists: true },
+          output: { scope: "global", path: `${directory}/kilo.json`, revision: "rev", exists: true },
         })
       if (url.pathname === "/api/rpc/kilocode.settings/write") {
         const body = (await request.clone().json()) as { input?: { set?: { auto_approve?: boolean | null } } }
@@ -64,7 +64,7 @@ async function sessionApp(input: { config?: Config.Info; auto?: boolean }) {
         return json({
           output: {
             scope: "global",
-            target: { scope: "global", path: `${directory}/kilo2.json`, revision: "next", exists: true },
+            target: { scope: "global", path: `${directory}/kilo.json`, revision: "next", exists: true },
             changed: true,
           },
         })

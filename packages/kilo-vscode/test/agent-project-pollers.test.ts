@@ -107,9 +107,9 @@ describe("ProjectPollers", () => {
       const projects = ["expanded", "loaded", "switch", "missing", "large", "link"].map((id) => ({
         ...stored(id), root: join(root, id),
       }))
-      const file = (id: string) => join(root, id, ".kilo2", "agent-manager.json")
+      const file = (id: string) => join(root, id, ".kilo", "agent-manager.json")
       for (const project of projects) {
-        await mkdir(join(project.root, ".kilo2"), { recursive: true })
+        await mkdir(join(project.root, ".kilo"), { recursive: true })
         if (project.id === "missing") continue
         if (project.id === "link") await symlink(file("switch"), file("link"))
         else await writeFile(file(project.id), '{"worktrees":{"wt":{"ownerSessionId":"worker"}}}')

@@ -417,11 +417,6 @@
         "category": "Kilo Code (v2)"
       },
       {
-        "command": "kilo-code.v2.importV1",
-        "title": "Import Sessions and Config from Kilo v1",
-        "category": "Kilo Code (v2)"
-      },
-      {
         "command": "kilo-code.v2.showChanges",
         "title": "Show Changes",
         "category": "Kilo Code (v2)"
@@ -963,11 +958,6 @@
           "command": "kilo-code.v2.settings",
           "when": "view == kilo-code.v2.chat",
           "group": "navigation@5"
-        },
-        {
-          "command": "kilo-code.v2.importV1",
-          "when": "view == kilo-code.v2.chat",
-          "group": "kilo@1"
         }
       ],
       "scm/title": [
@@ -1055,7 +1045,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p webview-ui",
     "lint": "cd ../.. && oxlint packages/kilo-vscode/src packages/kilo-vscode/webview-ui packages/kilo-vscode/script packages/kilo-vscode/test",
     "knip": "knip --treat-config-hints-as-errors",
-    "test": "bun test --timeout 30000",
+    "test": "bun script/test.ts --timeout 30000",
     "test:accessibility": "bun test ./test/browser/accessibility.ts"
   },
   "dependencies": {

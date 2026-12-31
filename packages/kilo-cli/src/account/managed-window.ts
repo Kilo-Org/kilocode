@@ -1,4 +1,4 @@
-// Window scope (VS Code spawns one `kilo2 serve` per window): the shared store holds only the signed-in identity, its
+// Window scope (VS Code spawns one `kilo serve` per window): the shared store holds only the signed-in identity, its
 // primary grant and the per-org policy cache. This process's active organization is the in-memory window policy,
 // bound to the exact account (store handle, subject and session) it was resolved for, so another process signing
 // out or into another account can never leave this window on the previous account's organization. Startup resolves

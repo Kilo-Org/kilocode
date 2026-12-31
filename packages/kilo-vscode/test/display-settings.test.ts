@@ -33,7 +33,7 @@ afterAll(() => server.stop(true))
 describe("readDisplaySettings", () => {
   test("reads config documents in priority order and keeps defaults for unset layouts", async () => {
     const root = await directory()
-    const global = join(root, "kilo2.json")
+    const global = join(root, "kilo.json")
     const project = join(root, "project.json")
     await writeFile(global, '{"terminal_command_display": "collapsed"}')
     await writeFile(project, '{"terminal_command_display": "expanded", "code_edit_display": "expanded"}')
@@ -78,7 +78,7 @@ describe("readDisplaySettings", () => {
 
   test("lets the explicit reasoning mode win over the legacy boolean", async () => {
     const root = await directory()
-    const global = join(root, "kilo2.json")
+    const global = join(root, "kilo.json")
     const project = join(root, "project.json")
     await writeFile(global, '{"auto_collapse_reasoning": true}')
     await writeFile(project, '{"reasoning_display": "headline"}')

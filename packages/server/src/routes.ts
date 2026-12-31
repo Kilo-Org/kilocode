@@ -279,6 +279,7 @@ function makeRoutes(
           }),
         ),
       )
+      if (options.v1Migration === false) return api // kilocode_change(database) seam - the embedder converts V1 stores itself
       return Layer.merge(api, V1Migration.layer.pipe(Layer.provide(services)))
     }),
   )

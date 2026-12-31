@@ -1,4 +1,4 @@
-// Global saved auto-approve (v1 `/auto-approve` parity). When the global `kilo2.json` sets `auto_approve: true`,
+// Global saved auto-approve (v1 `/auto-approve` parity). When the global `kilo.json` sets `auto_approve: true`,
 // ordinary permission asks resolve to `allow` for every client without prompting, and pending asks drain when the
 // setting turns on. Explicit denies, managed policies, unattended automation rules, human-only prompts
 // (`metadata.interactive`), and the Kilo hardening hooks registered after this plugin still win.
