@@ -203,6 +203,20 @@ describe("CLI/TUI managed-policy normalized report", () => {
       expect(() => validateTuiEvidence(unknownVersion, dir)).toThrow("binaryVersion")
       const unknownImage = createTuiReport(input({ artifactsDir: dir, run: run({ image: "" }) }))
       expect(() => validateTuiEvidence(unknownImage, dir)).toThrow("image")
+
+      const base = createTuiReport(input({ artifactsDir: dir }))
+      const baseRun = run()
+      const badRun = (override: Partial<TuiRun>, message: string, label: string) => {
+        const broken = { ...base, run: { ...baseRun, ...override } }
+        expect(() => validateTuiEvidence(broken, dir), label).toThrow(message)
+      }
+      badRun({ mode: "fish" as TuiRun["mode"] }, "mode", "mode")
+      badRun({ startedAt: "not-a-timestamp" }, "startedAt", "startedAt")
+      badRun({ finishedAt: "2026-12-23" }, "finishedAt", "finishedAt")
+      badRun({ finishedAt: "2026-12-23T03:00:00.000Z" }, "earlier than startedAt", "order")
+      badRun({ selectors: undefined as unknown as string[] }, "selectors", "missing selectors")
+      badRun({ selectors: ["BIN-01-neutral", " "] }, "selectors", "blank selector")
+      badRun({ selectors: "BIN-01-neutral" as unknown as string[] }, "selectors", "malformed selectors")
     } finally {
       rmSync(parent, { recursive: true, force: true })
     }
@@ -339,6 +353,10 @@ describe("CLI/TUI managed-policy normalized report", () => {
       await check("image", () => ({ ...selected, run: run({ image: "other:tag" }) }))
       await check("run selectors", () => ({ ...selected, run: run({ selectors: ["BIN-01-neutral"] }) }))
       await check("selector", () => ({ ...selected, selector: ["BIN-01-neutral"] }))
+      await check("missing run selectors", () => ({
+        ...selected,
+        run: run({ selectors: undefined as unknown as string[] }),
+      }))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

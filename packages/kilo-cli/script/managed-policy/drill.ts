@@ -7,7 +7,16 @@ import {
   relevant,
 } from "./assertions"
 import { cleanupFixture, setupFixture } from "./fixture"
-import { launchTui, reloadPolicy, submit, waitScreen, type Tui } from "./tmux"
+import {
+  captureShotBestEffort,
+  launchTui,
+  reloadPolicy,
+  screenBestEffort,
+  submit,
+  waitScreen,
+  writeTuiLog,
+  type Tui,
+} from "./tmux"
 import type { TuiCaseResult } from "./report"
 
 export type DrillFixture = {
@@ -146,8 +155,10 @@ export async function runDrill(cases: TuiCaseResult[], runtime: DrillRuntime = {
           toolResults: fx.toolResults().slice(-2),
         })
       } catch (error) {
-        if (tui) shots.push(await tui.click(`${id}-failed`).catch(() => ""))
-        const screen = tui?.screen() ?? ""
+        const failedShot = await captureShotBestEffort(tui, `${id}-failed`)
+        if (failedShot) shots.push(failedShot)
+        const screen = screenBestEffort(tui)
+        writeTuiLog(tui, `${id}-failed`, screen)
         recordCase(cases, {
           id,
           title: titles[id] ?? id,
@@ -215,7 +226,10 @@ export async function runDrill(cases: TuiCaseResult[], runtime: DrillRuntime = {
           policyFetches: fx.policyFetches(),
         })
       } catch (error) {
-        shots.push(await tui.click(`${id}-failed`).catch(() => ""))
+        const failedShot = await captureShotBestEffort(tui, `${id}-failed`)
+        if (failedShot) shots.push(failedShot)
+        const screen = screenBestEffort(tui)
+        writeTuiLog(tui, `${id}-failed`, screen)
         recordCase(cases, {
           id,
           title: titles[id],
@@ -263,7 +277,10 @@ export async function runDrill(cases: TuiCaseResult[], runtime: DrillRuntime = {
           policyFetches: fx.policyFetches(),
         })
       } catch (error) {
-        shots.push(await tui.click(`${id}-failed`).catch(() => ""))
+        const failedShot = await captureShotBestEffort(tui, `${id}-failed`)
+        if (failedShot) shots.push(failedShot)
+        const screen = screenBestEffort(tui)
+        writeTuiLog(tui, `${id}-failed`, screen)
         recordCase(cases, {
           id,
           title: titles[id],
@@ -286,13 +303,14 @@ export async function runDrill(cases: TuiCaseResult[], runtime: DrillRuntime = {
       "DRILL-FAILING-ASSERTION",
     ]) {
       if (known.has(id)) continue
+      const failedShot = await captureShotBestEffort(tui, `${id}-failed`)
       recordCase(cases, {
         id,
         title: titles[id] ?? id,
         group,
         result: "failed",
         attribution: "harness",
-        screenshots: tui ? (tui.shot(`${id}-failed`) ? [`screenshots/${id}-failed.png`] : []) : [],
+        screenshots: failedShot ? [failedShot] : [],
         observed: "",
         error: `Drill aborted: ${error instanceof Error ? error.message : String(error)}`,
       })

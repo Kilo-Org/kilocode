@@ -2,14 +2,17 @@ import type { ModelStep, PolicyMode } from "@kilocode/kilo-e2e/managed-policy/fi
 import { footer, hasDollar, relevant } from "./assertions"
 import { cleanupFixture, setupFixture } from "./fixture"
 import {
+  captureShotBestEffort,
   closeDialog,
   enterCommand,
   launchTui,
   openSlashFull,
   reloadPolicy,
+  screenBestEffort,
   submit,
   waitFor,
   waitScreen,
+  writeTuiLog,
   type Tui,
 } from "./tmux"
 import type { TuiCaseResult } from "./report"
@@ -67,8 +70,7 @@ export async function runReloadCase(
   const shots: string[] = []
   const observed: string[] = []
   const safeShoot = async (name: string) => {
-    if (!tui) return
-    const shot = tui.shot(name)
+    const shot = await captureShotBestEffort(tui, name)
     if (shot) shots.push(shot)
   }
   const expectDollars = async (visible: boolean, label: string) => {
@@ -192,8 +194,8 @@ export async function runReloadCase(
     })
   } catch (error) {
     await safeShoot(`${id}-failed`)
-    const screen = tui?.screen() ?? ""
-    if (tui) tui.log(`${id}-failed`, screen)
+    const screen = screenBestEffort(tui)
+    writeTuiLog(tui, `${id}-failed`, screen)
     recordCase(cases, {
       id,
       title: entry.title,

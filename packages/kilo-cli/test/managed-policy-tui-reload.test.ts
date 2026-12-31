@@ -147,6 +147,37 @@ describe("CLI/TUI reload probes", () => {
     ])
   })
 
+  test("records the original failure when diagnostic capture also throws", async () => {
+    const fx = new FakeFixture()
+    const calls: string[] = []
+    const tui = new FakeTui({
+      onSend(instance, text) {
+        if (text === "/connect") instance.screenText = "Connect an integration"
+      },
+    })
+    tui.screen = () => {
+      throw new Error("reload screen exploded")
+    }
+    tui.shot = () => {
+      throw new Error("reload shot exploded")
+    }
+    tui.log = () => {
+      throw new Error("reload log exploded")
+    }
+    const cases: TuiCaseResult[] = []
+    await runReloadCase(
+      { id: "RL-01-reload-policy-ui", title: "Reload diagnostics" },
+      cases,
+      runtime(fx, tui, calls),
+    )
+    const entry = maybe(cases[0])
+    expect(entry.result).toBe("failed")
+    expect(entry.error).toContain("reload screen exploded")
+    expect(entry.observed).toContain("(terminal capture unavailable: reload screen exploded)")
+    expect(entry.screenshots).toEqual([])
+    expect(calls.filter((value) => value === "cleanup")).toHaveLength(1)
+  })
+
   test("RL-04 fails when the restored surface still shows the restriction message", async () => {
     const fx = new FakeFixture()
     const calls: string[] = []

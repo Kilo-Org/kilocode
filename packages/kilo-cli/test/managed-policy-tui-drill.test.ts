@@ -115,6 +115,30 @@ describe("CLI/TUI drill runner", () => {
     expect(calls).toEqual(["setup", "cleanup"])
   })
 
+  test("records the original failure and aborts remaining cases when diagnostic capture throws", async () => {
+    const fx = new FakeFixture()
+    const calls: string[] = []
+    const tui = new FakeTui()
+    tui.screen = () => {
+      throw new Error("drill screen exploded")
+    }
+    tui.shot = () => {
+      throw new Error("drill shot exploded")
+    }
+    tui.log = () => {
+      throw new Error("drill log exploded")
+    }
+    const cases: TuiCaseResult[] = []
+    await runDrill(cases, runtime(fx, tui, calls))
+    expect(cases).toHaveLength(5)
+    expect(cases.every((row) => row.result === "failed")).toBe(true)
+    expect(cases[0]?.error).toContain("drill screen exploded")
+    expect(cases[1]?.error).toContain("Drill aborted: drill screen exploded")
+    expect(cases[0]?.screenshots).toEqual([])
+    expect(cases[0]?.observed).toContain("(terminal capture unavailable: drill screen exploded)")
+    expect(calls.filter((entry) => entry === "cleanup")).toHaveLength(1)
+  })
+
   test("aborts remaining drill cases when a probe times out", async () => {
     const fx = new FakeFixture()
     const calls: string[] = []

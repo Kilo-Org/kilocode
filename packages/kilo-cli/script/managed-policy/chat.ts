@@ -10,7 +10,17 @@ import {
 import { buildChatScenarios, type ChatScenario } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import { escapeRegex, finishedPattern, relevant } from "./assertions"
 import { cleanupFixture, setupFixture } from "./fixture"
-import { launchTui, reloadPolicy, submit, waitFor, waitScreen, type Tui } from "./tmux"
+import {
+  captureShotBestEffort,
+  launchTui,
+  reloadPolicy,
+  screenBestEffort,
+  submit,
+  waitFor,
+  waitScreen,
+  writeTuiLog,
+  type Tui,
+} from "./tmux"
 import type { TuiCaseResult } from "./report"
 
 const promptReady = /Fix a TODO in the codebase|What is the tech stack of this project\?|Fix broken tests|Ask anything|tab agents|ctrl\+p commands/i
@@ -161,8 +171,7 @@ export async function runChatGroup(
       const observed: string[] = []
       const expected = scenario.expect.match.source
       const safeShoot = async (name: string) => {
-        if (!tui) return
-        const shot = tui.shot(name)
+        const shot = await captureShotBestEffort(tui, name)
         if (shot) shots.push(shot)
       }
       try {
@@ -301,8 +310,8 @@ export async function runChatGroup(
         })
       } catch (error) {
         await safeShoot(`${scenario.id}-failed`)
-        const screen = tui?.screen() ?? ""
-        if (tui) tui.log(`${scenario.id}-failed`, screen)
+        const screen = screenBestEffort(tui)
+        writeTuiLog(tui, `${scenario.id}-failed`, screen)
         recordCase(cases, {
           id: scenario.id,
           title: scenario.title,

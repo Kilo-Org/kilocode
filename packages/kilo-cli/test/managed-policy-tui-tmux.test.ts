@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  captureShotBestEffort,
   closeDialog,
   enterCommand,
   launchTui,
@@ -10,9 +11,11 @@ import {
   openSlash,
   openSlashFull,
   reloadPolicy,
+  screenBestEffort,
   submit,
   waitFor,
   waitScreen,
+  writeTuiLog,
 } from "../script/managed-policy/tmux"
 import { FakeTui } from "./managed-policy-tui-harness"
 
@@ -96,6 +99,24 @@ describe("CLI/TUI tmux helpers", () => {
     ).rejects.toThrow("Timed out waiting for missing revision")
   })
 
+  test("diagnostic helpers never throw when terminal capture fails", async () => {
+    const tui = new FakeTui()
+    tui.screen = () => {
+      throw new Error("capture broke")
+    }
+    tui.shot = () => {
+      throw new Error("shot broke")
+    }
+    tui.log = () => {
+      throw new Error("log broke")
+    }
+    expect(screenBestEffort(undefined)).toBe("")
+    expect(screenBestEffort(tui)).toBe("(terminal capture unavailable: capture broke)")
+    expect(() => writeTuiLog(tui, "x", "y")).not.toThrow()
+    expect(await captureShotBestEffort(tui, "x")).toBeUndefined()
+    expect(await captureShotBestEffort(undefined, "x")).toBeUndefined()
+  })
+
   test("launchTui fails readiness when xterm exits instead of accepting blank captures", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-tmux-liveness-"))
     const bin = join(root, "bin")
@@ -126,6 +147,37 @@ esac
           expect(Bun.file(debug).size).toBeGreaterThan(0)
         }
       }
+    } finally {
+      if (previous == null) delete process.env.KILO_ARTIFACTS
+      else process.env.KILO_ARTIFACTS = previous
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("launchTui fails readiness when xterm is terminated by a signal", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-tmux-signal-"))
+    const bin = join(root, "bin")
+    const artifacts = join(root, "artifacts")
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(
+      join(bin, "tmux"),
+      `#!/bin/sh
+case "$*" in
+  *new-session*) exit 0 ;;
+  *capture-pane*) echo "Fix a TODO in the codebase" ;;
+  *kill-server*) exit 0 ;;
+  *) exit 0 ;;
+esac
+`,
+    )
+    writeFileSync(join(bin, "xterm"), "#!/bin/sh\nkill -TERM $$\n")
+    chmodSync(join(bin, "tmux"), 0o755)
+    chmodSync(join(bin, "xterm"), 0o755)
+    const previous = process.env.KILO_ARTIFACTS
+    process.env.KILO_ARTIFACTS = artifacts
+    try {
+      const probe = { env: { PATH: `${bin}:${previousPath()}` }, workspace: root }
+      await expect(launchTui(probe)).rejects.toThrow(/xterm exited.*signal SIGTERM/)
     } finally {
       if (previous == null) delete process.env.KILO_ARTIFACTS
       else process.env.KILO_ARTIFACTS = previous

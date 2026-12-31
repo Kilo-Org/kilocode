@@ -177,6 +177,47 @@ describe("CLI/TUI chat group runner", () => {
     expect(calls.filter((entry) => entry === "cleanup")).toHaveLength(1)
   })
 
+  test("records the original failure when diagnostic capture also throws", async () => {
+    const fx = new FakeFixture()
+    const calls: string[] = []
+    const broken = new FakeTui({
+      onSend(instance) {
+        instance.screenText = "captured"
+      },
+    })
+    broken.screen = () => {
+      throw new Error("screen exploded")
+    }
+    broken.shot = () => {
+      throw new Error("shot exploded")
+    }
+    broken.log = () => {
+      throw new Error("log exploded")
+    }
+    const healthy = new FakeTui()
+    let launches = 0
+    const cases: TuiCaseResult[] = []
+    const rt = runtime(
+      fx,
+      async () => {
+        launches++
+        return launches === 1 ? broken : healthy
+      },
+      calls,
+    )
+    await runChatGroup(
+      { id: "chat", options: {}, scenarios: [scenario("BIN-01-neutral")], cases },
+      rt,
+    )
+    expect(launches).toBe(2)
+    expect(cases).toHaveLength(1)
+    expect(cases[0]?.result).toBe("failed")
+    expect(cases[0]?.error).toContain("screen exploded")
+    expect(cases[0]?.observed).toContain("(terminal capture unavailable: screen exploded)")
+    expect(cases[0]?.screenshots).toEqual([])
+    expect(calls.filter((entry) => entry === "cleanup")).toHaveLength(1)
+  })
+
   test("records every scenario as failed when session setup fails", async () => {
     const fx = new FakeFixture()
     const calls: string[] = []

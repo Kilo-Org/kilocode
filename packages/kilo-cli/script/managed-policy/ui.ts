@@ -4,14 +4,17 @@ import type { UiScenario } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import { hasDollar, footer } from "./assertions"
 import { cleanupFixture, setupFixture } from "./fixture"
 import {
+  captureShotBestEffort,
   closeDialog,
   enterCommand,
   launchTui,
   openSlashFull,
   reloadPolicy,
+  screenBestEffort,
   submit,
   waitFor,
   waitScreen,
+  writeTuiLog,
   type Tui,
 } from "./tmux"
 import type { TuiCaseResult } from "./report"
@@ -37,6 +40,12 @@ export type UiRuntime = {
 
 class NotApplicable extends Error {}
 
+function assertAbsent(scenario: UiScenario, text: string, label: string) {
+  if (scenario.expect.absent && scenario.expect.absent.test(text)) {
+    throw new Error(`Unexpected ${scenario.expect.absent} in ${label}; text:\n${text.slice(-1200)}`)
+  }
+}
+
 function recordCase(cases: TuiCaseResult[], item: TuiCaseResult) {
   cases.push(item)
   console.log(`[policy-tui] ${item.id}: ${item.result}${item.error ? ` — ${item.error.split("\n").at(0)}` : ""}`)
@@ -57,8 +66,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
     shots.push(await tui.click(name))
   }
   const safeShoot = async (name: string) => {
-    if (!tui) return
-    const shot = tui.shot(name)
+    const shot = await captureShotBestEffort(tui, name)
     if (shot) shots.push(shot)
   }
   const expected = JSON.stringify({
@@ -90,9 +98,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
       if (scenario.expect.text && !scenario.expect.text.test(text)) {
         throw new Error(`Expected ${scenario.expect.text} in TUI provider dialog; text:\n${text.slice(-1200)}`)
       }
-      if (scenario.expect.absent && scenario.expect.absent.test(text)) {
-        throw new Error(`Unexpected ${scenario.expect.absent} in TUI provider dialog; text:\n${text.slice(-1200)}`)
-      }
+      assertAbsent(scenario, text, "TUI provider dialog")
       await shoot(scenario.id)
       await closeDialog(tui)
     } else if (scenario.action === "autoApproveSettings") {
@@ -101,6 +107,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
       if (scenario.expect.text && !scenario.expect.text.test(text)) {
         throw new Error(`Expected ${scenario.expect.text} in TUI Settings dialog; text:\n${text.slice(-1200)}`)
       }
+      assertAbsent(scenario, text, "TUI Settings dialog")
       await shoot(scenario.id)
       await closeDialog(tui)
     } else if (scenario.action === "about") {
@@ -108,6 +115,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
       observed.push(text.slice(0, 1400))
       await shoot(scenario.id)
       await closeDialog(tui)
+      assertAbsent(scenario, text, "TUI About dialog")
       if (scenario.expect.text && !scenario.expect.text.test(text)) {
         throw new NotApplicable("TUI About dialog has no telemetry toggle; Core telemetry gate is not observable")
       }
@@ -126,6 +134,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
       if (tooltip && !tooltip.test(text)) {
         throw new Error(`Expected ${tooltip} in TUI auto-approve surface; text:\n${text.slice(-1200)}`)
       }
+      assertAbsent(scenario, text, "TUI auto-approve surface")
       await shoot(scenario.id)
       await closeDialog(tui)
     } else if (scenario.action === "profile") {
@@ -140,11 +149,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
       if (scenario.expect.text && !scenario.expect.text.test(profileText)) {
         throw new Error(`Expected ${scenario.expect.text} in TUI profile dialog; text:\n${profileText.slice(-1400)}`)
       }
-      if (scenario.expect.absent && scenario.expect.absent.test(profileText)) {
-        throw new Error(
-          `Unexpected ${scenario.expect.absent} in TUI profile dialog; text:\n${profileText.slice(-1400)}`,
-        )
-      }
+      assertAbsent(scenario, profileText, "TUI profile dialog")
       await shoot(scenario.id)
       await closeDialog(tui)
     } else if (scenario.action === "org-switch") {
@@ -238,6 +243,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
         if (scenario.expect.text && !scenario.expect.text.test(text)) {
           throw new Error(`Expected ${scenario.expect.text} in policy error card; text:\n${text.slice(-1200)}`)
         }
+        assertAbsent(scenario, text, "policy error card")
         await shoot(scenario.id)
         if (scenario.resolvePolicy) {
           const revision = fx.setPolicy(scenario.resolvePolicy)
@@ -262,6 +268,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
           if (scenario.expect.errorCard.test(final)) {
             throw new Error(`Policy error card remained after recovery; text:\n${final.slice(-1200)}`)
           }
+          assertAbsent(scenario, final, "policy recovery transcript")
           await safeShoot(`${scenario.id}-after`)
         }
       } else {
@@ -275,6 +282,7 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
         if (scenario.expect.text && !scenario.expect.text.test(final)) {
           throw new Error(`Expected ${scenario.expect.text} after prompt; text:\n${final.slice(-1200)}`)
         }
+        assertAbsent(scenario, final, "TUI turn transcript")
         if (scenario.expect.cost) {
           const visible = scenario.expect.cost === "visible"
           const line = await waitFor(
@@ -315,8 +323,8 @@ export async function runUiCase(scenario: UiScenario, cases: TuiCaseResult[], ru
       })
     } else {
       await safeShoot(`${scenario.id}-failed`)
-      const screen = tui?.screen() ?? ""
-      if (tui) tui.log(`${scenario.id}-failed`, screen)
+      const screen = screenBestEffort(tui)
+      writeTuiLog(tui, `${scenario.id}-failed`, screen)
       recordCase(cases, {
         id: scenario.id,
         title: scenario.title,

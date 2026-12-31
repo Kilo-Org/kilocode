@@ -123,6 +123,101 @@ describe("CLI/TUI UI scenario runner", () => {
     expect(tui.stopped).toBe(true)
   })
 
+  test("applies expect.absent consistently across UI actions", async () => {
+    const probes: { scenario: UiScenario; screen: (text: string) => string }[] = [
+      {
+        scenario: scenario({
+          id: "CFG-ABSENT-SETTINGS",
+          action: "autoApproveSettings",
+          expect: { absent: /Telemetry/ },
+        }),
+        screen: () => "Settings Telemetry enabled",
+      },
+      {
+        scenario: scenario({
+          id: "CFG-ABSENT-ABOUT",
+          action: "about",
+          expect: { text: /Telemetry/, absent: /Telemetry/ },
+        }),
+        screen: () => "About Kilo CLI Telemetry",
+      },
+      {
+        scenario: scenario({
+          id: "CFG-ABSENT-SHIELD",
+          action: "shield",
+          expect: { absent: /unrestricted/ },
+        }),
+        screen: () => "Auto-approve unrestricted",
+      },
+      {
+        scenario: scenario({
+          id: "CFG-ABSENT-TURN",
+          action: "turn",
+          expect: { text: /Finished CFG-ABSENT-TURN\./, absent: /blocked by your organization/ },
+        }),
+        screen: (text) => `${text} Finished CFG-ABSENT-TURN. blocked by your organization`,
+      },
+      {
+        scenario: scenario({
+          id: "CFG-ABSENT-ERROR",
+          action: "turn",
+          policy: { kind: "update-required" },
+          resolvePolicy: { kind: "document" },
+          expect: { errorCard: /policy schema update/, absent: /blocked by your organization/ },
+        }),
+        screen: (text) => `${text} policy schema update blocked by your organization`,
+      },
+    ]
+    for (const probe of probes) {
+      const fx = new FakeFixture()
+      const calls: string[] = []
+      const tui = new FakeTui({
+        onSend(instance, text) {
+          if (text === "/settings" || text === "/about" || text === "/auto-approve") {
+            instance.screenText = probe.screen(text)
+            return
+          }
+          instance.screenText = probe.screen(text)
+        },
+      })
+      const cases: TuiCaseResult[] = []
+      await runUiCase(probe.scenario, cases, runtime(fx, tui, calls))
+      expect(cases[0]?.result, probe.scenario.id).toBe("failed")
+      expect(cases[0]?.error, probe.scenario.id).toContain("Unexpected")
+      expect(calls.filter((entry) => entry === "cleanup"), probe.scenario.id).toHaveLength(1)
+    }
+  })
+
+  test("records the original failure when diagnostic capture also throws", async () => {
+    const fx = new FakeFixture()
+    const calls: string[] = []
+    const tui = new FakeTui({
+      onSend(instance, text) {
+        if (text === "/connect") instance.screenText = "Connect an integration"
+      },
+    })
+    tui.screen = () => {
+      throw new Error("ui screen exploded")
+    }
+    tui.shot = () => {
+      throw new Error("ui shot exploded")
+    }
+    tui.log = () => {
+      throw new Error("ui log exploded")
+    }
+    const cases: TuiCaseResult[] = []
+    await runUiCase(
+      scenario({ id: "CFG-DIAGNOSTIC", action: "providers", expect: { text: /anything/ } }),
+      cases,
+      runtime(fx, tui, calls),
+    )
+    expect(cases[0]?.result).toBe("failed")
+    expect(cases[0]?.error).toContain("ui screen exploded")
+    expect(cases[0]?.observed).toContain("(terminal capture unavailable: ui screen exploded)")
+    expect(cases[0]?.screenshots).toEqual([])
+    expect(calls.filter((entry) => entry === "cleanup")).toHaveLength(1)
+  })
+
   test("recovers a turn error card after policy reload and runs the follow-up prompt", async () => {
     const fx = new FakeFixture()
     const calls: string[] = []

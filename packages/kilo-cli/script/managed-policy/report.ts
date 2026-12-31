@@ -81,7 +81,16 @@ const REQUIRED_RUN_FIELDS = [
   "terminal",
   "tmux",
   "driverScript",
+  "startedAt",
+  "finishedAt",
 ] as const
+
+const SHELL_MODES = new Set(["bash", "dash", "ksh", "sh", "zsh"])
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
+
+function isIsoTimestamp(value: unknown): value is string {
+  return typeof value === "string" && ISO_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value))
+}
 
 function isDigest(value: string) {
   return /^[0-9a-f]{64}$/.test(value)
@@ -98,6 +107,17 @@ export function validateTuiEvidence(report: ManagedPolicyReport, artifactsDir: s
   }
   if (!run.binarySha256 || !isDigest(run.binarySha256)) {
     throw new TuiEvidenceError("Report binary SHA-256 is not a hex digest")
+  }
+  if (typeof run.mode !== "string" || !SHELL_MODES.has(run.mode)) {
+    throw new TuiEvidenceError("Report run mode is missing or invalid")
+  }
+  if (!isIsoTimestamp(run.startedAt)) throw new TuiEvidenceError("Report startedAt is not an ISO timestamp")
+  if (!isIsoTimestamp(run.finishedAt)) throw new TuiEvidenceError("Report finishedAt is not an ISO timestamp")
+  if (Date.parse(run.finishedAt) < Date.parse(run.startedAt)) {
+    throw new TuiEvidenceError("Report finishedAt is earlier than startedAt")
+  }
+  if (!Array.isArray(run.selectors) || run.selectors.some((value) => typeof value !== "string" || !value.trim())) {
+    throw new TuiEvidenceError("Report selectors are missing or invalid")
   }
   let root: string
   try {

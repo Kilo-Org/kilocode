@@ -100,6 +100,33 @@ export async function waitFor<T>(
   return value
 }
 
+export function screenBestEffort(tui: Tui | undefined) {
+  if (!tui) return ""
+  try {
+    return tui.screen()
+  } catch (error) {
+    return `(terminal capture unavailable: ${error instanceof Error ? error.message : String(error)})`
+  }
+}
+
+export function writeTuiLog(tui: Tui | undefined, name: string, text: string) {
+  if (!tui) return
+  try {
+    tui.log(name, text)
+  } catch {
+    // diagnostic logs are best effort
+  }
+}
+
+export async function captureShotBestEffort(tui: Tui | undefined, name: string) {
+  if (!tui) return undefined
+  try {
+    return tui.shot(name) || undefined
+  } catch {
+    return undefined
+  }
+}
+
 export type Tui = {
   socket: string
   env: Record<string, string>
@@ -138,8 +165,10 @@ export async function launchTui(fx: LaunchFixture, extra: Record<string, string>
   const conf = join(localRoot, `tmux-${socket}.conf`)
   let xterm: ReturnType<typeof Bun.spawn> | undefined
   const ensureTerminalLive = () => {
-    if (xterm && xterm.exitCode !== null) {
-      throw new Error(`xterm exited before the lab completed (exit code ${xterm.exitCode})`)
+    if (xterm && (xterm.exitCode !== null || xterm.signalCode !== null)) {
+      throw new Error(
+        `xterm exited before the lab completed (exit code ${xterm.exitCode ?? "none"}, signal ${xterm.signalCode ?? "none"})`,
+      )
     }
   }
   const capturePane = () => {
