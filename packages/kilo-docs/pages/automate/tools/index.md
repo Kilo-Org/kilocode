@@ -16,12 +16,17 @@ Tools are organized into logical groups based on their functionality:
 | Category | Purpose | Tools | Common Use |
 |---|---|---|---|
 | **Read Group** | File system reading and searching | `read`, `glob`, `grep`, `semantic_search` | Code exploration and analysis |
+| **Repository Research Group** | Dependency and external repository research | `repo_clone`, `repo_overview` | Inspecting dependencies and external source without modifying the workspace |
 | **Edit Group** | File system modifications | `edit`, `write`, `apply_patch` | Code changes and file manipulation |
-| **Execute Group** | Shell command execution | `bash` | Running scripts, building projects |
+| **Execute Group** | Shell command and orchestration script execution | `bash`, `execute` | Running scripts, building projects, and orchestrating MCP tools |
+| **Context and Code Intelligence Group** | Code intelligence and session context management | `lsp`, `get_context_info`, `compact` | Querying language servers and managing context |
 | **Web Group** | Fetch and search web content | `webfetch`, `websearch` | Research, documentation lookup |
-| **Browser Preview** | Agent Manager's built-in browser preview | `browser_open` | Previewing local apps and public HTTPS pages |
+| **Browser Preview** | VS Code experimental Integrated Browser preview | `browser_open` | Previewing local apps and public HTTPS pages |
 | **MCP Group** | External tool integration | MCP server tools (namespaced as `{server}_{tool}`) | Specialized functionality via MCP |
 | **Workflow Group** | Sub-agents and task management | `question`, `task`, `todowrite`, `plan_exit`, `open_plan` (VS Code), `skill`, `agent_manager`, `board_post`, `board_read` | Context switching and task organization |
+| **Session and Scheduling Group** | Session recall, project memory, background processes, and scheduled work | `kilo_local_recall`, `kilo_memory_recall`, `kilo_memory_save`, `agent_manager_models`, `background_process`, `schedule_wakeup`, `cancel_wakeup`, `cron_create`, `cron_list`, `cron_delete`, `goal`, `goal_report` | Memory, background processes, goals, and scheduling |
+| **Delivery and Review Group** | Review suggestions and delivering results | `suggest`, `notify_user`, `send_file`, `link_pr`, `chart` | Notifications, file delivery, and charts |
+| **Media and Notebook Group** | Image generation and VS Code notebooks | `generate_image`, `notebook_read`, `notebook_edit`, `notebook_execute` | Generating images and editing notebooks |
 
 ### Tool Availability
 
