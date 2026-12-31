@@ -14,7 +14,7 @@ import com.intellij.openapi.project.ProjectManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -34,16 +34,21 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -157,49 +162,49 @@ class KiloAgentManagerMcpService internal constructor(
             pending.clear()
         }
         if (current != null) {
-            dirs.forEach { unregisterCli(it) }
-            runCatching { current.close() }
-            log.info("Agent Manager MCP server stopped")
+            try {
+                dirs.forEach { unregisterCli(it) }
+            } finally {
+                runCatching { current.close() }
+                log.info("Agent Manager MCP server stopped")
+            }
         }
         failure = null
     }
 
     private suspend fun registerKnown() {
-        val dirs = synchronized(lock) { known.toList() }
-        for (dir in dirs) registerCli(dir)
+        for (dir in activeKnown()) registerCli(dir)
     }
 
     private suspend fun watchApp(server: KiloMcpServerHandle) {
-        val app = runCatching { app() }.getOrNull() ?: return
-        cs.launch {
-            app.appState.collect { state ->
-                if (handle !== server) return@collect
-                if (state is KiloAppState.Ready) {
-                    val dirs = synchronized(lock) { known.filterNot { it in registered } }
-                    dirs.forEach { registerCli(it) }
-                } else {
-                    synchronized(lock) { registered.clear() }
+        val app = serviceApp() ?: return
+        coroutineScope {
+            launch {
+                app.appState.collect { state ->
+                    if (handle !== server) return@collect
+                    if (state is KiloAppState.Ready) {
+                        val dirs = activeKnown().filterNot { dir -> synchronized(lock) { dir in registered } }
+                        dirs.forEach { registerCli(it) }
+                    } else {
+                        synchronized(lock) { registered.clear() }
+                    }
                 }
             }
-        }
-        cs.launch {
-            app.events.collect { event ->
-                if (handle !== server) return@collect
-                if (event.type != "server.instance.disposed" && event.type != "global.disposed") return@collect
-                val dirs = synchronized(lock) {
-                    registered.clear()
-                    known.toList()
+            launch {
+                app.events.collect { event ->
+                    if (handle !== server) return@collect
+                    if (event.type != "server.instance.disposed" && event.type != "global.disposed") return@collect
+                    synchronized(lock) { registered.clear() }
+                    if (app.appState.value !is KiloAppState.Ready) return@collect
+                    delay(RE_REGISTER_DELAY_MS)
+                    activeKnown().forEach { registerCli(it) }
                 }
-                if (app.appState.value !is KiloAppState.Ready) return@collect
-                delay(RE_REGISTER_DELAY_MS)
-                dirs.forEach { registerCli(it) }
             }
         }
     }
 
     private suspend fun invoke(tool: String, args: JsonObject): String {
         val dir = args["directory"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let(::normalize)
-            ?: synchronized(lock) { known.firstOrNull() }
             ?: defaultDirectory()
         val id = UUID.randomUUID().toString()
         val waiter = CompletableDeferred<AgentManagerMcpResponseDto>()
@@ -223,18 +228,40 @@ class KiloAgentManagerMcpService internal constructor(
         }
     }
 
-    private fun defaultDirectory(): String? {
-        runCatching {
-            ProjectManager.getInstanceIfCreated()?.openProjects?.firstOrNull()?.basePath
-        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return normalize(it) }
-        return null
+    private fun openDirectories(): List<String>? {
+        val projects = try {
+            ProjectManager.getInstanceIfCreated()?.openProjects?.filterNot { it.isDisposed } ?: return null
+        } catch (e: Exception) {
+            return null
+        }
+        return projects.mapNotNull { project -> project.basePath?.takeIf { it.isNotBlank() }?.let(::normalize) }
     }
 
-    private suspend fun registerCli(directory: String): Boolean = withContext(Dispatchers.IO) {
-        val server = handle ?: return@withContext false
-        val app = runCatching { app() }.getOrNull() ?: return@withContext false
-        if (app.appState.value !is KiloAppState.Ready) return@withContext false
-        val http = app.http ?: return@withContext false
+    private fun activeKnown(): List<String> {
+        val open = openDirectories()
+        return synchronized(lock) { if (open.isNullOrEmpty()) known.toList() else known.filter { it in open } }
+    }
+
+    private fun defaultDirectory(): String? {
+        val open = openDirectories()
+        if (open.isNullOrEmpty()) return null
+        val recent = synchronized(lock) { known.lastOrNull { it in open } }
+        return recent ?: open.firstOrNull()
+    }
+
+    private fun serviceApp(): KiloBackendAppService? = try {
+        app()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    private suspend fun registerCli(directory: String): Boolean {
+        val server = handle ?: return false
+        val app = serviceApp() ?: return false
+        if (app.appState.value !is KiloAppState.Ready) return false
+        val http = app.http ?: return false
         val port = app.port
         val body = buildJsonObject {
             put("name", CLI_SERVER_NAME)
@@ -253,24 +280,25 @@ class KiloAgentManagerMcpService internal constructor(
             .header("Accept", "application/json")
             .post(body.toString().toRequestBody(JSON))
             .build()
-        try {
-            http.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    failure = "CLI MCP registration failed: HTTP ${response.code}"
-                    log.warn("Agent Manager MCP CLI registration failed for $directory: HTTP ${response.code}")
-                    synchronized(lock) { registered.remove(directory) }
-                    return@use false
-                }
-                if (failedStatus(text)) {
-                    failure = "CLI could not connect to the Agent Manager MCP server"
-                    log.warn("Agent Manager MCP CLI connection failed for $directory: $text")
-                    synchronized(lock) { registered.remove(directory) }
-                    return@use false
-                }
-                synchronized(lock) { if (handle === server) registered.add(directory) }
-                true
+        return try {
+            val result = callCli(http, request)
+            val (code, text) = result ?: return false
+            if (code !in 200..299) {
+                failure = "CLI MCP registration failed: HTTP $code"
+                log.warn("Agent Manager MCP CLI registration failed for $directory: HTTP $code")
+                synchronized(lock) { registered.remove(directory) }
+                return false
             }
+            if (failedStatus(text)) {
+                failure = "CLI could not connect to the Agent Manager MCP server"
+                log.warn("Agent Manager MCP CLI connection failed for $directory: $text")
+                synchronized(lock) { registered.remove(directory) }
+                return false
+            }
+            synchronized(lock) { if (handle === server) registered.add(directory) }
+            true
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             failure = err.message
             log.warn("Agent Manager MCP CLI registration failed for $directory", err)
@@ -279,18 +307,42 @@ class KiloAgentManagerMcpService internal constructor(
         }
     }
 
-    private suspend fun unregisterCli(directory: String) = withContext(Dispatchers.IO) {
-        val app = runCatching { app() }.getOrNull() ?: return@withContext
-        val http = app.http ?: return@withContext
+    private suspend fun unregisterCli(directory: String) {
+        val app = serviceApp() ?: return
+        val http = app.http ?: return
         val url = "http://127.0.0.1:${app.port}/mcp/${encode(CLI_SERVER_NAME)}/disconnect?directory=${encode(directory)}"
         val request = Request.Builder().url(url).header("Accept", "application/json").post(ByteArray(0).toRequestBody(null)).build()
         try {
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) log.warn("Agent Manager MCP CLI disconnect failed for $directory: HTTP ${response.code}")
+            val result = callCli(http, request) ?: return
+            if (result.first !in 200..299) {
+                log.warn("Agent Manager MCP CLI disconnect failed for $directory: HTTP ${result.first}")
             }
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             log.warn("Agent Manager MCP CLI disconnect failed for $directory", err)
         }
+    }
+
+    private suspend fun callCli(base: OkHttpClient, request: Request): Pair<Int, String>? = suspendCancellableCoroutine { cont ->
+        val client = base.newBuilder()
+            .callTimeout(CLI_HTTP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .connectTimeout(CLI_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(CLI_HTTP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .writeTimeout(CLI_HTTP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build()
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching { response.use { it.code to it.body.string() } }
+                if (cont.isActive) cont.resumeWith(result)
+            }
+        })
     }
 
     private fun failedStatus(body: String): Boolean = runCatching {
@@ -328,6 +380,8 @@ class KiloAgentManagerMcpService internal constructor(
         val LOG = KiloLog.create(KiloAgentManagerMcpService::class.java)
         const val CLI_SERVER_NAME = "kilo-jetbrains-agent-manager"
         const val CLI_REQUEST_TIMEOUT_MS = 300_000
+        const val CLI_HTTP_TIMEOUT_MS = 10_000L
+        const val CLI_CONNECT_TIMEOUT_MS = 5_000L
         const val TOOL_TIMEOUT_MS = 180_000L
         const val SUBSCRIBER_TIMEOUT_MS = 10_000L
         const val SUBSCRIBER_POLL_MS = 50L

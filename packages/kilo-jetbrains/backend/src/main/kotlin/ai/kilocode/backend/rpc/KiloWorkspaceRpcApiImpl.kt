@@ -124,6 +124,28 @@ class KiloWorkspaceRpcApiImpl internal constructor(
      * the flow falls back to PENDING again and re-subscribes to
      * the new workspace once Ready returns.
      */
+    override suspend fun resolveDirectory(projectId: ProjectId?, hint: String): String? {
+        val base = projectId?.findProjectOrNull()?.takeIf { !it.isDefault }?.basePath
+        if (hint.isBlank()) {
+            val root = base?.takeIf { it.isNotBlank() }
+                ?: ProjectManager.getInstance().openProjects.filter { !it.isDefault }.mapNotNull { it.basePath }.firstOrNull()
+            return root?.takeIf { Files.isDirectory(Path.of(it)) }
+        }
+        val clean = normalizeWorkspacePath(hint) ?: return null
+        val path = try {
+            val parsed = Path.of(clean)
+            if (parsed.isAbsolute) parsed else base?.let { Path.of(it).resolve(parsed).normalize() } ?: return null
+        } catch (e: InvalidPathException) {
+            return null
+        }
+        if (Files.isDirectory(path)) return path.toString()
+        val normalizedBase = base?.let(::normalizeWorkspacePath)
+        if (normalizedBase != null && clean == normalizedBase && Files.isDirectory(Path.of(normalizedBase))) {
+            return normalizedBase
+        }
+        return null
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun state(directory: String): Flow<KiloWorkspaceStateDto> =
         app.appState.flatMapLatest { state ->

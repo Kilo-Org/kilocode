@@ -296,8 +296,9 @@ class FakeAppRpcApi : KiloAppRpcApi {
 
     override suspend fun agentManagerMcpStatus(): AgentManagerMcpStatusDto {
         assertNotEdt("agentManagerMcpStatus")
+        val snapshot = mcpStatus
         mcpStatusGate?.await()
-        return mcpStatus
+        return snapshot
     }
 
     override suspend fun setAgentManagerMcp(enabled: Boolean): AgentManagerMcpStatusDto {

@@ -43,9 +43,10 @@ class AdvancedConfigurable(
             val value = app.indexWorktrees()
             withContext(edt) { panel.refreshIndexWorktrees(value) }
         }
+        val mcpFetch = panel.beginMcpFetch()
         cs.launch {
             val status = app.agentManagerMcpStatus()
-            withContext(edt) { panel.refreshMcp(status) }
+            withContext(edt) { panel.refreshMcp(status, mcpFetch) }
         }
         cs.launch {
             app.state.collect { state ->

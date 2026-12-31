@@ -4,6 +4,7 @@ import ai.kilocode.client.agentManager.AgentManagerLayout
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
 import ai.kilocode.client.app.KiloAgentBehaviorService
 import ai.kilocode.client.app.KiloAppService
+import ai.kilocode.client.app.KiloHostedService
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.plugin.KiloPluginSettings
@@ -13,8 +14,45 @@ import ai.kilocode.client.testing.FakeSessionRpcApi
 import ai.kilocode.client.testing.FakeWorkspaceRpcApi
 import ai.kilocode.client.testing.FakeWorktreeRpcApi
 import ai.kilocode.client.testing.TestCoroutines
+import ai.kilocode.client.testing.TestLog
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.client.testing.fakeRoot
+import ai.kilocode.rpc.KiloHostedRpcApi
+import ai.kilocode.rpc.dto.HostedAgentDto
+import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
+import ai.kilocode.rpc.dto.HostedFailureDto
+import ai.kilocode.rpc.dto.HostedIDs
+import ai.kilocode.rpc.dto.HostedMutationResultDto
+import ai.kilocode.rpc.dto.HostedProfileDefaultDto
+import ai.kilocode.rpc.dto.HostedProviderDto
+import ai.kilocode.rpc.dto.HostedPullRequestChecksDto
+import ai.kilocode.rpc.dto.HostedPullRequestConversationsDto
+import ai.kilocode.rpc.dto.HostedPullRequestMergeabilityDto
+import ai.kilocode.rpc.dto.HostedPullRequestReviewDto
+import ai.kilocode.rpc.dto.HostedPullRequestSummaryDto
+import ai.kilocode.rpc.dto.HostedStartSessionDto
+import ai.kilocode.rpc.dto.HostedSystemEventDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspaceDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
+import ai.kilocode.rpc.dto.HostedWorkspaceListDto
+import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
+import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
+import ai.kilocode.rpc.dto.HostedWorkspaceSessionDto
+import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
+import ai.kilocode.rpc.dto.HostedDeleteResultDto
+import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.AgentDto
 import ai.kilocode.rpc.dto.AgentsDto
 import ai.kilocode.rpc.dto.AgentManagerMcpToolNames
@@ -50,6 +88,8 @@ import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -64,6 +104,7 @@ import kotlin.test.assertTrue
 class McpHandlerTest : BasePlatformTestCase() {
     private lateinit var coroutines: TestCoroutines
     private lateinit var appRpc: FakeAppRpcApi
+    private lateinit var app: KiloAppService
     private lateinit var workspaceRpc: FakeWorkspaceRpcApi
     private lateinit var worktreeRpc: FakeWorktreeRpcApi
     private lateinit var behaviorRpc: FakeAgentBehaviorRpcApi
@@ -80,7 +121,7 @@ class McpHandlerTest : BasePlatformTestCase() {
         appRpc = FakeAppRpcApi().apply {
             models = ModelStateDto(variant = mapOf("kilo/gpt-5" to "high"))
         }
-        val app = KiloAppService(coroutines.scope, appRpc)
+        app = KiloAppService(coroutines.scope, appRpc)
         app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, config = ConfigDto())
         app.refreshModelFavoritesAsync()
         coroutines.drain()
@@ -98,6 +139,7 @@ class McpHandlerTest : BasePlatformTestCase() {
         edtWait { PropertiesComponent.getInstance(project).unsetValue("kilo.agentManager.layout") }
         KiloPluginSettings.unsetAgent()
         KiloPluginSettings.unsetFetchWorktreeBase()
+        KiloPluginSettings.unsetGithub()
     }
 
     override fun tearDown() {
@@ -105,6 +147,7 @@ class McpHandlerTest : BasePlatformTestCase() {
             coroutines.close()
             KiloPluginSettings.unsetAgent()
             KiloPluginSettings.unsetFetchWorktreeBase()
+            KiloPluginSettings.unsetGithub()
             edtWait { PropertiesComponent.getInstance(project).unsetValue("kilo.agentManager.layout") }
         } finally {
             super.tearDown()
@@ -262,10 +305,461 @@ class McpHandlerTest : BasePlatformTestCase() {
         assertEquals(listOf(base, featurePath), worktreeRpc.prFresh.single())
     }
 
-    private fun call(tool: String, args: String): String {
+    fun `test unknown directory hints are rejected instead of falling back to the project`() {
+        val missing = "/definitely/not/a/directory/kilo-mcp-test"
+        val error = runCatching { call(AgentManagerMcpToolNames.PR_STATUS, """{"target":"main"}""", directory = missing) }.exceptionOrNull()
+        assertNotNull(error)
+        assertContains(error?.message.orEmpty(), "does not exist")
+        assertTrue(worktreeRpc.prCalls.isEmpty())
+    }
+
+    fun `test worktree starting workflow and selection are validated before creating`() {
+        val main = WorktreeDto(id = base, name = "repo", branch = "main", path = base, main = true)
+        worktreeRpc.listed += main
+        worktreeRpc.branchesList += listOf("main")
+
+        val unknown = runCatching {
+            call(
+                AgentManagerMcpToolNames.WORKTREE_CREATE,
+                """{"mode":"new","branch":"fix","workflow":"does-not-exist"}""",
+            )
+        }.exceptionOrNull()
+        assertNotNull(unknown)
+        assertContains(unknown?.message.orEmpty(), "Unknown workflow")
+        val badModel = runCatching {
+            call(
+                AgentManagerMcpToolNames.WORKTREE_CREATE,
+                """{"mode":"new","branch":"fix","prompt":"Hello","model":"kilo/missing"}""",
+            )
+        }.exceptionOrNull()
+        assertNotNull(badModel)
+        assertContains(badModel?.message.orEmpty(), "Unknown model")
+        assertTrue(worktreeRpc.creates.isEmpty())
+        assertTrue(sessionRpc.creates == 0)
+    }
+
+    fun `test pr status gates github and keeps local targets ahead of cloud names`() {
+        val main = WorktreeDto(id = base, name = "repo", branch = "main", path = base, main = true)
+        val feature = WorktreeDto(id = "/worktrees/feature-x", name = "feature-x", branch = "feature/x", path = "/worktrees/feature-x")
+        worktreeRpc.listed += listOf(main, feature)
+        worktreeRpc.prResult = WorktreePrListDto(
+            GhAvailability.OK,
+            listOf(
+                WorktreePrDto(
+                    path = feature.path,
+                    number = 5,
+                    state = GhState.OPEN,
+                    url = "https://github.com/Kilo-Org/kilocode/pull/5",
+                    title = "Local",
+                    review = GhReview.APPROVED,
+                    checks = GhChecksDto(GhChecks.PASSED, total = 1, passed = 1),
+                    comments = GhCommentsDto(),
+                    merge = GhMerge.CLEAN,
+                ),
+            ),
+        )
+        KiloPluginSettings.setGithub(false)
+        val off = call(AgentManagerMcpToolNames.PR_STATUS, """{"target":"main","refresh":true,"includeCloud":false}""")
+        assertContains(off, "\"kind\":\"worktree\"")
+        assertTrue(worktreeRpc.prCalls.isEmpty())
+        assertEquals(base to false, worktreeRpc.branchCalls.single())
+
+        KiloPluginSettings.setGithub(true)
+        val hostedRpc = FakeHostedRpc().apply {
+            workspaceList = listOf(cloudWorkspace(branch = "feature/x", name = "feature/x"))
+        }
+        setupCloud(hostedRpc)
+        val local = call(
+            AgentManagerMcpToolNames.PR_STATUS,
+            """{"target":"feature/x","refresh":true,"includeCloud":true}""",
+        )
+        val body = json.parseToJsonElement(local).jsonObject
+        assertEquals("worktree", body["target"]!!.jsonObject["kind"]!!.jsonPrimitive.content)
+        assertEquals(5, body["target"]!!.jsonObject["pr"]!!.jsonObject["number"]!!.jsonPrimitive.content.toInt())
+        assertEquals(1, worktreeRpc.prCalls.size)
+        val beforeCloudOff = hostedRpc.prCalls.size
+        call(AgentManagerMcpToolNames.PR_STATUS, """{"target":"feature/x","refresh":true,"includeCloud":false}""")
+        assertEquals(beforeCloudOff, hostedRpc.prCalls.size)
+        assertEquals(2, worktreeRpc.prCalls.size)
+    }
+
+    fun `test pr status returns hosted cloud PR evidence like the UI`() {
+        val hostedRpc = FakeHostedRpc().apply {
+            workspaceList = listOf(cloudWorkspace())
+            prResult = { ref -> HostedWorkspacePullRequestDto(ref, "ready", hostedSummary()) }
+        }
+        setupCloud(hostedRpc)
+        val key = cloudWorkspace().ref.key
+        val output = call(
+            AgentManagerMcpToolNames.PR_STATUS,
+            """{"target":"$key","refresh":false,"includeWorktrees":false}""",
+        )
+        val body = json.parseToJsonElement(output).jsonObject
+        val target = body["target"]!!.jsonObject
+        assertEquals("cloud", target["kind"]!!.jsonPrimitive.content)
+        val pr = target["pr"]!!.jsonObject
+        assertEquals(7, pr["number"]!!.jsonPrimitive.content.toInt())
+        assertEquals("OPEN", pr["state"]!!.jsonPrimitive.content)
+        assertEquals("APPROVED", pr["review"]!!.jsonPrimitive.content)
+        assertEquals("PASSED", pr["checks"]!!.jsonObject["state"]!!.jsonPrimitive.content)
+        assertEquals(1, pr["comments"]!!.jsonObject["unresolved"]!!.jsonPrimitive.content.toInt())
+        assertEquals("CLEAN", pr["merge"]!!.jsonPrimitive.content)
+        assertTrue(hostedRpc.prCalls.any { it.key == key })
+    }
+
+    fun `test cloud create validates and sends all dialog settings`() {
+        val hostedRpc = FakeHostedRpc()
+        val hosted = setupCloud(hostedRpc)
+        val profile = HostedWorkspaceProfileDto("prof-1", "Org profile", isOrganizationDefault = true)
+        hostedRpc.profiles = HostedWorkspaceProfileListDto(
+            items = listOf(profile),
+            organizationDefaultProfileID = profile.id,
+            effectiveDefaultProfileID = profile.id,
+        )
+        hostedRpc.environmentHandler = { request ->
+            when (request.page) {
+                null -> HostedWorkspaceEnvironmentPageDto(
+                    environments = listOf(env("env-1", "Build", 4)),
+                    nextPage = 2,
+                )
+                else -> HostedWorkspaceEnvironmentPageDto(
+                    environments = listOf(env("env-2", "Preview", 7)),
+                )
+            }
+        }
+        hostedRpc.workspaceList = listOf(cloudWorkspace())
+        hostedRpc.createResult = { request ->
+            val workspace = cloudWorkspace(branch = request.repository.branch ?: "main")
+            HostedMutationResultDto(
+                workspace = workspace,
+                session = HostedWorkspaceSessionDto(
+                    HostedIDs.session(workspace.ref.providerID, workspace.ref.workspaceID, "ses_1"),
+                    "ses_1",
+                    title = "Root",
+                ),
+            )
+        }
+        worktreeRpc.currentBranch = "feature/cloud"
+        val layout = edtWait { AgentManagerLayout(PropertiesComponent.getInstance(project)).create("Cloud") }
+        hosted.refresh(base)
+        coroutines.drain()
+
+        val output = call(
+            AgentManagerMcpToolNames.CLOUD_CREATE,
+            """{"environment":"Preview","section":"Cloud","prompt":"Start cloud task","model":"kilo/gpt-5","variant":"high"}""",
+        )
+        val body = json.parseToJsonElement(output).jsonObject
+        assertEquals(layout.key, body["section"]!!.jsonPrimitive.content)
+        assertEquals("prompt", body["starting"]!!.jsonObject["kind"]!!.jsonPrimitive.content)
+        assertEquals("Start cloud task", body["starting"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        val request = hostedRpc.creates.single()
+        assertEquals("Start cloud task", request.prompt)
+        assertEquals("feature/cloud", request.repository.branch)
+        assertEquals("kilo/gpt-5", request.agent.model)
+        assertEquals("high", request.agent.variant)
+        assertEquals("prof-1", request.profileID)
+        assertEquals("org_1", request.organizationID)
+        assertEquals("dev@example.com", request.account)
+        assertFalse(request.personal)
+        assertEquals("env-2", request.environment?.id)
+        assertEquals(7L, request.environment?.configurationRevision)
+        assertTrue(Regex("msg_[0-9a-f]{12}[0-9A-Za-z]{14}").matches(request.messageID))
+        assertEquals(listOf(null, 2), hostedRpc.environmentRequests.map { it.page })
+        val wsKey = cloudWorkspace().ref.key
+        assertEquals(layout.key, edtWait { AgentManagerLayout(PropertiesComponent.getInstance(project)).parent(wsKey) })
+    }
+
+    fun `test cloud options paginates and deduplicates catalogs`() {
+        val hostedRpc = FakeHostedRpc()
+        setupCloud(hostedRpc)
+        val profile = HostedWorkspaceProfileDto("prof-1", "Org profile", isOrganizationDefault = true)
+        hostedRpc.profiles = HostedWorkspaceProfileListDto(
+            items = listOf(profile),
+            organizationDefaultProfileID = profile.id,
+            effectiveDefaultProfileID = profile.id,
+        )
+        hostedRpc.environmentHandler = { request ->
+            when (request.page) {
+                null -> HostedWorkspaceEnvironmentPageDto(listOf(env("env-1", "Build", 4)), nextPage = 2)
+                else -> HostedWorkspaceEnvironmentPageDto(listOf(env("env-2", "Preview", 7)))
+            }
+        }
+        hostedRpc.repositoryHandler = { request ->
+            when (request.page) {
+                null -> HostedWorkspaceRepositoryPageDto(
+                    repositories = listOf(
+                        HostedWorkspaceRepositoryDto(1, "Kilo-Org/kilocode", false),
+                        HostedWorkspaceRepositoryDto(2, "Kilo-Org/extra", false),
+                    ),
+                    integrationID = "int-1",
+                    nextPage = 2,
+                )
+                else -> HostedWorkspaceRepositoryPageDto(
+                    repositories = listOf(
+                        HostedWorkspaceRepositoryDto(2, "Kilo-Org/extra", false),
+                        HostedWorkspaceRepositoryDto(3, "Kilo-Org/second", false),
+                    ),
+                    integrationID = "int-1",
+                )
+            }
+        }
+        worktreeRpc.currentBranch = "feature/options"
+        val output = call(AgentManagerMcpToolNames.CLOUD_OPTIONS, """{"directory":"$base"}""")
+        val body = json.parseToJsonElement(output).jsonObject
+        assertEquals("feature/options", body["branch"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf("Build", "Preview"),
+            body["environments"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content },
+        )
+        assertEquals(
+            listOf("Kilo-Org/extra", "Kilo-Org/second"),
+            body["additionalRepositories"]!!.jsonArray.map { it.jsonObject["fullName"]!!.jsonPrimitive.content },
+        )
+        assertEquals("int-1", body["integrationID"]!!.jsonPrimitive.content)
+        assertEquals(listOf(null, 2), hostedRpc.environmentRequests.map { it.page })
+        assertEquals(listOf(null, 2), hostedRpc.repositoryRequests.map { it.page })
+        assertEquals(listOf(null, "int-1"), hostedRpc.repositoryRequests.map { it.integrationID })
+    }
+
+    fun `test cloud catalog failures and invalid pagination are rejected before creating`() {
+        val hostedRpc = FakeHostedRpc()
+        setupCloud(hostedRpc)
+        hostedRpc.profiles = HostedWorkspaceProfileListDto(
+            items = listOf(HostedWorkspaceProfileDto("prof-1", "Org profile", isOrganizationDefault = true)),
+            organizationDefaultProfileID = "prof-1",
+            effectiveDefaultProfileID = "prof-1",
+        )
+        hostedRpc.environmentHandler = { request ->
+            if (request.page == null) HostedWorkspaceEnvironmentPageDto(listOf(env("env-1", "Build", 4)), nextPage = 1)
+            else HostedWorkspaceEnvironmentPageDto()
+        }
+        val envError = runCatching {
+            call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"environment":"Build"}""")
+        }.exceptionOrNull()
+        assertNotNull(envError)
+        assertContains(envError?.message.orEmpty(), "invalid page")
+        assertTrue(hostedRpc.creates.isEmpty())
+
+        hostedRpc.environmentHandler = { HostedWorkspaceEnvironmentPageDto(failure = HostedFailureDto("denied", "No environments")) }
+        val envFailure = runCatching {
+            call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"environment":"Build"}""")
+        }.exceptionOrNull()
+        assertNotNull(envFailure)
+        assertContains(envFailure?.message.orEmpty(), "No environments")
+        assertTrue(hostedRpc.creates.isEmpty())
+
+        hostedRpc.repositoryHandler = { HostedWorkspaceRepositoryPageDto(integrationID = null) }
+        val repoFailure = runCatching {
+            call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"additionalRepositories":["Kilo-Org/extra"]}""")
+        }.exceptionOrNull()
+        assertNotNull(repoFailure)
+        assertContains(repoFailure?.message.orEmpty(), "unavailable")
+        assertTrue(hostedRpc.creates.isEmpty())
+    }
+
+    fun `test cloud additional repositories and override are validated before creating`() {
+        val hostedRpc = FakeHostedRpc()
+        setupCloud(hostedRpc)
+        hostedRpc.profiles = HostedWorkspaceProfileListDto(
+            items = listOf(HostedWorkspaceProfileDto("prof-1", "Org profile", isOrganizationDefault = true)),
+            organizationDefaultProfileID = "prof-1",
+            effectiveDefaultProfileID = "prof-1",
+        )
+        val repos = listOf(
+            HostedWorkspaceRepositoryDto(1, "Kilo-Org/kilocode", false),
+            HostedWorkspaceRepositoryDto(2, "Kilo-Org/extra", false),
+            HostedWorkspaceRepositoryDto(3, "Kilo-Org/two", false),
+            HostedWorkspaceRepositoryDto(4, "Kilo-Org/three", false),
+            HostedWorkspaceRepositoryDto(5, "Kilo-Org/four", false),
+            HostedWorkspaceRepositoryDto(6, "Kilo-Org/five", false),
+            HostedWorkspaceRepositoryDto(7, "Kilo-Org/six", false),
+        )
+        hostedRpc.repositoryHandler = { HostedWorkspaceRepositoryPageDto(repos, integrationID = "int-1") }
+        hostedRpc.createResult = {
+            HostedMutationResultDto(workspace = cloudWorkspace(), session = HostedWorkspaceSessionDto(HostedIDs.session("cloud", "ws_1", "ses_1"), "ses_1"))
+        }
+        val created = call(
+            AgentManagerMcpToolNames.CLOUD_CREATE,
+            """{"additionalRepositories":["Kilo-Org/extra","Kilo-Org/extra"]}""",
+        )
+        assertContains(created, "hosted:cloud:ws_1")
+        assertEquals(listOf(2L), hostedRpc.creates.single().additionalRepositoryIDs)
+        assertEquals("int-1", hostedRpc.creates.single().integrationID)
+
+        val primary = runCatching {
+            call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"additionalRepositories":["Kilo-Org/kilocode"]}""")
+        }.exceptionOrNull()
+        assertNotNull(primary)
+        assertContains(primary?.message.orEmpty(), "primary repository")
+
+        val tooMany = runCatching {
+            call(
+                AgentManagerMcpToolNames.CLOUD_CREATE,
+                """{"additionalRepositories":["Kilo-Org/extra","Kilo-Org/two","Kilo-Org/three","Kilo-Org/four","Kilo-Org/five","Kilo-Org/six"]}""",
+            )
+        }.exceptionOrNull()
+        assertNotNull(tooMany)
+        assertContains(tooMany?.message.orEmpty(), "At most 5")
+
+        val override = runCatching {
+            call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"repository":"Kilo-Org/other"}""")
+        }.exceptionOrNull()
+        assertNotNull(override)
+        assertContains(override?.message.orEmpty(), "repository must match")
+
+        val badWorkflow = runCatching {
+            call(AgentManagerMcpToolNames.CLOUD_CREATE, """{"workflow":"does-not-exist"}""")
+        }.exceptionOrNull()
+        assertNotNull(badWorkflow)
+        assertContains(badWorkflow?.message.orEmpty(), "Unknown workflow")
+        assertEquals(1, hostedRpc.creates.size)
+    }
+
+    fun `test hosted workflow run resolves models from the project directory`() {
+        val hostedRpc = FakeHostedRpc()
+        setupCloud(hostedRpc)
+        val id = HostedIDs.session("cloud", "ws_1", "ses_1")
+        val output = call(
+            AgentManagerMcpToolNames.WORKFLOW_RUN,
+            """{"session_id":"$id","workflow":"pr-address-reviews","model":"kilo/gpt-5"}""",
+        )
+        assertContains(output, "\"workflow\":\"pr-address-reviews\"")
+        val command = sessionRpc.commands.single()
+        assertEquals(id, command.id)
+        assertEquals(base, workspaceRpc.modelsDirs.last())
+        assertEquals("kilo", command.prompt.providerID)
+        assertEquals("gpt-5", command.prompt.modelID)
+        assertTrue(command.prompt.variant == null)
+        assertTrue(command.prompt.messageID!!.matches(Regex("msg_[0-9a-f]{12}[0-9A-Za-z]{14}")))
+    }
+
+    private fun setupCloud(rpc: FakeHostedRpc): KiloHostedService {
+        app._state.value = app._state.value.copy(
+            profile = ProfileDto(email = "dev@example.com", currentOrgId = "org_1"),
+        )
+        val hosted = KiloHostedService(
+            coroutines.scope,
+            rpc,
+            app,
+            gate = { true },
+            log = TestLog(),
+            repo = { "https://github.com/Kilo-Org/kilocode" },
+        )
+        project.replaceService(KiloHostedService::class.java, hosted, testRootDisposable)
+        hosted.refresh(base)
+        coroutines.drain()
+        return hosted
+    }
+
+    private fun cloudWorkspace(branch: String = "mcp-cloud", name: String = "Cloud workspace") =
+        HostedWorkspaceDto(
+            ref = HostedWorkspaceRefDto("cloud", "ws_1"),
+            name = name,
+            repositoryUrl = "https://github.com/Kilo-Org/kilocode",
+            branch = branch,
+            profileID = "prof-1",
+        )
+
+    private fun env(id: String, name: String, revision: Long) = HostedWorkspaceEnvironmentDto(id, name, null, revision)
+
+    private fun hostedSummary() = HostedPullRequestSummaryDto(
+        url = "https://github.com/Kilo-Org/kilocode/pull/7",
+        number = 7,
+        state = "open",
+        title = "Cloud PR",
+        headSha = "abc",
+        lastSyncedAt = "2026-01-01T00:00:00Z",
+        review = HostedPullRequestReviewDto("approved", available = true, pending = false),
+        checks = HostedPullRequestChecksDto(total = 2, passed = 2, failed = 0, pending = 0, skipped = 0, unknown = 0, complete = true, available = true),
+        conversations = HostedPullRequestConversationsDto(unresolved = 1, complete = true),
+        mergeability = HostedPullRequestMergeabilityDto(mergeable = true, state = "clean", complete = true),
+        partial = false,
+        unavailable = emptyList(),
+    )
+
+    private inner class FakeHostedRpc : KiloHostedRpcApi {
+        var profiles = HostedWorkspaceProfileListDto()
+        val profileRequests = mutableListOf<String?>()
+        var environmentHandler: (HostedWorkspaceEnvironmentRequestDto) -> HostedWorkspaceEnvironmentPageDto = {
+            HostedWorkspaceEnvironmentPageDto()
+        }
+        var repositoryHandler: (HostedWorkspaceRepositoryRequestDto) -> HostedWorkspaceRepositoryPageDto = {
+            HostedWorkspaceRepositoryPageDto()
+        }
+        val environmentRequests = mutableListOf<HostedWorkspaceEnvironmentRequestDto>()
+        val repositoryRequests = mutableListOf<HostedWorkspaceRepositoryRequestDto>()
+        val creates = mutableListOf<HostedCreateWorkspaceDto>()
+        val prCalls = mutableListOf<HostedWorkspaceRefDto>()
+        val refreshPrCalls = mutableListOf<HostedWorkspaceRefDto>()
+        var workspaceList: List<HostedWorkspaceDto> = emptyList()
+        var createResult: (HostedCreateWorkspaceDto) -> HostedMutationResultDto = { HostedMutationResultDto() }
+        var prResult: (HostedWorkspaceRefDto) -> HostedWorkspacePullRequestDto = {
+            HostedWorkspacePullRequestDto(it, "no_pr", null)
+        }
+
+        override suspend fun providers(): List<HostedProviderDto> = emptyList()
+        override suspend fun workspaces(repositoryUrl: String?, cursor: String?, organizationID: String?) =
+            HostedWorkspaceListDto(workspaceList)
+        override suspend fun workspace(ref: HostedWorkspaceRefDto, sessionCursor: String?, organizationID: String?) =
+            workspaceList.firstOrNull { it.ref == ref } ?: HostedWorkspaceDto(ref = ref)
+        override suspend fun workspaceStatus(ref: HostedWorkspaceRefDto, organizationID: String?) =
+            HostedWorkspaceStatusDto(ref, "active", "active", "sandbox_ready", 0.0)
+        override suspend fun workspacePullRequest(ref: HostedWorkspaceRefDto, organizationID: String?): HostedWorkspacePullRequestDto {
+            prCalls += ref
+            return prResult(ref)
+        }
+        override suspend fun refreshWorkspacePullRequest(ref: HostedWorkspaceRefDto, organizationID: String?): HostedWorkspacePullRequestDto {
+            refreshPrCalls += ref
+            return prResult(ref)
+        }
+        override suspend fun workspaceChanges(ref: HostedWorkspaceRefDto, organizationID: String?): HostedWorkspaceChangesDto =
+            error("unused")
+        override suspend fun refreshWorkspaceChanges(ref: HostedWorkspaceRefDto, organizationID: String?): HostedWorkspaceChangesRefreshDto =
+            error("unused")
+        override suspend fun workspaceChangeFile(
+            ref: HostedWorkspaceRefDto,
+            path: String,
+            scope: String?,
+            expectedRevision: Long,
+            organizationID: String?,
+        ): HostedWorkspaceChangeFileResultDto = error("unused")
+        override suspend fun workspacePullRequestDiff(ref: HostedWorkspaceRefDto, organizationID: String?): HostedWorkspacePullRequestDiffDto =
+            error("unused")
+        override suspend fun workspacePullRequestDiffFile(
+            ref: HostedWorkspaceRefDto,
+            path: String,
+            expectedHeadSha: String,
+            organizationID: String?,
+        ): HostedWorkspacePullRequestDiffFileResultDto = error("unused")
+        override suspend fun workspaceProfiles(organizationID: String?): HostedWorkspaceProfileListDto {
+            profileRequests += organizationID
+            return profiles
+        }
+        override suspend fun workspaceRepositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto {
+            repositoryRequests += request
+            return repositoryHandler(request)
+        }
+        override suspend fun workspaceEnvironments(request: HostedWorkspaceEnvironmentRequestDto): HostedWorkspaceEnvironmentPageDto {
+            environmentRequests += request
+            return environmentHandler(request)
+        }
+        override suspend fun setPersonalDefaultProfile(profileID: String): HostedProfileDefaultDto = HostedProfileDefaultDto(success = true)
+        override suspend fun createWorkspace(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
+            creates += request
+            return createResult(request)
+        }
+        override suspend fun startWorkspaceSession(ref: HostedWorkspaceRefDto, request: HostedStartSessionDto): HostedMutationResultDto =
+            HostedMutationResultDto()
+        override suspend fun deleteWorkspace(ref: HostedWorkspaceRefDto, organizationID: String?): HostedDeleteResultDto =
+            HostedDeleteResultDto(ref, success = true)
+        override suspend fun systemEvents(ref: HostedWorkspaceRefDto, sessionID: String, organizationID: String?): Flow<HostedSystemEventDto> =
+            emptyFlow()
+    }
+
+    private fun call(tool: String, args: String, directory: String = base): String {
         val result = kotlinx.coroutines.CompletableDeferred<Result<String>>()
         coroutines.scope.launch {
-            result.complete(runCatching { handler.handle(tool, args, base) })
+            result.complete(runCatching { handler.handle(tool, args, directory) })
         }
         assertTrue("handler timed out", coroutines.pumpUntil { result.isCompleted })
         return result.getCompleted().getOrThrow()

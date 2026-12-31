@@ -4,9 +4,9 @@ import ai.kilocode.client.agentManager.AgentManagerLayout
 import ai.kilocode.client.agentManager.AgentManagerPanelRegistry
 import ai.kilocode.client.agentManager.hosted.HostedManagementService
 import ai.kilocode.client.app.HostedScope
+import ai.kilocode.client.agentManager.hosted.hostedMessageID
 import ai.kilocode.client.agentManager.hosted.hostedPullRequest
 import ai.kilocode.client.agentManager.hosted.hostedRepository
-import ai.kilocode.client.agentManager.hosted.hostedRepositoryName
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
 import ai.kilocode.client.app.KiloAgentBehaviorService
 import ai.kilocode.client.app.KiloAppService
@@ -31,16 +31,19 @@ import ai.kilocode.rpc.dto.GhAvailability
 import ai.kilocode.rpc.dto.GhChecksDto
 import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
+import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedIDs
 import ai.kilocode.rpc.dto.HostedMutationResultDto
 import ai.kilocode.rpc.dto.HostedPullRequestSummaryDto
 import ai.kilocode.rpc.dto.HostedRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentDto
 import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentSelectionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceSessionDto
@@ -53,11 +56,14 @@ import ai.kilocode.rpc.dto.SessionDto
 import ai.kilocode.rpc.dto.WorktreeDirtyDto
 import ai.kilocode.rpc.dto.WorktreeDto
 import ai.kilocode.rpc.dto.WorktreePrDto
+import ai.kilocode.rpc.dto.WorktreePrListDto
 import ai.kilocode.rpc.dto.WorktreeStatsDto
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
+import com.intellij.platform.project.projectIdOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -74,7 +80,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 
@@ -99,9 +104,11 @@ internal class KiloAgentManagerMcpHandler {
         val mode = args.string("mode")?.lowercase() ?: "new"
         val worktrees = service<KiloWorktreeService>()
         val sections = sections(project)
-        val workspace = service<KiloWorkspaceService>()
         val requestedSection = args.string("section")
         val sectionKey = resolveSection(sections, requestedSection)
+        val action = startingAction(args, defaultDirectory = dir)
+        if (action is StartingAction.Workflow) validateWorkflow(action, dir)
+        val picked = action?.let { pick(dir, args, hosted = false) }
         val created = when (mode) {
             "new" -> {
                 val list = worktrees.list(dir)
@@ -126,11 +133,10 @@ internal class KiloAgentManagerMcpHandler {
         }
         created.error?.let { throw IllegalStateException(it) }
         val wt = created.worktree ?: throw IllegalStateException("Worktree creation returned no worktree")
-        val session = project.service<KiloSessionService>().create(wt.path)
-        val action = startingAction(args, defaultDirectory = wt.path)
-        val prompt = if (action == null) null else runStartingAction(project, wt.path, session, action, args, hosted = false)
         placeRow(project, wt.id, sectionKey)
         refreshPanel(project)
+        val session = project.service<KiloSessionService>().create(wt.path)
+        val prompt = if (action == null || picked == null) null else sendStartingAction(project, wt.path, session, action, picked, hosted = false)
         return buildJsonObject {
             put("worktree", worktreeJson(wt))
             put("session", sessionJson(session))
@@ -151,15 +157,29 @@ internal class KiloAgentManagerMcpHandler {
         val sections = sections(project)
         val requestedSection = args.string("section")
         val sectionKey = resolveSection(sections, requestedSection)
-        val remote = args.string("repository")
-            ?: hosted.state.value.repositoryUrl
-            ?: resolveGitRemoteUrl(dir)
-            ?: throw IllegalStateException("Could not resolve the repository origin; pass repository (owner/repo or URL).")
-        val branch = args.string("branch")
+        val projectRemote = hosted.state.value.repositoryUrl ?: resolveGitRemoteUrl(dir)
+        val override = args.string("repository")
+        val remote = if (override != null) {
+            val wanted = hostedRepository(override, null)
+            val active = projectRemote?.let { hostedRepository(it, null) }
+                ?: throw IllegalArgumentException(
+                    "repository override is not supported when the active project has no git origin; remove repository or open the matching repository.",
+                )
+            if (wanted.type != active.type || !wanted.repo.equals(active.repo, ignoreCase = true)) {
+                throw IllegalArgumentException(
+                    "repository must match the active project repository${active.repo?.let { " '$it'" }.orEmpty()}; open that repository to create its cloud workspace.",
+                )
+            }
+            projectRemote
+        } else {
+            projectRemote ?: throw IllegalStateException("Could not resolve the repository origin; open a repository with a GitHub origin.")
+        }
+        val branch = args.string("branch") ?: currentBranch(dir)
+        val action = startingAction(args, defaultDirectory = dir)
+        if (action is StartingAction.Workflow) validateWorkflow(action, dir)
+        val workflow = action as? StartingAction.Workflow
+        val promptText = if (workflow != null) "" else (action as? StartingAction.Prompt)?.text.orEmpty()
         val picked = pick(dir, args, hosted = true)
-        val starting = startingAction(args, defaultDirectory = dir)
-        val workflow = starting as? StartingAction.Workflow
-        val blankPrompt = workflow != null
         val profiles = hosted.profiles()
         val profileError = profiles.error
         if (profileError != null) throw IllegalStateException(profileError.message)
@@ -178,33 +198,37 @@ internal class KiloAgentManagerMcpHandler {
         var integrationID: String? = null
         if (envArg != null) {
             if (primaryRepo.isNullOrBlank()) throw IllegalStateException("Environments require a GitHub primary repository")
-            val page = hosted.environments(HostedWorkspaceEnvironmentRequestDto(scope.account, org, primaryRepo))
-            page.failure?.let { throw IllegalStateException(it.message) }
-            val env = page.environments.firstOrNull { it.id == envArg || it.name.equals(envArg, ignoreCase = true) }
+            val catalog = environments(hosted, HostedWorkspaceEnvironmentRequestDto(scope.account, org, primaryRepo))
+            catalog.failure?.let { throw IllegalStateException(it.message.ifBlank { it.code }) }
+            val env = catalog.items.firstOrNull { it.id == envArg || it.name.equals(envArg, ignoreCase = true) }
                 ?: throw IllegalArgumentException(
                     "Unknown environment '$envArg'. Available environments: " +
-                        page.environments.joinToString { "${it.name} (${it.id})" }.ifEmpty { "none" },
+                        catalog.items.joinToString { "${it.name} (${it.id})" }.ifEmpty { "none" },
                 )
             environment = HostedWorkspaceEnvironmentSelectionDto(env.id, env.configurationRevision)
         }
         if (repoArgs.isNotEmpty()) {
             if (org == null) throw IllegalStateException("Additional repositories require an organization scope")
             if (primaryRepo.isNullOrBlank()) throw IllegalStateException("Additional repositories require a GitHub primary repository")
-            val page = hosted.repositories(HostedWorkspaceRepositoryRequestDto(scope.account, org, primaryRepo))
-            page.failure?.let { throw IllegalStateException(it.message) }
-            val all = collectRepositories(hosted, scope, org, primaryRepo, page)
-            integrationID = all.second
+            val catalog = repositories(hosted, HostedWorkspaceRepositoryRequestDto(scope.account, org, primaryRepo))
+            catalog.failure?.let { throw IllegalStateException(it.message.ifBlank { it.code }) }
+            integrationID = catalog.integrationID
             val matched = repoArgs.map { value ->
-                all.first.firstOrNull { it.id.toString() == value || it.fullName.equals(value, ignoreCase = true) }
+                val lower = value.lowercase()
+                if (lower == primaryRepo.lowercase()) {
+                    throw IllegalArgumentException("The primary repository cannot be selected as an additional repository")
+                }
+                catalog.items.firstOrNull { it.id.toString() == value || it.fullName.equals(value, ignoreCase = true) }
                     ?: throw IllegalArgumentException(
                         "Unknown additional repository '$value'. Available repositories: " +
-                            all.first.joinToString { it.fullName }.ifEmpty { "none" },
+                            catalog.items.joinToString { it.fullName }.ifEmpty { "none" },
                     )
+            }.distinctBy { it.id }
+            if (matched.size > MAX_ADDITIONAL_REPOSITORIES) {
+                throw IllegalArgumentException("At most $MAX_ADDITIONAL_REPOSITORIES additional repositories can be selected")
             }
             additionalIds = matched.map { it.id }
         }
-        val promptText = if (blankPrompt) "" else (starting as? StartingAction.Prompt)?.text.orEmpty()
-        val message = hostedMessageID()
         val request = HostedCreateWorkspaceDto(
             organizationID = org,
             repository = hostedRepository(remote, branch),
@@ -212,7 +236,7 @@ internal class KiloAgentManagerMcpHandler {
             prompt = promptText,
             agent = HostedAgentDto(picked.agent, "${picked.provider}/${picked.model}", picked.variant),
             operationKey = UUID.randomUUID().toString(),
-            messageID = message,
+            messageID = hostedMessageID(),
             additionalRepositoryIDs = additionalIds,
             integrationID = integrationID,
             environment = environment,
@@ -235,9 +259,9 @@ internal class KiloAgentManagerMcpHandler {
         var promptResult: JsonObject? = null
         if (workflow != null) {
             val session = createdSession ?: throw IllegalStateException("Cloud workspace creation returned no session for the starting workflow")
-            promptResult = runHostedWorkflow(project, dir, ref, session, workflow, args, picked)
-        } else if (starting != null) {
-            promptResult = actionJson(starting, picked)
+            promptResult = runHostedWorkflow(project, ref, session, workflow, picked)
+        } else if (action != null) {
+            promptResult = actionJson(action, picked)
         }
         return buildJsonObject {
             put("workspace", workspaceJson(workspace))
@@ -255,20 +279,15 @@ internal class KiloAgentManagerMcpHandler {
         val scope = state.hostedScope()
         val hostedState = hosted.state.value
         val remote = hostedState.repositoryUrl ?: resolveGitRemoteUrl(dir)
-        val branch = service<KiloWorktreeService>().list(dir).let { list ->
-            list.worktrees.firstOrNull { it.main }?.branch ?: service<KiloWorktreeService>().listBranches(dir).current
-        }
-        val profileList = if (scope != null) try { hosted.profiles() } catch (e: Exception) { null } else null
+        val branch = currentBranch(dir)
+        val profileList = if (scope != null) attempt { hosted.profiles() }.getOrNull() else null
         val primaryRepo = remote?.let { hostedRepository(it, null).repo }
         val envs = if (scope != null && !primaryRepo.isNullOrBlank()) {
-            try { hosted.environments(HostedWorkspaceEnvironmentRequestDto(scope.account, scope.organizationID, primaryRepo)) } catch (e: Exception) { null }
+            attempt { environments(hosted, HostedWorkspaceEnvironmentRequestDto(scope.account, scope.organizationID, primaryRepo)) }.getOrNull()
         } else null
         val repos = if (scope != null && scope.organizationID != null && !primaryRepo.isNullOrBlank()) {
-            try {
-                val org = scope.organizationID
-                val first = hosted.repositories(HostedWorkspaceRepositoryRequestDto(scope.account, org, primaryRepo))
-                collectRepositories(hosted, scope, org, primaryRepo, first)
-            } catch (e: Exception) { null }
+            val org = scope.organizationID
+            attempt { repositories(hosted, HostedWorkspaceRepositoryRequestDto(scope.account, org, primaryRepo)) }.getOrNull()
         } else null
         return buildJsonObject {
             put("repositoryUrl", remote)
@@ -296,15 +315,15 @@ internal class KiloAgentManagerMcpHandler {
                 }
                 put("defaultProfileID", defaultProfileID(profileList.items, scope, profileList))
             }
-            envs?.let { page ->
-                page.failure?.let { failure ->
+            envs?.let { catalog ->
+                catalog.failure?.let { failure ->
                     putJsonObject("environmentsError") {
                         put("code", failure.code)
                         put("message", failure.message)
                     }
                 }
                 putJsonArray("environments") {
-                    for (env in page.environments) {
+                    for (env in catalog.items) {
                         add(
                             buildJsonObject {
                                 put("id", env.id)
@@ -316,9 +335,15 @@ internal class KiloAgentManagerMcpHandler {
                     }
                 }
             }
-            repos?.let { pair ->
+            repos?.let { catalog ->
+                catalog.failure?.let { failure ->
+                    putJsonObject("repositoriesError") {
+                        put("code", failure.code)
+                        put("message", failure.message)
+                    }
+                }
                 putJsonArray("additionalRepositories") {
-                    for (repo in pair.first) {
+                    for (repo in catalog.items) {
                         add(
                             buildJsonObject {
                                 put("id", repo.id)
@@ -328,7 +353,7 @@ internal class KiloAgentManagerMcpHandler {
                         )
                     }
                 }
-                put("integrationID", pair.second)
+                put("integrationID", catalog.integrationID)
             }
         }.toString()
     }
@@ -337,6 +362,7 @@ internal class KiloAgentManagerMcpHandler {
         val refresh = args.bool("refresh") ?: false
         val includeWorktrees = args.bool("includeWorktrees") ?: true
         val includeCloud = args.bool("includeCloud") ?: true
+        val github = KiloPluginSettings.getGithub()
         val targetArg = args.string("target")
         val worktrees = service<KiloWorktreeService>()
         val hosted = project.service<KiloHostedService>()
@@ -345,25 +371,37 @@ internal class KiloAgentManagerMcpHandler {
         val stats = worktrees.stats(dir)
         val dirty = worktrees.dirty(dir)
         val paths = list.worktrees.map { it.path }
-        val prs = if (includeWorktrees || targetArg != null) {
-            worktrees.prStatus(
+        val localTarget = targetArg?.let { target ->
+            val normalized = normalizePath(target)
+            list.worktrees.firstOrNull { normalizePath(it.path) == normalized || it.branch == target }
+        }
+        val prs = when {
+            !github -> WorktreePrListDto(GhAvailability.OK, emptyList())
+            includeWorktrees || localTarget != null -> worktrees.prStatus(
                 directory = dir,
                 maxAge = if (refresh) 0L else null,
                 fresh = if (refresh) paths else emptyList(),
                 excluded = emptyList(),
             )
-        } else null
+            else -> null
+        }
         val prByPath = prs?.items?.associateBy { normalizePath(it.path) }.orEmpty()
         val statsByPath = stats.items.associateBy { normalizePath(it.path) }
         val dirtyByPath = dirty.items.associateBy { normalizePath(it.path) }
         val hostedState = hosted.state.value
         val visibleCloud = management.visible(hostedState.items)
-        val cloudTarget = targetArg?.let { target ->
-            HostedWorkspaceRefDto.parse(target)
-                ?: visibleCloud.firstOrNull {
+        val cloudTarget = if (!includeCloud || !hostedState.enabled) null else targetArg?.let { target ->
+            val explicit = HostedWorkspaceRefDto.parse(target)
+                ?: if (HostedIDs.isSession(target)) HostedIDs.parseSession(target)?.let { (provider, workspace, _) ->
+                    HostedWorkspaceRefDto(provider, workspace)
+                } else null
+            when {
+                explicit != null -> explicit
+                localTarget != null -> null
+                else -> visibleCloud.firstOrNull {
                     it.ref.key == target || it.name.equals(target, ignoreCase = true) || it.branch.equals(target, ignoreCase = true)
                 }?.ref
-                ?: if (HostedIDs.isSession(target)) HostedIDs.parseSession(target)?.let { (provider, workspace, _) -> HostedWorkspaceRefDto(provider, workspace) } else null
+            }
         }
         val cloudPrs: Map<String, Result<HostedWorkspacePullRequestDto>> = if (includeCloud && hostedState.enabled) {
             val refs = buildList {
@@ -371,11 +409,24 @@ internal class KiloAgentManagerMcpHandler {
                 if (cloudTarget != null && none { it == cloudTarget }) add(cloudTarget)
             }.distinctBy { it.key }
             refs.associate { ref ->
-                ref.key to runCatching { if (refresh) hosted.refreshPullRequest(ref) else hosted.pullRequest(ref) }
+                ref.key to attempt { if (refresh) hosted.refreshPullRequest(ref) else hosted.pullRequest(ref) }
             }
         } else emptyMap()
         val target = targetArg?.let { target ->
-            resolveTarget(project, dir, target, list.worktrees, prByPath, statsByPath, dirtyByPath, cloudTarget, cloudPrs, worktrees, refresh)
+            resolveTarget(
+                project = project,
+                target = target,
+                localTarget = localTarget,
+                worktrees = list.worktrees,
+                prByPath = prByPath,
+                statsByPath = statsByPath,
+                dirtyByPath = dirtyByPath,
+                cloudTarget = cloudTarget,
+                cloudPrs = cloudPrs,
+                service = worktrees,
+                refresh = refresh,
+                github = github,
+            )
         }
         return buildJsonObject {
             put("directory", dir)
@@ -431,8 +482,8 @@ internal class KiloAgentManagerMcpHandler {
 
     private suspend fun resolveTarget(
         project: Project,
-        dir: String,
         target: String,
+        localTarget: WorktreeDto?,
         worktrees: List<WorktreeDto>,
         prByPath: Map<String, WorktreePrDto>,
         statsByPath: Map<String, WorktreeStatsDto>,
@@ -441,10 +492,11 @@ internal class KiloAgentManagerMcpHandler {
         cloudPrs: Map<String, Result<HostedWorkspacePullRequestDto>>,
         service: KiloWorktreeService,
         refresh: Boolean,
+        github: Boolean,
     ): JsonObject {
         if (cloudTarget != null) {
             val fetched = cloudPrs[cloudTarget.key]
-                ?: runCatching { if (refresh) project.service<KiloHostedService>().refreshPullRequest(cloudTarget) else project.service<KiloHostedService>().pullRequest(cloudTarget) }
+                ?: attempt { if (refresh) project.service<KiloHostedService>().refreshPullRequest(cloudTarget) else project.service<KiloHostedService>().pullRequest(cloudTarget) }
             val hostedResult = fetched.getOrNull()
             val workspace = project.service<KiloHostedService>().state.value.items.firstOrNull { it.ref.key == cloudTarget.key }
             return buildJsonObject {
@@ -461,13 +513,13 @@ internal class KiloAgentManagerMcpHandler {
             }
         }
         val normalized = normalizePath(target)
-        val exact = worktrees.firstOrNull { normalizePath(it.path) == normalized }
-        val byBranch = worktrees.firstOrNull { it.branch == target }
-        val wt = exact ?: byBranch
+        val wt = localTarget
+            ?: worktrees.firstOrNull { normalizePath(it.path) == normalized }
+            ?: worktrees.firstOrNull { it.branch == target }
         if (wt != null) {
             val key = normalizePath(wt.path)
-            val branchStatus = runCatching {
-                service.branchStatus(wt.path, github = true, maxAge = if (refresh) 0L else null)
+            val branchStatus = attempt {
+                service.branchStatus(wt.path, github = github, maxAge = if (refresh && github) 0L else null)
             }.getOrNull()
             return buildJsonObject {
                 put("kind", "worktree")
@@ -478,13 +530,14 @@ internal class KiloAgentManagerMcpHandler {
                 if (branchStatus != null) put("branchStatus", branchJson(branchStatus))
             }
         }
-        if (Files.isDirectory(Path.of(target))) {
-            val branchStatus = runCatching {
-                service.branchStatus(target, github = true, maxAge = if (refresh) 0L else null)
+        val existing = service<KiloWorkspaceService>().resolveDirectoryOrNull(project.projectIdOrNull(), target)
+        if (existing != null) {
+            val branchStatus = attempt {
+                service.branchStatus(existing, github = github, maxAge = if (refresh && github) 0L else null)
             }.getOrThrow()
             return buildJsonObject {
                 put("kind", "directory")
-                put("directory", normalizePath(target))
+                put("directory", existing)
                 put("branchStatus", branchJson(branchStatus))
             }
         }
@@ -523,14 +576,16 @@ internal class KiloAgentManagerMcpHandler {
         val created = if (sessionId == null) sessions.create(working) else null
         val id = sessionId ?: created!!.id
         val sessionDto = created ?: sessions.get(id, working)
-        val picked = pick(working, args, hosted = hostedHint || HostedIDs.isSession(id))
+        val hosted = hostedHint || HostedIDs.isSession(id)
+        val modelDir = if (hosted) dir else working
+        val picked = pick(modelDir, args, hosted = hosted)
         val dto = PromptDto(
             parts = emptyList(),
-            messageID = if (hostedHint) hostedMessageID() else null,
+            messageID = if (hosted) hostedMessageID() else null,
             providerID = picked.provider,
             modelID = picked.model,
             agent = picked.agent,
-            variant = if (hostedHint) null else picked.variant,
+            variant = if (hosted) null else picked.variant,
         )
         sessions.command(id, working, name, arguments, dto)
         return buildJsonObject {
@@ -547,15 +602,14 @@ internal class KiloAgentManagerMcpHandler {
         }.toString()
     }
 
-    private suspend fun runStartingAction(
+    private suspend fun sendStartingAction(
         project: Project,
         dir: String,
         session: SessionDto,
         action: StartingAction,
-        args: JsonObject,
+        picked: Pick,
         hosted: Boolean,
     ): JsonObject {
-        val picked = pick(dir, args, hosted = hosted)
         val dto = when (action) {
             is StartingAction.Prompt -> PromptDto(
                 parts = listOf(PromptPartDto(type = "text", text = action.text)),
@@ -577,41 +631,19 @@ internal class KiloAgentManagerMcpHandler {
         val sessions = project.service<KiloSessionService>()
         when (action) {
             is StartingAction.Prompt -> sessions.prompt(session.id, dir, dto)
-            is StartingAction.Workflow -> {
-                val commands = service<KiloAgentBehaviorService>().commands(dir)
-                if (commands.isNotEmpty() && commands.none { it.name == action.name }) {
-                    throw IllegalArgumentException(
-                        "Unknown workflow '${action.name}'. Available workflows: " +
-                            commands.joinToString { it.name }.ifEmpty { "none" },
-                    )
-                }
-                sessions.command(session.id, dir, action.name, action.arguments, dto)
-            }
+            is StartingAction.Workflow -> sessions.command(session.id, dir, action.name, action.arguments, dto)
         }
         return actionJson(action, picked)
     }
 
     private suspend fun runHostedWorkflow(
         project: Project,
-        dir: String,
         ref: HostedWorkspaceRefDto,
         session: HostedWorkspaceSessionDto,
-        action: StartingAction,
-        args: JsonObject,
+        workflow: StartingAction.Workflow,
         picked: Pick,
     ): JsonObject {
         val sessions = project.service<KiloSessionService>()
-        val workflow = when (action) {
-            is StartingAction.Workflow -> action
-            is StartingAction.Prompt -> throw IllegalStateException("Expected a workflow")
-        }
-        val commands = service<KiloAgentBehaviorService>().commands(dir)
-        if (commands.isNotEmpty() && commands.none { it.name == workflow.name }) {
-            throw IllegalArgumentException(
-                "Unknown workflow '${workflow.name}'. Available workflows: " +
-                    commands.joinToString { it.name }.ifEmpty { "none" },
-            )
-        }
         val sessionId = if (HostedIDs.isSession(session.id)) session.id else HostedIDs.session(ref.providerID, ref.workspaceID, session.id)
         val dto = PromptDto(
             parts = emptyList(),
@@ -639,13 +671,24 @@ internal class KiloAgentManagerMcpHandler {
         if (prompt.startsWith("/") && !prompt.startsWith("//")) {
             val name = prompt.substring(1).substringBefore(' ').trim()
             if (name.isNotEmpty()) {
-                val commands = runCatching { service<KiloAgentBehaviorService>().commands(defaultDirectory) }.getOrDefault(emptyList())
+                val commands = attempt { service<KiloAgentBehaviorService>().commands(defaultDirectory) }.getOrDefault(emptyList())
                 if (commands.any { it.name == name }) {
                     return StartingAction.Workflow(name, prompt.substringAfter(' ', "").trim())
                 }
             }
         }
         return StartingAction.Prompt(prompt)
+    }
+
+    private suspend fun validateWorkflow(action: StartingAction, directory: String) {
+        if (action !is StartingAction.Workflow) return
+        val commands = service<KiloAgentBehaviorService>().commands(directory)
+        if (commands.isNotEmpty() && commands.none { it.name == action.name }) {
+            throw IllegalArgumentException(
+                "Unknown workflow '${action.name}'. Available workflows: " +
+                    commands.joinToString { it.name }.ifEmpty { "none" },
+            )
+        }
     }
 
     private fun actionJson(action: StartingAction, picked: Pick): JsonObject = buildJsonObject {
@@ -787,25 +830,104 @@ internal class KiloAgentManagerMcpHandler {
             ?: profiles.firstOrNull { it.isDefault }?.id
     }
 
-    private suspend fun collectRepositories(
-        hosted: KiloHostedService,
-        scope: HostedScope,
-        org: String,
-        primary: String,
-        first: HostedWorkspaceRepositoryPageDto,
-    ): Pair<List<ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto>, String?> {
-        val all = mutableListOf<ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto>()
-        all.addAll(first.repositories)
-        var next = first.nextPage
-        var integration = first.integrationID
-        var guard = 0
-        while (next != null && guard++ < 20) {
-            val page = hosted.repositories(HostedWorkspaceRepositoryRequestDto(scope.account, org, primary, integration, next))
-            all.addAll(page.repositories)
-            if (integration == null) integration = page.integrationID
-            next = page.nextPage
+    private data class EnvironmentCatalog(
+        val items: List<HostedWorkspaceEnvironmentDto>,
+        val failure: HostedFailureDto?,
+    )
+
+    private data class RepositoryCatalog(
+        val items: List<HostedWorkspaceRepositoryDto>,
+        val integrationID: String?,
+        val failure: HostedFailureDto?,
+    )
+
+    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    private suspend fun environments(hosted: KiloHostedService, request: HostedWorkspaceEnvironmentRequestDto): EnvironmentCatalog {
+        val items = linkedMapOf<String, HostedWorkspaceEnvironmentDto>()
+        var page: Int? = null
+        while (true) {
+            val result = try {
+                hosted.environments(request.copy(page = page))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return EnvironmentCatalog(
+                    emptyList(),
+                    HostedFailureDto("hosted_workspace_environment_unavailable", e.message ?: "Environment selection is unavailable"),
+                )
+            }
+            result.failure?.let { return EnvironmentCatalog(emptyList(), it) }
+            for (env in result.environments) items.putIfAbsent(env.id, env)
+            val next = result.nextPage ?: break
+            if (next <= (page ?: 1) || next > 100) {
+                return EnvironmentCatalog(
+                    emptyList(),
+                    HostedFailureDto("invalid_response", "Environment selection returned an invalid page"),
+                )
+            }
+            page = next
         }
-        return all to integration
+        return EnvironmentCatalog(items.values.toList(), null)
+    }
+
+    private suspend fun repositories(hosted: KiloHostedService, request: HostedWorkspaceRepositoryRequestDto): RepositoryCatalog {
+        val items = linkedMapOf<Long, HostedWorkspaceRepositoryDto>()
+        val names = hashSetOf<String>()
+        var integration: String? = null
+        var page: Int? = null
+        var first = true
+        while (true) {
+            val result = try {
+                if (first) hosted.repositories(request)
+                else hosted.repositories(request.copy(integrationID = integration, page = page))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return RepositoryCatalog(
+                    emptyList(),
+                    null,
+                    HostedFailureDto("hosted_workspace_repository_unavailable", e.message ?: "Repository selection is unavailable"),
+                )
+            }
+            first = false
+            result.failure?.let { return RepositoryCatalog(emptyList(), null, it) }
+            val returned = result.integrationID
+            if (returned == null || integration != null && returned != integration) {
+                return RepositoryCatalog(
+                    emptyList(),
+                    null,
+                    HostedFailureDto("hosted_workspace_repository_unavailable", "Repository selection is unavailable"),
+                )
+            }
+            integration = returned
+            for (repo in result.repositories) {
+                if (repo.fullName.equals(request.primaryRepo, ignoreCase = true)) continue
+                if (!names.add(repo.fullName.lowercase())) continue
+                items.putIfAbsent(repo.id, repo)
+            }
+            val next = result.nextPage ?: break
+            if (next <= (page ?: 1) || next > 100) {
+                return RepositoryCatalog(
+                    emptyList(),
+                    null,
+                    HostedFailureDto("invalid_response", "Repository selection returned an invalid page"),
+                )
+            }
+            page = next
+        }
+        return RepositoryCatalog(items.values.toList(), integration, null)
+    }
+
+    private suspend fun currentBranch(directory: String): String? {
+        val current = service<KiloWorktreeService>().listBranches(directory).current?.trim()
+        return current?.takeIf { it.isNotEmpty() && it != "(detached)" }
     }
 
     private suspend fun sections(project: Project): List<AgentManagerLayout.Section> = withContext(Dispatchers.Main) {
@@ -845,25 +967,51 @@ internal class KiloAgentManagerMcpHandler {
         if (open.isEmpty()) throw IllegalStateException("No open project; open the repository in JetBrains IDE first")
         if (!hint.isNullOrBlank()) {
             val normalized = normalizePath(hint)
+            var best: Project? = null
+            var bestLength = -1
             for (project in open) {
-                val root = try { project.kiloRoot() } catch (e: Exception) { null } ?: project.basePath.orEmpty()
-                if (normalizePath(root) == normalized) return project
-                if (normalizePath(project.basePath.orEmpty()) == normalized) return project
+                val root = try {
+                    project.kiloRoot()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                val candidates = listOfNotNull(root, project.basePath, project.basePath?.let(::normalizePath), root?.let(::normalizePath))
+                    .map(::normalizePath)
+                    .filter { it.isNotBlank() }
+                for (candidate in candidates) {
+                    if (isInside(normalized, candidate) && candidate.length > bestLength) {
+                        best = project
+                        bestLength = candidate.length
+                    }
+                }
             }
+            if (best != null) return best
         }
         return open.firstOrNull { it.basePath != null } ?: open.first()
     }
 
+    private fun isInside(child: String, root: String): Boolean {
+        if (child == root) return true
+        val base = root.trimEnd('/', '\\')
+        return child.startsWith("$base/") || child.startsWith("$base\\")
+    }
+
     private suspend fun resolveDirectory(project: Project, hint: String?): String {
+        val workspaces = service<KiloWorkspaceService>()
         if (!hint.isNullOrBlank()) {
-            val path = normalizePath(hint)
-            if (Files.isDirectory(Path.of(path))) {
-                val root = runCatching { project.kiloRoot() }.getOrNull()
-                if (root != null && normalizePath(root) == path) return root
-                return path
-            }
+            return workspaces.resolveDirectoryOrNull(project.projectIdOrNull(), hint)
+                ?: throw IllegalArgumentException("Directory '$hint' does not exist or is not a directory")
         }
-        return runCatching { project.kiloRoot() }.getOrNull() ?: project.basePath ?: throw IllegalStateException("Project has no directory")
+        val root = try {
+            project.kiloRoot()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        return root ?: project.basePath ?: throw IllegalStateException("Project has no directory")
     }
 
     private fun normalizePath(value: String): String = runCatching {
@@ -879,8 +1027,6 @@ internal class KiloAgentManagerMcpHandler {
         }
         return element as? JsonObject ?: throw IllegalArgumentException("Tool arguments must be a JSON object")
     }
-
-    private fun hostedMessageID(): String = "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}"
 
     private fun JsonObject.string(name: String): String? =
         (this[name] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -1067,6 +1213,7 @@ internal class KiloAgentManagerMcpHandler {
     }
 
     private companion object {
+        const val MAX_ADDITIONAL_REPOSITORIES = 5
         val JSON = Json { ignoreUnknownKeys = true }
     }
 }

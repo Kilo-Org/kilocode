@@ -40,6 +40,12 @@ interface KiloWorkspaceRpcApi : RemoteApi<Unit> {
      */
     suspend fun resolveProjectDirectory(projectId: ProjectId?, hint: String): String
 
+    /**
+     * Resolve [hint] to an existing backend directory, or null when it is not a directory.
+     * A blank hint resolves to the bound project root first.
+     */
+    suspend fun resolveDirectory(projectId: ProjectId?, hint: String): String?
+
     /** Observe workspace state loading progress. */
     suspend fun state(directory: String): Flow<KiloWorkspaceStateDto>
 

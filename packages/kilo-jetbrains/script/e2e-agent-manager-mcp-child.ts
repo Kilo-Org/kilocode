@@ -152,6 +152,7 @@ const chatRequests: Array<{ messages: number; model: string }> = []
 let serial = 0
 let origin = ""
 let createFailure: string | null = null
+let createdBranch: string | null = null
 
 function token(claim: Claims) {
   const access = `${b64(JSON.stringify({ alg: "none", typ: "JWT" }))}.${b64(JSON.stringify(claim))}.sig`
@@ -195,7 +196,7 @@ function workspaceSummary(workspaceId: string = WORKSPACE_ID) {
     name: "Hosted environment workspace",
     repositoryProvider: "github",
     gitUrl: REMOTE,
-    gitBranch: "main",
+    gitBranch: createdBranch ?? "main",
     profileId: PROFILE_ID,
     deletionState: "active",
     created: 1,
@@ -496,6 +497,7 @@ server = Bun.serve({
       case "listHostedWorkspaceEnvironments":
         return result({ hostedEnvironmentsVersion: 1, environments: [ENVIRONMENT, PREVIEW_ENVIRONMENT] })
       case "createHostedWorkspace": {
+        createdBranch = input.repository?.branch ?? null
         if (createFailure) {
           call.status = 409
           return respond(req, 409, JSON.stringify({ error: { message: createFailure, data: { code: createFailure } } }))
@@ -957,6 +959,20 @@ try {
     `[agent-manager-mcp-child] mcp=${JSON.stringify({ enabled: mcp.enabled, running: mcp.running, registered: mcp.registered })}`,
   )
 
+  await lab("settings", "about")
+  let copyReady: Record<string, string> = {}
+  await waitLab(
+    async () => {
+      copyReady = await lab("mcpAdvStatus")
+      return copyReady.visible === "true" && copyReady.copyEnabled === "true"
+    },
+    30_000,
+    "MCP copy config link enabled while the server is running",
+  )
+  await lab("mcpCopy")
+  const copied = (await lab("clipboard")).text ?? ""
+  await lab("settingsOk")
+
   let mcpId = 0
   async function mcpPost(payload: unknown) {
     const response = await fetch(mcp.url!, {
@@ -1125,6 +1141,11 @@ try {
     serverRunningAfterApply: mcp.enabled === "true" && mcp.running === "true",
     registeredWithCli: (mcp.registered ?? "").split("\n").includes(projectDir),
     mcpConfigSnippetAvailable: (mcp.config ?? "").includes("Bearer "),
+    mcpConfigCopied:
+      copied.includes(mcp.url ?? "") &&
+      copied.includes("Authorization") &&
+      copied.includes(mcp.token ?? "") &&
+      copied === mcp.config,
     initializeProtocol: initialized?.protocolVersion === "2025-06-18",
     toolsListed: [
       "agent_manager_worktree_create",
@@ -1169,7 +1190,7 @@ try {
     cloudCreated:
       cloudResult.workspace?.workspaceID === WORKSPACE_ID &&
       cloudResult.section === sectionKey &&
-      cloudResult.workspace?.branch === "main" &&
+      cloudResult.workspace?.branch === "mcp-cloud" &&
       typeof cloudResult.session?.id === "string",
     cloudRequestExact:
       create?.input?.message?.prompt === "Start the MCP cloud task" &&
@@ -1210,6 +1231,7 @@ try {
       tokenPresent: (mcp.token ?? "").length > 0,
     },
     section: sectionKey,
+    copiedConfig: copied,
     worktree: worktreeResult,
     workflowRun,
     prStatus,

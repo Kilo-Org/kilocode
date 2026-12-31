@@ -42,6 +42,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
     private var mcpPending = false
     private var mcpRunning = false
     private var mcpConfig: String? = null
+    private var mcpGeneration = 0
     private val indexWorktrees = SettingsToggle { touched = true }
     private val telemetry = SettingsToggle(telemetryEnabled == true) { telemetryTouched = true }
     private val mcp = SettingsToggle(mcpEnabled) {
@@ -129,6 +130,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
         touched = false
         telemetryTouched = false
         mcpTouched = false
+        syncMcpLink()
     }
 
     fun sync() {
@@ -154,18 +156,24 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
     /** The MCP server enabled value as of the last [sync] (or the initial fetch). */
     fun savedMcp(): Boolean = saved.mcp
 
-    /** Populate the toggle and client config link from the backend MCP server status. */
+    /** Records the start of an asynchronous MCP status fetch. */
+    fun beginMcpFetch(): Int = ++mcpGeneration
+
+    /**
+     * Populate the toggle and client config link from the backend MCP server status. Results from an
+     * older fetch generation or arriving while an apply is in flight are ignored.
+     */
     @RequiresEdt
-    fun refreshMcp(status: AgentManagerMcpStatusDto?) {
-        if (mcpPending) return
-        mcpRunning = status?.running == true && status.enabled
+    fun refreshMcp(status: AgentManagerMcpStatusDto?, generation: Int = mcpGeneration) {
+        if (generation != mcpGeneration || mcpPending) return
+        val enabled = status?.enabled == true
+        mcpRunning = status?.running == true && enabled
         mcpConfig = status?.config
+        saved = saved.copy(mcp = enabled)
         if (mcpTouched) {
             syncMcpLink()
             return
         }
-        val enabled = status?.enabled == true
-        saved = saved.copy(mcp = enabled)
         mcp.isSelected = enabled
         syncMcpLink()
     }
@@ -173,6 +181,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
     /** Keep the submitted toggle visible and prevent more edits until the backend responds. */
     @RequiresEdt
     fun markMcpPending() {
+        mcpGeneration++
         mcpPending = true
         mcp.isEnabled = false
         syncMcpLink()
@@ -184,8 +193,10 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?, mcpEnabled: Boolea
         mcpPending = false
         mcp.isEnabled = true
         mcpTouched = false
-        mcpRunning = status?.running == true && status.enabled
-        mcpConfig = status?.config
+        if (status != null) {
+            mcpRunning = status.running && status.enabled
+            mcpConfig = status.config
+        }
         val enabled = status?.enabled ?: previous
         saved = saved.copy(mcp = enabled)
         mcp.isSelected = enabled

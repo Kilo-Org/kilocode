@@ -28,13 +28,22 @@ class KiloAgentManagerMcpServerTest {
             put("additionalProperties", false)
         },
     )
+    private val failTool = KiloMcpTool(
+        name = "fail",
+        title = "Fail",
+        description = "Fail a call",
+        inputSchema = buildJsonObject {
+            put("type", "object")
+            put("additionalProperties", false)
+        },
+    )
 
     private fun withServer(block: (KiloAgentManagerMcpServer) -> Unit) {
         val server = KiloAgentManagerMcpServer(
             secret = "test-token",
-            tools = listOf(tool),
+            tools = listOf(tool, failTool),
             invoke = { name, args ->
-                if (name == "boom") error("kaboom")
+                if (name == "fail") error("kaboom")
                 buildJsonObject { put("tool", name); put("value", args["value"]?.jsonPrimitive?.content) }.toString()
             },
         )
@@ -85,8 +94,8 @@ class KiloAgentManagerMcpServerTest {
         val list = post(server, """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         assertEquals(200, list.statusCode())
         val tools = json.parseToJsonElement(list.body()).jsonObject["result"]!!.jsonObject["tools"]!!
-        assertEquals(1, (tools as kotlinx.serialization.json.JsonArray).size)
-        assertEquals("echo", tools[0].jsonObject["name"]!!.jsonPrimitive.content)
+        assertEquals(2, (tools as kotlinx.serialization.json.JsonArray).size)
+        assertEquals(listOf("echo", "fail"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content })
 
         val call = post(
             server,
@@ -103,17 +112,41 @@ class KiloAgentManagerMcpServerTest {
     fun `reports tool execution errors as isError results`() = withServer { server ->
         val call = post(
             server,
-            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{}}}""",
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fail","arguments":{}}}""",
         )
         assertEquals(200, call.statusCode())
         val result = json.parseToJsonElement(call.body()).jsonObject["result"]!!.jsonObject
-        assertFalse(result["isError"]?.jsonPrimitive?.content?.toBoolean() ?: false)
+        assertTrue(result["isError"]?.jsonPrimitive?.content?.toBoolean() ?: false)
+        val text = (result["content"] as kotlinx.serialization.json.JsonArray)[0].jsonObject["text"]!!.jsonPrimitive.content
+        assertTrue(text.contains("kaboom"))
         val missing = post(
             server,
             """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"missing","arguments":{}}}""",
         )
         val error = json.parseToJsonElement(missing.body()).jsonObject["error"]!!.jsonObject
         assertEquals("-32602", error["code"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `close shuts down request executor threads`() {
+        val before = Thread.getAllStackTraces().keys.filter { it.name.startsWith("kilo-agent-manager-mcp-") }.toSet()
+        val server = KiloAgentManagerMcpServer(
+            secret = "executor-token",
+            tools = listOf(tool),
+            invoke = { _, _ -> "{}" },
+        )
+        try {
+            val response = post(server, """{"jsonrpc":"2.0","id":1,"method":"ping"}""")
+            assertEquals(200, response.statusCode())
+            val added = Thread.getAllStackTraces().keys.filter { it.name.startsWith("kilo-agent-manager-mcp-") && it !in before }
+            assertTrue(added.isNotEmpty())
+            server.close()
+            val deadline = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < deadline && added.any { it.isAlive }) Thread.sleep(20)
+            assertTrue(added.none { it.isAlive }, "MCP executor threads are still alive: ${added.filter { it.isAlive }.map { it.name }}")
+        } finally {
+            server.close()
+        }
     }
 
     @Test

@@ -62,6 +62,7 @@ import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.EnvironmentUtil
@@ -421,6 +422,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 clickMcpCopy()
                 return emptyMap()
             }
+            "clipboard" -> return mapOf("text" to clipboardText())
             "hostedWorkspaces" -> return hostedWorkspaces()
             "chat" -> {
                 showChat()
@@ -691,7 +693,11 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             .firstOrNull { it.text == KiloBundle.message("settings.advanced.mcp.config.copy") }
             ?: error("Agent Manager MCP copy link is missing")
         check(link.isEnabled) { "Agent Manager MCP copy link is disabled" }
-        invokeMethod(link, "doClick", null)
+        link.doClick()
+    }
+
+    private fun clipboardText(): String = edt {
+        CopyPasteManager.getInstance().getContents(java.awt.datatransfer.DataFlavor.stringFlavor) as? String ?: ""
     }
 
     private fun submitSettings() {

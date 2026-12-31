@@ -49,6 +49,9 @@ internal class KiloAgentManagerMcpServer(
     private val json = Json { ignoreUnknownKeys = true }
     private val http: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     private val threads = AtomicInteger()
+    private val executor = Executors.newFixedThreadPool(WORKERS, ThreadFactory { task ->
+        Thread(task, "kilo-agent-manager-mcp-${threads.incrementAndGet()}").apply { isDaemon = true }
+    })
 
     override val url: String
         get() = "http://127.0.0.1:${http.address.port}/mcp"
@@ -56,15 +59,14 @@ internal class KiloAgentManagerMcpServer(
     override val token: String get() = secret
 
     init {
-        http.executor = Executors.newFixedThreadPool(WORKERS, ThreadFactory { task ->
-            Thread(task, "kilo-agent-manager-mcp-${threads.incrementAndGet()}").apply { isDaemon = true }
-        })
+        http.executor = executor
         http.createContext("/mcp", ::handle)
         http.start()
     }
 
     override fun close() {
         http.stop(0)
+        executor.shutdownNow()
     }
 
     private fun handle(exchange: HttpExchange) {

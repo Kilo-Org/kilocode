@@ -243,6 +243,97 @@ class AdvancedConfigurableTest : BasePlatformTestCase() {
         assertTrue("late fetch cleared the dirty state", edt { cfg.isModified })
     }
 
+    fun `test stale mcp status fetch cannot undo an applied toggle`() {
+        val gate = CompletableDeferred<Unit>()
+        appRpc.mcpStatusGate = gate
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+        assertTrue(coroutines.pumpUntil { appRpc.mcpSaves == listOf(true) })
+        assertTrue(ui.pumpUntil { edt { mcpCopyLink(root).isEnabled && !cfg.isModified } })
+
+        gate.complete(Unit)
+        ui.drain()
+
+        assertTrue("stale fetch cleared the applied toggle", edt { mcpToggle(root).isSelected })
+        assertTrue(edt { mcpCopyLink(root).isEnabled })
+        assertFalse(edt { cfg.isModified })
+    }
+
+    fun `test mcp status fetch while touched updates the saved baseline`() {
+        val gate = CompletableDeferred<Unit>()
+        appRpc.mcpStatus = AgentManagerMcpStatusDto(
+            enabled = true,
+            running = true,
+            url = "http://127.0.0.1:1234/mcp",
+            token = "token",
+            config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+        )
+        appRpc.mcpStatusGate = gate
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+
+        edt { mcpToggle(root).doClick() }
+        gate.complete(Unit)
+        ui.drain()
+
+        assertTrue(edt { mcpToggle(root).isSelected })
+        assertFalse("late fetch left a stale saved baseline", edt { cfg.isModified })
+        assertTrue(edt { mcpCopyLink(root).isEnabled })
+    }
+
+    fun `test failed mcp apply preserves the previous running status`() {
+        appRpc.mcpStatus = AgentManagerMcpStatusDto(
+            enabled = true,
+            running = true,
+            url = "http://127.0.0.1:1234/mcp",
+            token = "token",
+            config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+        )
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+        ui.drain()
+        assertTrue(edt { mcpCopyLink(root).isEnabled })
+
+        appRpc.mcpSaveError = IllegalStateException("write failed")
+        edt {
+            mcpToggle(root).doClick()
+            cfg.apply()
+        }
+
+        assertTrue(ui.pumpUntil { edt { mcpToggle(root).isSelected && !cfg.isModified } })
+        assertTrue("failed apply discarded the running copy link", edt { mcpCopyLink(root).isEnabled })
+        assertTrue(appRpc.mcpSaves.isEmpty())
+    }
+
+    fun `test reset restores the mcp copy link state`() {
+        appRpc.mcpStatus = AgentManagerMcpStatusDto(
+            enabled = true,
+            running = true,
+            url = "http://127.0.0.1:1234/mcp",
+            token = "token",
+            config = """{"type":"remote","url":"http://127.0.0.1:1234/mcp"}""",
+        )
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+        ui.drain()
+        assertTrue(edt { mcpCopyLink(root).isEnabled })
+
+        edt {
+            mcpToggle(root).doClick()
+            assertFalse(mcpCopyLink(root).isEnabled)
+            cfg.reset()
+        }
+
+        assertTrue(edt { mcpToggle(root).isSelected })
+        assertTrue(edt { mcpCopyLink(root).isEnabled })
+        assertFalse(edt { cfg.isModified })
+    }
+
     fun `test failed mcp write reverts the toggle`() {
         appRpc.mcpSaveError = IllegalStateException("write failed")
         val cfg = configurable()
