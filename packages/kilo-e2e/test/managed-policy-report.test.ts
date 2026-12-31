@@ -273,7 +273,13 @@ describe("managed policy report contract", () => {
     ]) {
       expect(errorCode({ ...report, cases: [{ ...report.cases[0], detail }] })).toBe("secret")
     }
-    for (const detail of ["Basic authentication failed", "Basic settings", "task manager loaded"]) {
+    for (const detail of [
+      "Basic authentication failed",
+      "Basic settings",
+      "Basic Authentication failed",
+      "Basic Settings",
+      "task manager loaded",
+    ]) {
       expect(() =>
         createManagedPolicyReport(input({ cases: [{ ...report.cases[0], detail }] })),
       ).not.toThrow()
