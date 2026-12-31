@@ -41,11 +41,12 @@ export function parseArgs(argv: readonly string[], env: Env = process.env): Opti
 
   const readValue = (index: number, inline: string | undefined, flag: string): [string, number] => {
     if (inline !== undefined) {
-      if (!inline) throw new UsageError(`${flag} requires a value`)
+      if (!inline.trim()) throw new UsageError(`${flag} requires a value`)
       return [inline, index]
     }
     const next = argv[index + 1]
-    if (next === undefined || next.startsWith("-")) throw new UsageError(`${flag} requires a value`)
+    if (next === undefined || next.startsWith("-") || !next.trim())
+      throw new UsageError(`${flag} requires a value`)
     return [next, index + 1]
   }
 

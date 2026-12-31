@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import {
@@ -161,17 +162,30 @@ export function assertTargetBinary(bytes: Uint8Array, target: DockerTarget): voi
   )
 }
 
+export function imageBuildArgsMap(): Record<string, string> {
+  return {
+    VSCODE_VERSION,
+    VSCODE_SHA_ARM64: VSCODE_SHA256.arm64,
+    VSCODE_SHA_X64: VSCODE_SHA256.x64,
+  }
+}
+
+export function imageFingerprint(dockerDir: string): string {
+  const dockerfile = readFileSync(join(dockerDir, "Dockerfile"))
+  return createHash("sha256")
+    .update(dockerfile)
+    .update(JSON.stringify(imageBuildArgsMap()))
+    .digest("hex")
+    .slice(0, 12)
+}
+
 export function imageBuildPlan(input: { target: DockerTarget; dockerDir: string }): DockerImageBuildOptions {
   return {
-    image: VSCODE_IMAGE,
+    image: `kilo-vscode-policy-lab:${VSCODE_VERSION}-${imageFingerprint(input.dockerDir)}`,
     context: input.dockerDir,
     dockerfile: join(input.dockerDir, "Dockerfile"),
     platform: input.target.platform,
-    buildArgs: {
-      VSCODE_VERSION,
-      VSCODE_SHA_ARM64: VSCODE_SHA256.arm64,
-      VSCODE_SHA_X64: VSCODE_SHA256.x64,
-    },
+    buildArgs: imageBuildArgsMap(),
     labels: { "kilo.e2e.client": "vscode", "kilo.e2e.suite": "managed-policy" },
   }
 }
@@ -190,6 +204,7 @@ export type ContainerPlanInput = {
   artifacts: string
   name: string
   env: Record<string, string>
+  image?: string
   securityOptions?: string[] | string
   uid?: number
   gid?: number
@@ -197,7 +212,7 @@ export type ContainerPlanInput = {
 
 export function containerPlan(input: ContainerPlanInput): ContainerRunOptions {
   return {
-    image: VSCODE_IMAGE,
+    image: input.image ?? VSCODE_IMAGE,
     name: input.name,
     platform: input.target.platform,
     network: "none",

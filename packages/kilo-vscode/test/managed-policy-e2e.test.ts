@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { createWriteStream, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { createWriteStream, existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -89,6 +89,7 @@ function passedCase(id = "BIN-01-neutral"): CaseResult {
 
 function fixtureReport(artifacts: string, results: CaseResult[], cleanup: ManagedPolicyReport["cleanup"] = { status: "clean" }) {
   writeFileSync(join(artifacts, "fixture.vsix"), "vsix")
+  const vsixDigest = sha256File(join(artifacts, "fixture.vsix"))
   for (const row of results) {
     for (const name of row.screenshots) {
       const file = join(artifacts, name)
@@ -99,7 +100,7 @@ function fixtureReport(artifacts: string, results: CaseResult[], cleanup: Manage
     commit: "a".repeat(40),
     platform: "linux/arm64",
     versions: { vscode: VSCODE_VERSION, vscodeCommit: VSCODE_COMMIT, shell: "/bin/bash", bash: "5.2.15" },
-    digests: { vsix: "b".repeat(64), cli: "c".repeat(64) },
+    digests: { vsix: vsixDigest, cli: "c".repeat(64) },
     selector: [],
     results,
     directory: artifacts,
@@ -146,6 +147,8 @@ describe("managed policy e2e CLI parsing", () => {
     expect(() => parseArgs(["--native"])).toThrow(UsageError)
     expect(() => parseArgs(["--only"])).toThrow(UsageError)
     expect(() => parseArgs(["--artifacts="])).toThrow(UsageError)
+    expect(() => parseArgs(["--artifacts", ""])).toThrow(UsageError)
+    expect(() => parseArgs(["--platform", " "])).toThrow(UsageError)
     expect(() => parseArgs([","])).toThrow(UsageError)
   })
 
@@ -259,13 +262,21 @@ describe("managed policy build and container plans", () => {
 
   test("builds the pinned VS Code image and isolates the container", () => {
     const target = resolveTarget("linux/arm64")
-    const image = imageBuildPlan({ target, dockerDir: "/work/docker" })
+    const dockerA = tempDir("kilo-docker-a-")
+    const dockerB = tempDir("kilo-docker-b-")
+    writeFileSync(join(dockerA, "Dockerfile"), "FROM oven/bun:1.4.4-slim\n")
+    writeFileSync(join(dockerB, "Dockerfile"), "FROM oven/bun:1.4.4-slim\nRUN true\n")
+    expect(imageBuildPlan({ target, dockerDir: dockerA }).image).not.toBe(
+      imageBuildPlan({ target, dockerDir: dockerB }).image,
+    )
+    const image = imageBuildPlan({ target, dockerDir: dockerA })
     expect(image.image).toContain(VSCODE_VERSION)
     expect(image.platform).toBe("linux/arm64")
     expect(image.buildArgs?.VSCODE_VERSION).toBe(VSCODE_VERSION)
     expect(image.buildArgs?.VSCODE_SHA_ARM64).toBe(VSCODE_SHA256.arm64)
     expect(image.buildArgs?.VSCODE_SHA_X64).toBe(VSCODE_SHA256.x64)
-    const args = imageArgs({ target, dockerDir: "/work/docker" })
+    expect(image.image).toContain(VSCODE_VERSION)
+    const args = imageArgs({ target, dockerDir: dockerA })
     expect(args).toContain("--platform")
     expect(args).toContain("linux/arm64")
     expect(args).toContain("VSCODE_SHA_ARM64=" + VSCODE_SHA256.arm64)
@@ -300,6 +311,9 @@ describe("managed policy build and container plans", () => {
     expect(plan.securityOpt).toEqual(["no-new-privileges"])
     expect(plan.mounts).toEqual([{ source: "/tmp/artifacts", target: "/artifacts" }])
     expect(plan.command).toEqual(["bun", "/artifacts/driver/driver.js"])
+    expect(containerPlan({ target, artifacts: "/tmp/artifacts", name: "n", env, image: "custom:tag" }).image).toBe(
+      "custom:tag",
+    )
     const runArgsList = containerArgs({
       target,
       artifacts: "/tmp/artifacts",
@@ -359,7 +373,7 @@ describe("managed policy docker helpers", () => {
     expect(() => containerRunArgs({ image: "img", name: "bad name" })).toThrow(DockerError)
     expect(() => containerRunArgs({ image: "img", securityOpt: ["seccomp=--unconfined"] })).toThrow(DockerError)
     expect(() => imageBuildArgs({ image: "img", context: "." })).not.toThrow()
-    expect(() => imageBuildArgs({ image: "img", context: "." })).not.toThrow()
+    expect(() => imageBuildArgs({ image: "img", context: ".", buildArgs: { "BAD-NAME": "1" } })).toThrow(DockerError)
     expect(() => containerRunArgs({ image: "img", env: { "BAD-NAME": "1" } })).toThrow(DockerError)
     expect(() => containerCleanupArgs("")).toThrow(DockerError)
   })
@@ -453,38 +467,84 @@ describe("managed policy evidence and report validation", () => {
       cleanup: { status: "clean" },
     })
     expect(validateScreenshots.bind(null, missingVsixReport, noVsix.artifacts.directory)).toThrow("VSIX")
+    const wrongDigestReport = fixtureReport(artifacts, [passedCase()])
+    const wrongDigest = buildReport({
+      commit: "a".repeat(40),
+      platform: "linux/arm64",
+      versions: { vscode: VSCODE_VERSION },
+      digests: { vsix: "b".repeat(64), cli: "c".repeat(64) },
+      selector: [],
+      results: [passedCase()],
+      directory: artifacts,
+      report: "report.json",
+      vsix: "fixture.vsix",
+      cleanup: { status: "clean" },
+    })
+    expect(validateScreenshots.bind(null, wrongDigest, artifacts)).toThrow("VSIX digest")
+    expect(wrongDigestReport.provenance.digests.vsix).not.toBe("b".repeat(64))
+    const outside = tempDir("kilo-report-outside-")
+    writeFileSync(join(outside, "outside.png"), pngBytes())
+    symlinkSync(join(outside, "outside.png"), join(artifacts, "escape.png"))
+    symlinkSync(join(outside, "outside.png"), join(artifacts, "escape.vsix"))
+    expect(screenshotPath(artifacts, "escape.png")).toBeUndefined()
+    expect(isPng(join(artifacts, "escape.png"))).toBe(false)
+    const escapedReport = buildReport({
+      commit: "a".repeat(40),
+      platform: "linux/arm64",
+      versions: { vscode: VSCODE_VERSION },
+      digests: { vsix: "b".repeat(64), cli: "c".repeat(64) },
+      selector: [],
+      results: [{ ...passedCase(), screenshots: ["escape.png"] }],
+      directory: artifacts,
+      report: "report.json",
+      vsix: "fixture.vsix",
+      cleanup: { status: "clean" },
+    })
+    expect(validateScreenshots.bind(null, escapedReport, artifacts)).toThrow(SetupError)
+    const escapedVsix = buildReport({
+      commit: "a".repeat(40),
+      platform: "linux/arm64",
+      versions: { vscode: VSCODE_VERSION },
+      digests: { vsix: "b".repeat(64), cli: "c".repeat(64) },
+      selector: [],
+      results: [passedCase()],
+      directory: artifacts,
+      report: "report.json",
+      vsix: "escape.vsix",
+      cleanup: { status: "clean" },
+    })
+    expect(validateScreenshots.bind(null, escapedVsix, artifacts)).toThrow("VSIX")
     const logReport = fixtureReport(artifacts, [passedCase()])
     logReport.artifacts.logs.push("chat-matrix.log")
     expect(validateScreenshots.bind(null, logReport, artifacts)).toThrow("missing log")
   })
 
-  test("report matches commit, selector and digests, and cleanup failures fail the run", () => {
+  test("report matches commit, selector and digests, and cleanup failures fail the run", async () => {
     const artifacts = tempDir("kilo-report-match-")
     const report = fixtureReport(artifacts, [passedCase()])
-    expect(() =>
-      assertReportMatchesRun(report, {
-        commit: "a".repeat(40),
-        selector: [],
-        cliSha: "c".repeat(64),
-        vsixSha: "b".repeat(64),
-      }),
-    ).not.toThrow()
-    expect(() =>
-      assertReportMatchesRun(report, {
-        commit: "d".repeat(40),
-        selector: [],
-        cliSha: "c".repeat(64),
-        vsixSha: "b".repeat(64),
-      }),
-    ).toThrow(SetupError)
-    expect(() =>
-      assertReportMatchesRun(report, {
-        commit: "a".repeat(40),
-        selector: ["BIN-01-neutral"],
-        cliSha: "c".repeat(64),
-        vsixSha: "b".repeat(64),
-      }),
-    ).toThrow(SetupError)
+    const vsixSha = sha256File(join(artifacts, "fixture.vsix"))
+    const expected = {
+      commit: "a".repeat(40),
+      selector: [],
+      cliSha: "c".repeat(64),
+      vsixSha,
+      caseIds: ["BIN-01-neutral"],
+    }
+    expect(() => assertReportMatchesRun(report, expected)).not.toThrow()
+    expect(() => assertReportMatchesRun(report, { ...expected, commit: "d".repeat(40) })).toThrow(SetupError)
+    expect(() => assertReportMatchesRun(report, { ...expected, selector: ["BIN-01-neutral"] })).toThrow(SetupError)
+    expect(() => assertReportMatchesRun(report, { ...expected, cliSha: "e".repeat(64) })).toThrow(SetupError)
+    expect(() => assertReportMatchesRun(report, { ...expected, vsixSha: "f".repeat(64) })).toThrow(SetupError)
+    expect(() => assertReportMatchesRun(report, { ...expected, caseIds: ["BIN-01-neutral", "extra"] })).toThrow(
+      SetupError,
+    )
+    const cleanupReport = fixtureReport(artifacts, [passedCase()], {
+      status: "failed",
+      detail: "container left behind",
+    })
+    await writeReports({ directory: artifacts, report: cleanupReport })
+    expect(verifyReportEvidence.bind(null, cleanupReport, artifacts)).not.toThrow()
+    expect(containerExitCode({ report: cleanupReport, containerCode: 0, interrupted: false })).toBe(1)
     expect(exitCode(report, { cleanup: { status: "failed", detail: "container left behind" } })).toBe(1)
     expect(mergeCleanup({ status: "clean" }, { status: "failed", detail: "x" })).toEqual({
       status: "failed",

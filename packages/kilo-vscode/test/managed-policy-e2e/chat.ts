@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs"
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import type { Browser, Page } from "playwright-core"
 import {
@@ -95,15 +96,13 @@ async function refreshPolicy(input: {
   browser: Browser
   fixture: ManagedPolicyFixture
   revision: number
-  session?: string
 }) {
   const deadline = Date.now() + 40_000
-  let target: ChatTarget | undefined
   while (Date.now() < deadline) {
     if (stopped()) throw new Error("Interrupted")
     await reloadServer(input.page)
     const remaining = Math.max(1_000, deadline - Date.now())
-    target = await chat(input.browser, Math.min(25_000, remaining))
+    const target = await chat(input.browser, Math.min(25_000, remaining))
     await openKilo(input.page)
     await completeOnboarding(target.body)
     await waitForConnectedPrompt(target.prompt)
@@ -111,17 +110,25 @@ async function refreshPolicy(input: {
     if (input.fixture.policyFetches().includes(input.revision)) return target
     await Bun.sleep(400)
   }
-  if (target) return target
   throw new Error(`Policy revision ${input.revision} was not fetched by the packaged Core after reload`)
+}
+
+function chatGroupSlug(group: ChatGroup): string {
+  const digest = createHash("sha256").update(group.key).digest("hex").slice(0, 8)
+  return `${(group.session ?? "default").replace(/[^A-Za-z0-9_.-]/g, "-")}-${digest}`
 }
 
 async function runChatGroup(group: ChatGroup, runtime: Runtime): Promise<CaseResult[]> {
   const results: CaseResult[] = []
+  const slug = chatGroupSlug(group)
+  const logName = `chat-matrix-${slug}.log`
+  const copiedLogs = `chat-matrix-vscode-logs-${slug}`
   const { root, home, workspace, userData } = await prepareRoot(`kmp-vscode-chat-${group.session ?? "default"}-`)
   let browser: Browser | undefined
   let editor: Bun.Subprocess | undefined
   let stdout: Promise<string> | undefined
   let stderr: Promise<string> | undefined
+  let cancelOutput: (() => void) | undefined
   let fixture: ManagedPolicyFixture | undefined
   let loggedIn = false
   let capture: Page | undefined
@@ -152,10 +159,11 @@ async function runChatGroup(group: ChatGroup, runtime: Runtime): Promise<CaseRes
     editor = launched.editor
     stdout = launched.stdout
     stderr = launched.stderr
+    cancelOutput = launched.cancelOutput
     detach = bindAbort(runtime, editor, () => browser)
     browser = await connect(debug, {
       launched,
-      log: join(runtime.artifactDir, "chat-matrix.log"),
+      log: join(runtime.artifactDir, logName),
       signal: runtime.signal,
     })
     const page = await workbench(browser)
@@ -191,7 +199,7 @@ async function runChatGroup(group: ChatGroup, runtime: Runtime): Promise<CaseRes
         fixtureRef.resetCounters()
         const revision = fixtureRef.setPolicy(row.policy)
         fixtureRef.setScript([...row.steps, { kind: "text", text: `Finished ${row.id}.` }])
-        const active = await refreshPolicy({ page, browser, fixture: fixtureRef, revision, session: group.session })
+        const active = await refreshPolicy({ page, browser, fixture: fixtureRef, revision })
         target = active
         const prompt = `E2E ${row.id}: ${row.prompt ?? row.title}`
         await sendPrompt(active.prompt, active.body, prompt)
@@ -257,14 +265,14 @@ async function runChatGroup(group: ChatGroup, runtime: Runtime): Promise<CaseRes
     return results
   } catch (error) {
     if (capture && !aborted(runtime)) {
-      const file = join(runtime.artifactDir, `chat-${group.session ?? "default"}-setup-failed.png`)
+      const file = join(runtime.artifactDir, `chat-${slug}-setup-failed.png`)
       await capture.screenshot({ path: file, animations: "disabled" }).catch(() => undefined)
-      if (existsSync(file)) runtime.screenshots?.push(`chat-${group.session ?? "default"}-setup-failed.png`)
+      if (existsSync(file)) runtime.screenshots?.push(`chat-${slug}-setup-failed.png`)
     }
     throw error
   } finally {
     detach?.()
-    runtime.logs?.push("chat-matrix.log")
+    runtime.logs?.push(logName)
     await cleanup({
       cli: runtime.cli,
       failures: runtime.cleanupFailures,
@@ -272,9 +280,10 @@ async function runChatGroup(group: ChatGroup, runtime: Runtime): Promise<CaseRes
       browser,
       stdout,
       stderr,
-      log: join(runtime.artifactDir, "chat-matrix.log"),
+      cancelOutput,
+      log: join(runtime.artifactDir, logName),
       copyLogsFrom: join(root, "user-data", "logs"),
-      copyLogsTo: join(runtime.artifactDir, "chat-matrix-vscode-logs"),
+      copyLogsTo: join(runtime.artifactDir, copiedLogs),
       fixture,
       workspace,
       root,
@@ -440,6 +449,10 @@ async function applyChecks(
   fixture: ManagedPolicyFixture,
   workspace: string,
 ) {
+  if (result.result === "passed" && result.renderGap) {
+    result.result = "failed"
+    result.error = "Expected policy error was not rendered in the VS Code transcript"
+  }
   const checks = row.checks
   if (!checks) return
   if (checks.mcpCalls !== undefined && result.mcpCalls !== checks.mcpCalls) {
@@ -472,10 +485,6 @@ async function applyChecks(
   ) {
     result.result = "failed"
     result.error = `Expected tool result ${manifestRegExp(checks.toolResultPresent)} missing`
-  }
-  if (result.result === "passed" && result.renderGap) {
-    result.result = "failed"
-    result.error = "Expected policy error was not rendered in the VS Code transcript"
   }
 }
 

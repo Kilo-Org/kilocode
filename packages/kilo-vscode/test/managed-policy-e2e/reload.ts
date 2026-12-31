@@ -148,6 +148,7 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
   let editor: Bun.Subprocess | undefined
   let stdout: Promise<string> | undefined
   let stderr: Promise<string> | undefined
+  let cancelOutput: (() => void) | undefined
   let fixture: ManagedPolicyFixture | undefined
   let loggedIn = false
   let capture: Page | undefined
@@ -196,6 +197,7 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
     editor = launched.editor
     stdout = launched.stdout
     stderr = launched.stderr
+    cancelOutput = launched.cancelOutput
     detach = bindAbort(runtime, editor, () => browser)
     browser = await connect(debug, {
       launched,
@@ -252,15 +254,31 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
         configuration: { disable_client_byok: true, disable_auto_approve: true },
         maxAgeSeconds: 300,
       })
-      active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: revised, target })
+      active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: revised, target: active })
       await waitForValue(settingsText, (text) => notice.test(text), 8_000, "Providers BYOK notice after reload")
       observed.push("restricted: Providers settings refreshed with BYOK restriction notice")
       const shield = active.body.locator("button.prompt-status-button").first()
-      await waitForValue(
-        async () => (await bounded(shield.getAttribute("aria-label").catch(() => ""), 500, "")) ?? "",
-        (value) => /manual approvals/i.test(value),
+      const shieldState = await waitForValue(
+        async () => {
+          const label = (await bounded(shield.getAttribute("aria-label").catch(() => ""), 500, "")) ?? ""
+          const pressed = (await bounded(shield.getAttribute("aria-pressed").catch(() => ""), 500, "")) ?? ""
+          const visible = await bounded(shield.isVisible().catch(() => false), 1_000, false)
+          if (visible) await shield.hover({ force: true, timeout: 5_000 }).catch(() => undefined)
+          else await active.body.locator("button.prompt-more-button").first().click({ timeout: 5_000 }).catch(() => undefined)
+          const text = await bodyText(active.body)
+          return { label, pressed, text }
+        },
+        (value) =>
+          /Your organization requires manual approvals/i.test(value.text) ||
+          (value.label === "Enable auto-approve" && value.pressed !== "true"),
         8_000,
         "auto-approve state to refresh to manual approvals",
+      )
+      observed.push(
+        `restricted: shield label=${shieldState.label} pressed=${shieldState.pressed} tooltip=${
+          /Your organization requires manual approvals[^\n]*/i.exec(shieldState.text)?.[0] ??
+          "(organization-policy wording absent)"
+        }`,
       )
       await openModelPicker(active)
       await waitForValue(
@@ -273,7 +291,7 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
       const restrictedShot = await shoot(`${id}-restricted`)
       if (restrictedShot) shots.push(restrictedShot)
       const restoredRevision = fixtureRef.setPolicy({ kind: "document", maxAgeSeconds: 300 })
-      active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: restoredRevision, target })
+      active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: restoredRevision, target: active })
       await waitForValue(
         settingsText,
         (text) => text.trim().length > 0 && !notice.test(text),
@@ -303,7 +321,7 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
         configuration: { hide_session_dollar_values: true },
         maxAgeSeconds: 300,
       })
-      active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: hiddenRevision, target })
+      active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: hiddenRevision, target: active })
       const hiddenStats = await waitForValue(
         () => headerStats(active),
         (text) => text.trim().length > 0 && !/\$\s?\d/.test(text),
@@ -314,7 +332,7 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
       const hiddenShot = await shoot(`${id}-hidden`)
       if (hiddenShot) shots.push(hiddenShot)
       const restoredRevision = fixtureRef.setPolicy({ kind: "document", maxAgeSeconds: 300 })
-      active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: restoredRevision, target })
+      active = await reloadPolicy({ page, browser, fixture: fixtureRef, revision: restoredRevision, target: active })
       const restoredStats = await waitForValue(
         () => headerStats(active),
         (text) => /\$\s?\d/.test(text),
@@ -456,6 +474,7 @@ async function runReloadCase(scenario: ManifestReloadCase, runtime: Runtime): Pr
       browser,
       stdout,
       stderr,
+      cancelOutput,
       log: join(runtime.artifactDir, `${id}.log`),
       copyLogsFrom: join(root, "user-data", "logs"),
       copyLogsTo: join(runtime.artifactDir, `${id}-vscode-logs`),

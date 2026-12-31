@@ -70,7 +70,7 @@ async function findSettings(browser: Browser) {
   )
 }
 
-async function findProfile(browser: Browser) {
+export async function findProfile(browser: Browser) {
   return await findFrameWhere(
     browser,
     async (frame) => {
@@ -97,17 +97,15 @@ async function refreshUiPolicy(input: {
   revision: number
 }) {
   const deadline = Date.now() + 30_000
-  let target: ChatTarget | undefined
   while (Date.now() < deadline) {
     await reloadServer(input.page)
-    target = await chat(input.browser, Math.min(20_000, Math.max(1_000, deadline - Date.now())))
+    const target = await chat(input.browser, Math.min(20_000, Math.max(1_000, deadline - Date.now())))
     await openKilo(input.page)
     await waitForConnectedPrompt(target.prompt)
     await waitForModel(target.body).catch(() => undefined)
     if (input.fixture.policyFetches().includes(input.revision)) return target
     await Bun.sleep(300)
   }
-  if (target) return target
   throw new Error(`Policy revision ${input.revision} was not fetched after reloading the extension`)
 }
 
@@ -119,6 +117,7 @@ async function runUiCase(scenario: ManifestUiCase, runtime: Runtime): Promise<Ca
   let editor: Bun.Subprocess | undefined
   let stdout: Promise<string> | undefined
   let stderr: Promise<string> | undefined
+  let cancelOutput: (() => void) | undefined
   let fixture: ManagedPolicyFixture | undefined
   let loggedIn = false
   let capture: Page | undefined
@@ -154,6 +153,7 @@ async function runUiCase(scenario: ManifestUiCase, runtime: Runtime): Promise<Ca
     editor = launched.editor
     stdout = launched.stdout
     stderr = launched.stderr
+    cancelOutput = launched.cancelOutput
     detach = bindAbort(runtime, editor, () => browser)
     browser = await connect(debug, {
       launched,
@@ -287,6 +287,7 @@ async function runUiCase(scenario: ManifestUiCase, runtime: Runtime): Promise<Ca
       browser,
       stdout,
       stderr,
+      cancelOutput,
       log: join(runtime.artifactDir, `${scenario.id}.log`),
       copyLogsFrom: join(root, "user-data", "logs"),
       copyLogsTo: join(runtime.artifactDir, `${scenario.id}-vscode-logs`),
@@ -338,14 +339,14 @@ async function runOrgSwitch(input: {
   const expectedChallenge = scenario.expect.text ? manifestRegExp(scenario.expect.text) : undefined
   const deadline = Date.now() + 20_000
   let authorizationUrl = ""
-  let challengeText = await text()
+  let challengeText = ""
   while (Date.now() < deadline) {
     if (browserLog && existsSync(browserLog)) {
       authorizationUrl = readFileSync(browserLog, "utf8").trim()
     }
     challengeText = await text()
-    if (authorizationUrl && challengeText.trim()) break
-    if (expectedChallenge?.test(challengeText) && authorizationUrl) break
+    const challengeReady = expectedChallenge ? expectedChallenge.test(challengeText) : challengeText.trim().length > 0
+    if (authorizationUrl && challengeReady) break
     await Bun.sleep(150)
   }
   observed.push(`challenge: ${challengeText.slice(0, 700)}`)
@@ -445,27 +446,28 @@ async function runTurn(input: {
   if (scenario.expect.text && !manifestRegExp(scenario.expect.text).test(after)) {
     throw new Error(`Expected ${manifestRegExp(scenario.expect.text)} after prompt; text:\n${after.slice(-1200)}`)
   }
+  let active = target
   if (scenario.resolvePolicy) {
     const revision = fixture.setPolicy(scenario.resolvePolicy)
-    await refreshUiPolicy({ page, browser, fixture, revision })
+    active = await refreshUiPolicy({ page, browser, fixture, revision })
     const pattern = scenario.expect.errorCard ?? scenario.expect.text
     if (pattern) {
       await waitForValue(
-        () => bodyText(target.body),
+        () => bodyText(active.body),
         (value) => value.trim().length > 0 && !manifestRegExp(pattern).test(value),
         20_000,
         "in-chat error card to clear after reload",
       )
     }
     const followUp = `E2E ${scenario.id}: recovery probe`
-    await sendPrompt(target.prompt, target.body, followUp)
+    await sendPrompt(active.prompt, active.body, followUp)
     const final = await waitForText(
-      target.body,
+      active.body,
       scenario.expect.textAfter ? manifestRegExp(scenario.expect.textAfter) : new RegExp(`Finished ${scenario.id}\\.`),
       20_000,
       followUp,
     )
-    await waitForIdle(target.body).catch(() => undefined)
+    await waitForIdle(active.body).catch(() => undefined)
     if (scenario.expect.textAfter && !manifestRegExp(scenario.expect.textAfter).test(final)) {
       throw new Error(`Expected ${manifestRegExp(scenario.expect.textAfter)} after recovery; text:\n${final.slice(-1200)}`)
     }
@@ -479,7 +481,7 @@ async function runTurn(input: {
     const stats = await waitForValue(
       async () =>
         await bounded(
-          target.body
+          active.body
             .evaluate((element) => {
               const node = element.querySelector('[data-slot="session-stats"], [data-slot="task-header-stats"]')
               return node ? (node.textContent ?? "") : ""
@@ -556,6 +558,7 @@ async function runUiTurnCase(scenario: ManifestUiCase, runtime: Runtime): Promis
   let editor: Bun.Subprocess | undefined
   let stdout: Promise<string> | undefined
   let stderr: Promise<string> | undefined
+  let cancelOutput: (() => void) | undefined
   let fixture: ManagedPolicyFixture | undefined
   let loggedIn = false
   let capture: Page | undefined
@@ -576,6 +579,7 @@ async function runUiTurnCase(scenario: ManifestUiCase, runtime: Runtime): Promis
     editor = launched.editor
     stdout = launched.stdout
     stderr = launched.stderr
+    cancelOutput = launched.cancelOutput
     detach = bindAbort(runtime, editor, () => browser)
     browser = await connect(debug, {
       launched,
@@ -616,6 +620,7 @@ async function runUiTurnCase(scenario: ManifestUiCase, runtime: Runtime): Promis
       browser,
       stdout,
       stderr,
+      cancelOutput,
       log: join(runtime.artifactDir, `${scenario.id}.log`),
       copyLogsFrom: join(root, "user-data", "logs"),
       copyLogsTo: join(runtime.artifactDir, `${scenario.id}-vscode-logs`),

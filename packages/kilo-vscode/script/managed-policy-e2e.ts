@@ -166,7 +166,8 @@ async function runMode(options: ReturnType<typeof parseArgs>) {
   const prepared = await prepareArtifacts(options)
   await buildDriver({ artifacts: prepared.artifacts, repoRoot: prepared.repo.root })
   const docker = await requireDocker()
-  await ensureDockerImage(imageBuildPlan({ target: prepared.target, dockerDir: prepared.dockerDir }))
+  const image = imageBuildPlan({ target: prepared.target, dockerDir: prepared.dockerDir })
+  await ensureDockerImage(image)
   const name = containerName(`${prepared.repo.commit.slice(0, 8)}-${crypto.randomUUID().slice(0, 8)}`)
   console.log(`[policy-e2e] run ${selection.rows.length} scenario(s) in ${name}`)
   const env = containerEnv({
@@ -179,12 +180,16 @@ async function runMode(options: ReturnType<typeof parseArgs>) {
     selectors: selection.tokens,
     allowBlocked: options.allowBlocked,
   })
+  const reportPath = join(prepared.artifacts, "report.json")
+  rmSync(reportPath, { force: true })
+  rmSync(join(prepared.artifacts, "results.json"), { force: true })
   const result = await runContainer(
     containerPlan({
       target: prepared.target,
       artifacts: prepared.artifacts,
       name,
       env,
+      image: image.image,
       securityOptions: docker.securityOptions,
       uid: process.getuid?.(),
       gid: process.getgid?.(),
@@ -192,9 +197,11 @@ async function runMode(options: ReturnType<typeof parseArgs>) {
   )
   if (result.interrupted) {
     console.error("[policy-e2e] interrupted")
+    if (result.cleanup.status !== "clean") {
+      console.error(`[policy-e2e] cleanup ${result.cleanup.status}: ${result.cleanup.detail ?? "(no detail)"}`)
+    }
     return MANAGED_POLICY_EXIT_CODES.interrupted
   }
-  const reportPath = join(prepared.artifacts, "report.json")
   if (!existsSync(reportPath)) {
     throw new SetupError(
       `Container exited ${result.code} without writing report.json. Check the container output above and the artifacts in ${prepared.artifacts}.`,
@@ -206,6 +213,7 @@ async function runMode(options: ReturnType<typeof parseArgs>) {
     selector: selection.tokens,
     cliSha: prepared.cliSha,
     vsixSha: prepared.vsixSha,
+    caseIds: selection.rows.map((row) => row.id),
   })
   const merged = withCleanup(report, mergeCleanup(report.cleanup, result.cleanup))
   verifyReportEvidence(merged, prepared.artifacts)

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs"
 import { basename, join, relative, resolve } from "node:path"
 import type { ManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
 import { SetupError } from "./errors"
@@ -15,15 +15,7 @@ export function sha256File(path: string): string {
   return sha256(readFileSync(path))
 }
 
-export function isPng(path: string): boolean {
-  if (!existsSync(path)) return false
-  const stat = statSync(path)
-  if (!stat.isFile() || stat.size < PNG.length) return false
-  const bytes = readFileSync(path).subarray(0, PNG.length)
-  return PNG.every((value, index) => bytes[index] === value)
-}
-
-export function screenshotPath(artifactsDir: string, name: string): string | undefined {
+function lexicalPath(artifactsDir: string, name: string): string | undefined {
   if (!name || name.includes("\0")) return undefined
   if (name.startsWith("/") || name.includes("\\")) return undefined
   if (name.split("/").some((part) => part === "..")) return undefined
@@ -32,6 +24,47 @@ export function screenshotPath(artifactsDir: string, name: string): string | und
   const rel = relative(root, file)
   if (!rel || rel.startsWith("..")) return undefined
   return file
+}
+
+function regularFile(path: string): boolean {
+  try {
+    const info = lstatSync(path)
+    return info.isFile() && !info.isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+export function screenshotPath(artifactsDir: string, name: string): string | undefined {
+  const file = lexicalPath(artifactsDir, name)
+  if (!file || !existsSync(file)) return file
+  if (!regularFile(file)) return undefined
+  try {
+    const root = realpathSync(resolve(artifactsDir))
+    const real = realpathSync(file)
+    const rel = relative(root, real)
+    if (!rel || rel.startsWith("..")) return undefined
+    return file
+  } catch {
+    return undefined
+  }
+}
+
+export function isPng(path: string): boolean {
+  if (!regularFile(path)) return false
+  try {
+    if (statSync(path).size < PNG.length) return false
+    const fd = openSync(path, "r")
+    try {
+      const header = Buffer.alloc(PNG.length)
+      const read = readSync(fd, header, 0, PNG.length, 0)
+      return read === PNG.length && PNG.every((value, index) => header[index] === value)
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return false
+  }
 }
 
 export function enforceCaseEvidence(results: CaseResult[], artifactsDir: string): CaseResult[] {
@@ -76,17 +109,22 @@ export function validateScreenshots(report: ManagedPolicyReport, artifactsDir: s
     }
   }
   for (const name of report.artifacts.logs) {
-    if (name.startsWith("/") || name.includes("..") || name.includes("\\")) {
-      throw new SetupError(`Report references an unsafe log path: ${name}`)
-    }
-    if (!existsSync(join(artifactsDir, name))) {
+    const file = screenshotPath(artifactsDir, name)
+    if (!file || !regularFile(file)) {
       throw new SetupError(`Report references missing log artifact: ${name}`)
     }
   }
   const vsix = report.artifacts.vsix
-  if (vsix) {
-    const file = vsix.startsWith("/") ? vsix : join(artifactsDir, vsix)
-    if (!existsSync(file)) throw new SetupError(`Report references missing VSIX artifact: ${vsix}`)
+  if (!vsix) throw new SetupError("Report is missing the VSIX artifact reference")
+  const file = screenshotPath(artifactsDir, vsix)
+  if (!file || !regularFile(file)) {
+    throw new SetupError(`Report references missing or invalid VSIX artifact: ${vsix}`)
+  }
+  const digest = sha256File(file)
+  if (digest !== report.provenance.digests.vsix) {
+    throw new SetupError(
+      `VSIX digest ${digest} does not match report provenance digest ${report.provenance.digests.vsix}`,
+    )
   }
 }
 
@@ -108,9 +146,6 @@ export function declaredScreenshots(artifactsDir: string): string[] {
 
 export function verifyReportEvidence(report: ManagedPolicyReport, artifactsDir: string): void {
   validateArtifactsDir(artifactsDir)
-  if (report.cleanup.status === "failed") {
-    throw new SetupError(`Report cleanup failed: ${report.cleanup.detail ?? "container cleanup failed"}`)
-  }
   if (report.counts.total === 0) throw new SetupError("Report contains no executed cases")
   validateScreenshots(report, artifactsDir)
   const reportFile = existsSync(join(artifactsDir, "report.json"))

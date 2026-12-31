@@ -51,8 +51,12 @@ export async function shellProbe(): Promise<{ shell: string; bash: string }> {
 export async function cliVersion(binary: string): Promise<string> {
   const result = await command(binary, ["--version"], { allowFailure: true, timeout: 15_000 })
   const line = firstLine(result.stdout) ?? firstLine(result.stderr)
-  if (result.exit === 0 && line) return line
-  return `sha256:${(await Bun.file(binary).arrayBuffer()).byteLength.toString(16)}`
+  if (result.exit !== 0 || !line) {
+    throw new SetupError(
+      `Bundled kilo2 --version failed (exit ${result.exit}): ${(result.stderr || result.stdout).trim().slice(-600)}`,
+    )
+  }
+  return line
 }
 
 export function installedExtension(extensionsDir: string): string {

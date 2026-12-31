@@ -73,25 +73,52 @@ export function bindAbort(runtime: Runtime, editor: Bun.Subprocess, browser: () 
 
 export type CommandResult = { exit: number; stdout: string; stderr: string }
 
-function collectStream(stream: ReadableStream<Uint8Array> | undefined) {
-  if (!stream) return { done: Promise.resolve(""), text: () => "" }
+const STREAM_LIMIT = 64 * 1024
+
+function collectStream(stream: ReadableStream<Uint8Array> | undefined, limit = STREAM_LIMIT) {
+  if (!stream) return { done: Promise.resolve(""), text: () => "", cancel: () => undefined }
   const reader = stream.getReader()
   const decoder = new TextDecoder()
   let text = ""
+  let truncated = false
+  let finished = false
+  const append = (chunk: string) => {
+    if (!chunk) return
+    text += chunk
+    if (text.length <= limit) return
+    truncated = true
+    text = text.slice(-limit)
+  }
+  const snapshot = () => (truncated ? `...[truncated]\n${text}` : text)
   const done = (async () => {
     try {
       while (true) {
         const chunk = await reader.read()
         if (chunk.done) break
-        if (chunk.value) text += decoder.decode(chunk.value, { stream: true })
+        if (chunk.value) append(decoder.decode(chunk.value, { stream: true }))
       }
-      text += decoder.decode()
+      append(decoder.decode())
+    } catch {
+      void 0
+    } finally {
+      finished = true
+      try {
+        reader.releaseLock()
+      } catch {
+        void 0
+      }
+    }
+    return snapshot()
+  })()
+  const cancel = () => {
+    if (finished) return
+    try {
+      void reader.cancel().catch(() => undefined)
     } catch {
       void 0
     }
-    return text
-  })()
-  return { done, text: () => text }
+  }
+  return { done, text: snapshot, cancel }
 }
 
 export async function bounded<T>(promise: Promise<T>, milliseconds: number, fallback: T) {
@@ -471,13 +498,19 @@ export async function waitForIdle(body: Locator, timeout = 25_000) {
     text = await bodyText(body)
     const busy = await bounded(
       body
-        .evaluate(
-          (element) =>
-            Boolean(
-              element.querySelector('button[aria-label="Stop"]') ||
-                element.querySelector('[data-slot="session-working"]'),
-            ) || /Writing response|Considering next steps|Esc\s+to stop/i.test((element as HTMLElement).innerText),
-        )
+        .evaluate((element) => {
+          if (element.querySelector('button[aria-label="Stop"]')) return true
+          const working = element.querySelector<HTMLElement>(
+            '.session-dock-state[data-active]:not([aria-hidden="true"]) .session-working',
+          )
+          if (!working) return false
+          return (
+            working.querySelector(".working-indicator") !== null ||
+            /Writing response|Considering next steps|Thinking|Working|Retrying|Delegating|Planning|Gathering context|Searching|Running commands|Making edits|Esc\s+to stop/i.test(
+              working.textContent ?? "",
+            )
+          )
+        })
         .catch(() => true),
       800,
       true,
@@ -569,6 +602,7 @@ export type SessionCleanup = {
   browser?: Browser
   stdout?: Promise<string>
   stderr?: Promise<string>
+  cancelOutput?: () => void
   log: string
   copyLogsFrom?: string
   copyLogsTo?: string
@@ -590,6 +624,11 @@ export async function cleanup(input: SessionCleanup) {
     fail(`VS Code editor cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
   }
   try {
+    try {
+      input.cancelOutput?.()
+    } catch {
+      void 0
+    }
     const [stdout, stderr] = await Promise.all([
       Promise.race([(input.stdout ?? Promise.resolve("")).catch(() => ""), Bun.sleep(2_000).then(() => "")]),
       Promise.race([(input.stderr ?? Promise.resolve("")).catch(() => ""), Bun.sleep(2_000).then(() => "")]),
@@ -679,6 +718,10 @@ export function launch(
     editor,
     stdout: stdout.done,
     stderr: stderr.done,
+    cancelOutput: () => {
+      stdout.cancel()
+      stderr.cancel()
+    },
     output: () => [stdout.text(), stderr.text()].filter(Boolean).join("\n"),
     status: () => ({ exited: exit.code !== null, code: exit.code }),
   }

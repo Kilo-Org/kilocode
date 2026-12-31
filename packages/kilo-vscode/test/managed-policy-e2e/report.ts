@@ -144,7 +144,7 @@ function normalizeContainerFailure(code: number): number {
 
 export function assertReportMatchesRun(
   report: ManagedPolicyReport,
-  expected: { commit: string; selector: string[]; cliSha: string; vsixSha: string },
+  expected: { commit: string; selector: string[]; cliSha: string; vsixSha: string; caseIds: readonly string[] },
 ): void {
   if (report.client !== "vscode") {
     throw new SetupError(`Container report client ${report.client} does not match vscode`)
@@ -169,6 +169,16 @@ export function assertReportMatchesRun(
   ) {
     throw new SetupError(
       `Container report selector ${selected.join(", ") || "(all)"} does not match ${expected.selector.join(", ") || "(all)"}`,
+    )
+  }
+  const actualIds = report.cases.map((entry) => entry.id)
+  const expectedIds = [...expected.caseIds]
+  if (
+    actualIds.length !== expectedIds.length ||
+    [...actualIds].sort().some((value, index) => value !== [...expectedIds].sort()[index])
+  ) {
+    throw new SetupError(
+      `Container report cases (${actualIds.length}) do not match selected cases (${expectedIds.length})`,
     )
   }
 }
