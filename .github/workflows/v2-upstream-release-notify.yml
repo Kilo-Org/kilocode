@@ -42,7 +42,7 @@ jobs:
       UPSTREAM: anomalyco/opencode
     steps:
       # `main`, for the pinned Bun runtime.
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
@@ -107,7 +107,7 @@ jobs:
       # Only checks whether this post was already made; downloads nothing.
       - if: steps.status.outputs.newest != ''
         id: notified
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/v2-sync-notified
           key: ${{ steps.status.outputs.key }}
@@ -128,7 +128,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout the kilo-credentials action
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
@@ -147,7 +147,7 @@ jobs:
         run: mkdir -p .cache && printf '%s\n' "$PAYLOAD" > .cache/slack-payload.json
 
       - name: Notify Slack
-        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           webhook: ${{ steps.creds.outputs.KILOCODE_V2_SYNC_SLACK_WEBHOOK }}
           webhook-type: incoming-webhook
@@ -156,7 +156,7 @@ jobs:
       - name: Mark as notified
         run: mkdir -p .cache/v2-sync-notified && date -u > .cache/v2-sync-notified/marker
 
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/v2-sync-notified
           key: ${{ needs.check.outputs.key }}
