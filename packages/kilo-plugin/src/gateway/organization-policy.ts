@@ -227,13 +227,14 @@ export function evaluate(snapshot: OrganizationPolicySnapshot, event: Permission
     event.message = deniedMessage
     return
   }
-  if (decision === "ask") {
-    event.effect = "ask"
-    return
-  }
-  // No explicit allow from the policy: `disable_auto_approve` and a denied unrestricted mode turn an
-  // auto-approved allow back into a question for a person, as on v1.
-  if (decision === undefined && !snapshot.unrestricted && event.effect === "allow") event.effect = "ask"
+  if (decision === "ask") event.effect = "ask"
+  restrictAutoApproval(event, !snapshot.unrestricted, decision === undefined)
+}
+
+function restrictAutoApproval(event: PermissionEvaluation, prohibited: boolean, absent: boolean) {
+  if (!prohibited || event.effect !== "allow") return
+  if (event.configuredAllowed === true) return
+  if (event.configuredAllowed === false || absent) event.effect = "ask"
 }
 
 const policyOs =

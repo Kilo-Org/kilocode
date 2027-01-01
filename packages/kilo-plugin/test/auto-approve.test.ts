@@ -21,11 +21,13 @@ import { Document, Event, type Entry } from "@opencode/schema/config"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer, Stream } from "effect"
 import { location } from "../../core/test/fixture/location"
 import { testEffect } from "../../core/test/lib/effect"
 import { installPermission } from "../src/agent-manager/permission"
 import { installAutoApprove, autoApproveState, isAutoApproveEnabled } from "../src/auto-approve"
+import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
+import { KiloOrganizationPolicyPlugin } from "../src/gateway/organization-policy"
 
 const resolveIdentity = (file: string) => Effect.succeed(file)
 const document = (value?: boolean, file?: string) =>
@@ -166,6 +168,76 @@ function assertion(input: Partial<Permission.AssertInput> = {}): Permission.Asse
   }
 }
 
+const managedOrganization = "11111111-1111-4111-8111-111111111111"
+
+const readAllowPolicy = (layer: Record<string, unknown> = {}, configuration?: Record<string, true>) => ({
+  schema_version: 2,
+  organization_id: managedOrganization,
+  revision: 1,
+  max_age_seconds: 300,
+  managed: true,
+  policy: {
+    agent_permissions: {
+      layers: [{ schema_version: 2, tools: { read: "allow" }, ...layer }],
+    },
+    ...(configuration ? { client_configuration: configuration } : {}),
+  },
+})
+
+function installManagedPolicy(document: unknown, directory = "/project", fail = false) {
+  return Effect.acquireUseRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () =>
+          fail
+            ? new Response("unavailable", { status: 503 })
+            : Response.json(document, { headers: { etag: '"policy-1"' } }),
+      }),
+    ),
+    (server) =>
+      Effect.gen(function* () {
+        const hooks = yield* PluginHooks.Service
+        const unexpected = () => {
+          throw new Error("Unexpected managed account operation")
+        }
+        const account: ManagedAccountController = {
+          gatewayBase: () => `${server.url.origin}/api/v1`,
+          status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+          authorize: unexpected,
+          reconnect: unexpected,
+          profile: unexpected,
+          balance: unexpected,
+          logout: unexpected,
+          authorizeGateway: unexpected,
+          organization: async () => managedOrganization,
+          policyToken: async () => ({
+            access: "policy-read-token",
+            expiresAt: Date.now() + 60_000,
+            origin: server.url.origin,
+            organization: managedOrganization,
+            accountVersion: "v-org",
+          }),
+        }
+        const ctx = {
+          location: { directory },
+          provider: { transform: () => Effect.void, reload: () => Effect.void },
+          permission: {
+            hook: (_name: "evaluate", fn: (event: never) => Effect.Effect<void>) =>
+              hooks.register("permission", "evaluate", fn as never),
+          },
+          session: { hook: () => Effect.void },
+          event: { subscribe: () => Stream.never },
+        }
+        yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+          Effect.provideService(ManagedAccount, account),
+        )
+      }),
+    (server) => Effect.sync(() => server.stop(true)),
+  )
+}
+
 describe("KiloAutoApprovePlugin", () => {
   it.effect("reports effective enabled, narrowed and disabled state through its RPC", () =>
     Effect.gen(function* () {
@@ -202,6 +274,57 @@ describe("KiloAutoApprovePlugin", () => {
       const permission = yield* Permission.Service
       const blocked = yield* permission.assert(assertion()).pipe(Effect.flip)
       expect(blocked).toBeInstanceOf(Permission.BlockedError)
+    }),
+  )
+
+  it.effect("blocks global auto-approve when the organization disables automatic approval, even for an allowed action", () =>
+    Effect.gen(function* () {
+      yield* setup([document(true, "/global/kilo2.json")])
+      yield* installManagedPolicy(readAllowPolicy({}, { disable_auto_approve: true }))
+      const permission = yield* Permission.Service
+      expect(yield* permission.ask(assertion())).toMatchObject({ effect: "ask" })
+      expect(yield* permission.list()).toHaveLength(1)
+    }),
+  )
+
+  it.effect("blocks global auto-approve when the organization prohibits unrestricted mode, even for an allowed action", () =>
+    Effect.gen(function* () {
+      yield* setup([document(true, "/global/kilo2.json")])
+      yield* installManagedPolicy(readAllowPolicy({ unrestricted_mode: "deny" }))
+      const permission = yield* Permission.Service
+      expect(yield* permission.ask(assertion())).toMatchObject({ effect: "ask" })
+      expect(yield* permission.list()).toHaveLength(1)
+    }),
+  )
+
+  it.effect("keeps global auto-approve for an allowed action when the organization permits unrestricted work", () =>
+    Effect.gen(function* () {
+      yield* setup([document(true, "/global/kilo2.json")])
+      yield* installManagedPolicy(readAllowPolicy())
+      const permission = yield* Permission.Service
+      expect(yield* permission.ask(assertion())).toEqual({ id: Permission.ID.create("per_test"), effect: "allow" })
+    }),
+  )
+
+  it.effect("does not treat a zero-resource ask as a configured allow when automatic approval is disabled", () =>
+    Effect.gen(function* () {
+      yield* setup([document(true, "/global/kilo2.json")])
+      yield* installManagedPolicy(readAllowPolicy({}, { disable_auto_approve: true }))
+      const permission = yield* Permission.Service
+      expect(yield* permission.ask(assertion({ id: Permission.ID.create("per_empty"), resources: [] }))).toMatchObject(
+        { effect: "ask" },
+      )
+      expect(yield* permission.list()).toHaveLength(1)
+    }),
+  )
+
+  it.effect("fails closed instead of auto-approving when the organization policy is unavailable", () =>
+    Effect.gen(function* () {
+      yield* setup([document(true, "/global/kilo2.json")])
+      yield* installManagedPolicy(readAllowPolicy(), "/project", true)
+      const permission = yield* Permission.Service
+      expect(yield* permission.ask(assertion())).toMatchObject({ effect: "deny" })
+      expect(yield* permission.list()).toEqual([])
     }),
   )
 
@@ -268,6 +391,49 @@ describe("KiloAutoApprovePlugin", () => {
       const remaining = yield* permission.list()
       expect(remaining.map((item) => item.id)).toEqual([interactiveID])
       yield* Fiber.interrupt(interactiveFiber)
+    }),
+  )
+
+  it.effect("does not drain pending requests when the organization disables automatic approval", () =>
+    Effect.gen(function* () {
+      yield* setup([])
+      yield* installManagedPolicy(readAllowPolicy({}, { disable_auto_approve: true }))
+      const permission = yield* Permission.Service
+      const hooks = yield* PluginHooks.Service
+      const bus = yield* Bus.Service
+      const firstID = Permission.ID.create("per_drain_first")
+      const secondID = Permission.ID.create("per_drain_second")
+      const firstAsked = yield* Deferred.make<void>()
+      const secondAsked = yield* Deferred.make<void>()
+      const checked = yield* Deferred.make<void>()
+      const unsubscribe = yield* bus.listen((event) => {
+        if (event.type !== Permission.Event.Asked.type) return Effect.void
+        const request = event.data as Permission.Request
+        if (request.id === firstID) return Deferred.succeed(firstAsked, undefined).pipe(Effect.asVoid)
+        if (request.id === secondID) return Deferred.succeed(secondAsked, undefined).pipe(Effect.asVoid)
+        return Effect.void
+      })
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const first = yield* permission.assert(assertion({ id: firstID })).pipe(Effect.forkScoped)
+      const second = yield* permission.assert(assertion({ id: secondID })).pipe(Effect.forkScoped)
+      yield* Deferred.await(firstAsked)
+      yield* Deferred.await(secondAsked)
+      let evaluations = 0
+      yield* hooks.register("permission", "evaluate", (event) => {
+        if (event.action !== "read") return Effect.void
+        evaluations++
+        return evaluations === 2 ? Deferred.succeed(checked, undefined).pipe(Effect.asVoid) : Effect.void
+      })
+
+      entries.splice(0, entries.length, document(true, "/global/kilo2.json"))
+      yield* bus.publish(Event.Updated, {})
+      yield* Deferred.await(checked)
+
+      const remaining = yield* permission.list()
+      expect(remaining.map((item) => item.id).sort()).toEqual([firstID, secondID].sort())
+      yield* Fiber.interrupt(first)
+      yield* Fiber.interrupt(second)
     }),
   )
 })
