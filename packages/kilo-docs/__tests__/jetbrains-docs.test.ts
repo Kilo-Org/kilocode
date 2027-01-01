@@ -65,6 +65,14 @@ describe("JetBrains documentation", () => {
     expect(cloud).toContain("dismisses the reference from this IDE")
   })
 
+  it("documents worktree creation from local and origin branches", () => {
+    const worktrees = section(jetbrains(), "## Chat and worktrees", "\n### Worktree setup scripts")
+
+    expect(worktrees).toContain(
+      "**From Branch** to check out an existing local branch or a branch from origin that is not already checked out in another worktree",
+    )
+  })
+
   it("documents organization-managed session cost hiding", () => {
     const policies = section(jetbrains(), "## Organization-managed policies", "\n{% callout")
 
