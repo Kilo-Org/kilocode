@@ -1,5 +1,23 @@
 # @kilocode/cli
 
+## 7.11.5
+
+### Minor Changes
+
+- [#17758](https://github.com/Kilo-Org/kilocode/pull/17758) [`cc8c775`](https://github.com/Kilo-Org/kilocode/commit/cc8c775d1cf81db099711121f66b5978409b99c6) - Apply organization shell policy to sh, dash and ksh. Shared command allow, ask and deny rules now cover these POSIX-family shells, while unsupported or uninterpretable input stays blocked or requires approval.
+
+### Patch Changes
+
+- [#17732](https://github.com/Kilo-Org/kilocode/pull/17732) [`be63de8`](https://github.com/Kilo-Org/kilocode/commit/be63de8555ef877eaf0e7b750a776fb90720ccc9) - Apply managed dollar-value visibility to authorized Cloud session history so costs stay visible under permissive or personal settings and are hidden when the organization policy requires it.
+
+- [#17730](https://github.com/Kilo-Org/kilocode/pull/17730) [`6eb7e8b`](https://github.com/Kilo-Org/kilocode/commit/6eb7e8b62a0315546b92b0f802c33caed359b81f) - Avoid repeated authorization requests for permissions missing from older sign-ins. Keep web search available when managed Exa access is unavailable, and use `kilo account login` for ACP sign-in and search recovery.
+
+- [#17795](https://github.com/Kilo-Org/kilocode/pull/17795) [`d26d959`](https://github.com/Kilo-Org/kilocode/commit/d26d959bbbf7aa7030d03624d08a13558c2b7bdd) - Fix managed shell policy evaluation for quoted arguments, `env -C` working directories and GNU `time` output options so organization shell rules remain enforced.
+
+- [#17731](https://github.com/Kilo-Org/kilocode/pull/17731) [`5cff73c`](https://github.com/Kilo-Org/kilocode/commit/5cff73cbc021f7deeda73b72c6d5a166cd92d023) - Show the manual-only approval message in the Core v1 TUI when an organization disables automatic approval, while keeping organization asks one-time and local choices unchanged.
+
+- [#17777](https://github.com/Kilo-Org/kilocode/pull/17777) [`5dca021`](https://github.com/Kilo-Org/kilocode/commit/5dca0216ad012cfe673c1e761c9cd2f57035221e) - Honor an absolute `XDG_DATA_HOME` for the Kilo account store on Windows, matching Linux; when unset, Windows keeps using the known Local AppData location (`%LOCALAPPDATA%\kilo-uts`).
+
 ## 7.11.3
 
 ### Minor Changes

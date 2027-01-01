@@ -1,5 +1,11 @@
 # kilo-code
 
+## 7.11.5
+
+### Patch Changes
+
+- [#17801](https://github.com/Kilo-Org/kilocode/pull/17801) [`509ebea`](https://github.com/Kilo-Org/kilocode/commit/509ebea14e13ade6413ffb5c0de1d198fd0b0386) - Keep the VS Code chat send disabled while provider state is loading so an early send no longer renders a misleading `Select model` card instead of the organization update-required permission policy error.
+
 ## 7.11.3
 
 ### Minor Changes

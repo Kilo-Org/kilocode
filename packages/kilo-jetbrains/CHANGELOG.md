@@ -1,5 +1,31 @@
 # Changelog
 
+## 7.12.0
+
+### Minor Changes
+
+- [#17809](https://github.com/Kilo-Org/kilocode/pull/17809) [`d050316`](https://github.com/Kilo-Org/kilocode/commit/d050316c55b5aab8f7f84362784f4a07807a39a7) - Expose the Agent Manager MCP server by default in JetBrains **Integrations** settings: agents can create worktrees and cloud workspaces with starting prompts, read PR status as shown in the UI, and list or run workflows in sessions. Kilo core automatically registers the server for open projects and sessions, and the Integrations toggle stops the local server and unregisters it when turned off.
+
+- [#17611](https://github.com/Kilo-Org/kilocode/pull/17611) [`71d9b15`](https://github.com/Kilo-Org/kilocode/commit/71d9b152da378e13ab9d01aa5f955794ae040006) - Select a Cloud environment when creating a Cloud workspace in the JetBrains plugin, including an explicit None choice, scoped remembered selection and mutual exclusion with additional repositories.
+
+### Patch Changes
+
+- [#17605](https://github.com/Kilo-Org/kilocode/pull/17605) [`5d38329`](https://github.com/Kilo-Org/kilocode/commit/5d383296f28dcd03b3807c8112cd6bc5c9cb5e2d) - Show the concrete failure message from a failed turn in the JetBrains outcome footer instead of only the generic failure text when the transcript has no error card.
+
+- [#17631](https://github.com/Kilo-Org/kilocode/pull/17631) [`330f3ba`](https://github.com/Kilo-Org/kilocode/commit/330f3ba8146dfaa05e0887b8e2c8205690839c1f) - Keep the New Cloud Workspace environment picker in sync: reload the Cloud environment catalog when the dialog regains focus, and cover switching between saved environments end to end. Mark the Agent Manager Cloud Task action as Beta and tighten the spacing next to the profile and environment settings gears.
+
+- [#17733](https://github.com/Kilo-Org/kilocode/pull/17733) [`2778d77`](https://github.com/Kilo-Org/kilocode/commit/2778d774631cde17a72e335575750ff669c2deff) - Show organization-disabled automatic approval as a manual-only approval in JetBrains permission cards, keep organization one-time asks and local asks distinct, and prevent automatic replies or saved rules from widening them.
+
+- [#17629](https://github.com/Kilo-Org/kilocode/pull/17629) [`ff6bc9e`](https://github.com/Kilo-Org/kilocode/commit/ff6bc9ec19ce0d5a62d08d36f795fb1b05a0a6f4) - Keep the prompt navigator popup scrolled to the hovered row when it opens on the latest prompt, instead of jumping back toward the top after rows finish laying out.
+
+- [#17762](https://github.com/Kilo-Org/kilocode/pull/17762) [`2237324`](https://github.com/Kilo-Org/kilocode/commit/22373248ae8895b8b66bbf2f30d0e194c6b724d0) - Keep session cost hidden in JetBrains when organization policy restricts it or visibility cannot be verified, including restored and hosted history, while keeping token counts visible and re-evaluating on scope switches, reconnects and policy expiry.
+
+- [#17759](https://github.com/Kilo-Org/kilocode/pull/17759) [`79a7a12`](https://github.com/Kilo-Org/kilocode/commit/79a7a120512a94b0d5ab463fc2aef3b4842587d5) - Start the initial prompt of a worktree created in the background and expand a collapsed Agent Manager section when a worktree is added to it.
+
+- [#17616](https://github.com/Kilo-Org/kilocode/pull/17616) [`1575c80`](https://github.com/Kilo-Org/kilocode/commit/1575c80acf89f052225a94141997b8ad03d991c0) - Only focus a newly created local or Cloud worktree editor when the editor and Agent Manager selection stay unchanged during creation; otherwise keep the current editor and selection focused.
+
+- [#17806](https://github.com/Kilo-Org/kilocode/pull/17806) [`1cd3cfd`](https://github.com/Kilo-Org/kilocode/commit/1cd3cfdb898b1394961692c966045a58146bf79a) - Allow creating worktrees from branches that exist only on `origin`, show each worktree row's branch and merge base as `branch → base`, and compare worktree diffs against the recorded base branch.
+
 ## 7.10.1
 
 ### Patch Changes
