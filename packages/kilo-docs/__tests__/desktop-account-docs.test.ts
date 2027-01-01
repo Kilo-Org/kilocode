@@ -78,6 +78,7 @@ describe("desktop account documentation", () => {
     expect(agentSessions).toContain("isolated from the calling chat")
     expect(agentSessions).toContain("A new worktree uses the default branch by default")
     expect(agentSessions).toContain("optional tabs")
+    expect(agentSessions).toContain("using the tab types listed under [Open a tab group](#open-a-tab-group)")
     expect(agentSessions).toContain("opening a session doesn't start an agent automatically")
     expect(agentSessions).toContain(
       "start a peer agent in its own session or in a session it created",
@@ -90,12 +91,8 @@ describe("desktop account documentation", () => {
     expect(agentSessions).toContain("at most three unarchived sessions")
     expect(agentSessions).toContain("at most five active peer agent chats at once")
     expect(agentSessions).toContain("Subagents can't open sessions or start peer agents")
-    expect(agentSessions).toContain("can't start further peer agents")
     expect(agentSessions).toContain(
-      "started by an agent can't open sessions or start further peer agents, including after you restart Kilo Desktop",
-    )
-    expect(agentSessions).toContain(
-      "Agents can only start peer agents in their own session or in a session an agent created",
+      "Sessions started by an agent can't open sessions or start further peer agents, including after you restart Kilo Desktop",
     )
   })
 
