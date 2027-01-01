@@ -131,7 +131,7 @@ recordingIt.live("carries trusted MCP provenance and never calls the server when
       sessionID: "ses_provenance" as never,
       agent: "build" as never,
       messageID: "msg_provenance" as never,
-      toolCallID: "call_1",
+      id: "call_1",
       codemode: false,
       cancel: undefined,
       abort: undefined,

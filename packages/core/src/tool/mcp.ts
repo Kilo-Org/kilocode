@@ -65,6 +65,7 @@ export const layer = Layer.effect(
                       action: name(tool.server, tool.name),
                       resources: ["*"],
                       save: ["*"],
+                      // kilocode_change start - managed MCP policy provenance
                       metadata: {
                         input: input ?? {},
                         origins: [
@@ -73,10 +74,20 @@ export const layer = Layer.effect(
                             key: name(tool.server, tool.name),
                             ...(origin.url === undefined ? {} : { url: origin.url }),
                           },
-                        ], // kilocode_change - trusted provenance
+                        ],
                       },
+                      // kilocode_change end
                       ...Permission.invocation(context),
                     })
+                    // kilocode_change start - managed MCP policy provenance: recheck before execution
+                    const current = yield* mcp.origin(tool.server)
+                    if (
+                      current.token !== origin.token ||
+                      current.url !== origin.url ||
+                      current.pattern !== origin.pattern
+                    )
+                      return yield* new ToolFailure({ message: `MCP server "${tool.server}" changed before execution` })
+                    // kilocode_change end
                     const result = yield* mcp
                       .callTool({
                         server: tool.server,

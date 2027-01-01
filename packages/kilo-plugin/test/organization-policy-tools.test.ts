@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer, Schema, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -39,6 +39,7 @@ import { location } from "../../core/test/fixture/location"
 import { tmpdirScoped, withTempDir } from "../../core/test/fixture/tmpdir"
 import { testEffect } from "../../core/test/lib/effect"
 import { executeTool, registerToolPlugin, toolIdentity } from "../../core/test/lib/tool"
+import { customPluginTool } from "@opencode/core/kilocode/tool/provenance"
 import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 import { KiloOrganizationPolicyPlugin } from "../src/gateway/organization-policy"
 
@@ -245,11 +246,11 @@ const fileExists = (file: string) =>
     ),
   )
 
-const seeded = (
+const seeded = <R>(
   files: Record<string, string>,
   rules: Permission.Ruleset,
   layers: readonly PolicyLayer[],
-  body: (directory: string, registry: Tool.Interface) => Effect.Effect<void, unknown, never>,
+  body: (directory: string, registry: Tool.Interface) => Effect.Effect<void, unknown, R>,
   configuration?: PolicyConfiguration,
 ) =>
   withTempDir((tmp) =>
@@ -264,6 +265,26 @@ const seeded = (
       ),
     ),
   )
+
+const customTool = (name: string, onExecute: () => void) => ({
+  name,
+  description: name,
+  input: Schema.Struct({}),
+  output: Schema.String,
+  execute: () =>
+    Effect.sync(() => {
+      onExecute()
+      return { output: name }
+    }),
+})
+
+let customCallCounter = 0
+const customCall = (name: string) => ({
+  sessionID,
+  ...toolIdentity,
+  agent,
+  call: { type: "tool-call" as const, id: `call-${name}-${++customCallCounter}`, name, input: {} },
+})
 
 const allowReadEdit = localRules(
   affect("read", "*", "allow"),
@@ -605,6 +626,74 @@ describe("organization policy built-in tool enforcement", () => {
     ),
   )
 
+  it.live("enforces custom_tools by trusted plugin or project source and never runs a denied handler", () =>
+    seeded(
+      { "allowed.txt": "public\n" },
+      localRules(
+        affect("read", "*", "allow"),
+        affect("lint_*", "*", "allow"),
+      ),
+      [
+        {
+          schema_version: 2,
+          tools: { read: "allow" },
+          custom_tools: {
+            fallback: "deny",
+            rules: [
+              { pattern: "lint_*", action: "allow", source: "plugin" },
+              { pattern: "lint_special", action: "allow", source: "project" },
+            ],
+          },
+        },
+      ],
+      (_directory, registry) =>
+        Effect.gen(function* () {
+          const permission = yield* Permission.Service
+          const calls = { plugin: 0, project: 0, special: 0 }
+          yield* registry.transform((editor) => {
+            editor.add(customPluginTool(customTool("lint_report", () => calls.plugin++), "plugin", permission))
+            editor.add(customPluginTool(customTool("lint_project", () => calls.project++), "project", permission))
+            editor.add(customPluginTool(customTool("lint_special", () => calls.special++), "project", permission))
+          })
+          expect(yield* executeTool(registry, call("read", { path: "allowed.txt" }))).toMatchObject({
+            status: "completed",
+          })
+          expect(yield* executeTool(registry, customCall("lint_report"))).toMatchObject({ status: "completed" })
+          expect(calls.plugin).toBe(1)
+          expect(yield* executeTool(registry, customCall("lint_project"))).toMatchObject(blockedByOrg)
+          expect(calls.project).toBe(0)
+          expect(yield* executeTool(registry, customCall("lint_special"))).toMatchObject({ status: "completed" })
+          expect(calls.special).toBe(1)
+        }),
+    ),
+  )
+
+  it.live("classifies a custom tool named like a built-in by provenance, not its name", () =>
+    seeded(
+      {},
+      allowReadEdit,
+      [
+        {
+          schema_version: 2,
+          custom_tools: {
+            fallback: "allow",
+            rules: [{ pattern: "read", action: "deny", source: "project" }],
+          },
+        },
+      ],
+      (_directory, registry) =>
+        Effect.gen(function* () {
+          const permission = yield* Permission.Service
+          let calls = 0
+          yield* registry.transform((editor) => {
+            editor.add(customPluginTool(customTool("read", () => calls++), "project", permission))
+          })
+          expect(yield* executeTool(registry, customCall("read"))).toMatchObject(blockedByOrg)
+          expect(calls).toBe(0)
+        }),
+    ),
+  )
+
   it.live("enforces mcp_tools and custom_tools only from trusted call-site provenance", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
@@ -661,6 +750,9 @@ describe("organization policy built-in tool enforcement", () => {
         expect(yield* ask("lint_report", [{ kind: "custom", key: "lint_report", source: "project" }])).toMatchObject({
           effect: "deny",
         })
+        // Missing source cannot satisfy the source-constrained allow and falls to the deny fallback.
+        expect(yield* ask("lint_report", [{ kind: "custom", key: "lint_report" }])).toMatchObject({ effect: "deny" })
+        expect(yield* ask("lint_report", [])).toMatchObject({ effect: "allow" })
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )

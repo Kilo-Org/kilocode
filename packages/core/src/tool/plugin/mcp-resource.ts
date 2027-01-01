@@ -34,11 +34,14 @@ export const Plugin = {
               // Listing every server checks each server name so per-server rules still apply.
               const servers =
                 input.server === undefined ? (yield* mcp.servers()).map((server) => server.name) : [input.server]
-              const origins = yield* Effect.forEach(servers, (server) =>
-                mcp.origin(server).pipe(
-                  Effect.map((origin) => ({ kind: "mcp" as const, key: origin.pattern, ...(origin.url ? { url: origin.url } : {}) })),
-                ),
-              ) // kilocode_change - trusted MCP provenance
+              // kilocode_change start - managed MCP policy provenance
+              const checked = yield* Effect.forEach(servers, (server) => mcp.origin(server))
+              const origins = checked.map((origin) => ({
+                kind: "mcp" as const,
+                key: origin.pattern,
+                ...(origin.url ? { url: origin.url } : {}),
+              }))
+              // kilocode_change end
               yield* permission.assert({
                 action: "opencode_list_mcp_resources",
                 resources: servers,
@@ -46,6 +49,18 @@ export const Plugin = {
                 metadata: { origins }, // kilocode_change
                 ...Permission.invocation(context),
               })
+              // kilocode_change start - managed MCP policy provenance: recheck before execution
+              const current = yield* Effect.forEach(servers, (server) => mcp.origin(server))
+              if (
+                current.some(
+                  (origin, index) =>
+                    origin.pattern !== checked[index]?.pattern ||
+                    origin.url !== checked[index]?.url ||
+                    origin.token !== checked[index]?.token,
+                )
+              )
+                return yield* new ToolFailure({ message: "MCP server changed before execution" })
+              // kilocode_change end
               if (input.server === undefined) return { output: yield* mcp.resourceCatalog() }
               return { output: yield* mcp.resources({ server: input.server }) }
             }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error }))),
@@ -71,13 +86,26 @@ export const Plugin = {
                 action: "opencode_read_mcp_resource",
                 resources: [`${input.server}:${input.uri}`],
                 save: [`${input.server}:*`],
+                // kilocode_change start - managed MCP policy provenance
                 metadata: {
                   server: input.server,
                   uri: input.uri,
                   origins: [{ kind: "mcp", key: origin.pattern, ...(origin.url ? { url: origin.url } : {}) }],
-                }, // kilocode_change
+                },
+                // kilocode_change end
                 ...Permission.invocation(context),
               })
+              // kilocode_change start - managed MCP policy provenance: recheck before execution
+              const current = yield* mcp.origin(input.server)
+              if (
+                current.token !== origin.token ||
+                current.url !== origin.url ||
+                current.pattern !== origin.pattern
+              )
+                return yield* new ToolFailure({
+                  message: `MCP server "${input.server}" changed before execution`,
+                })
+              // kilocode_change end
               const resource = yield* mcp.readResource(input)
               if (!resource)
                 return yield* new ToolFailure({

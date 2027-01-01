@@ -1081,7 +1081,7 @@ describe("organization permission policy", () => {
     }),
   )
 
-  it.effect("projects statements() to deny everything for valid v2 sections the evaluator does not enforce yet", () =>
+  it.effect("projects statements() to deny everything for valid v2 shell sections not enforceable by the statement seam", () =>
     Effect.sync(() => {
       const parsed = (...layers: Record<string, unknown>[]) => {
         const policy = KiloPermissionPolicy.parse({
@@ -1102,17 +1102,24 @@ describe("organization permission policy", () => {
         { action: "tool.use", resource: "bash:*", effect: "deny" },
       ])
       expect(ManagedPolicy.decision(toolsOnly, "tool.use", "read:/tmp/file")).toBe("allow")
-      for (const section of [
-        { shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
-        { mcp_tools: { fallback: "allow", rules: [] } },
-        { custom_tools: { fallback: "allow", rules: [] } },
-      ]) {
-        const projected = statements(parsed({ tools: { webfetch: "ask" }, ...section }))
-        expect(projected).toEqual(wildcard)
-        for (const action of ["shell", "bash", "read", "webfetch"]) {
-          expect(ManagedPolicy.decision(projected, "tool.use", `${action}:anything`)).toBe("deny")
-        }
+      const shellProjected = statements(
+        parsed({ tools: { webfetch: "ask" }, shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } }),
+      )
+      expect(shellProjected).toEqual(wildcard)
+      for (const action of ["shell", "bash", "read", "webfetch"]) {
+        expect(ManagedPolicy.decision(shellProjected, "tool.use", `${action}:anything`)).toBe("deny")
       }
+      // Provenance-aware mcp_tools and custom_tools are enforced by decide from call-site origins, not by
+      // the statement seam, so they do not project a wildcard deny.
+      expect(
+        statements(
+          parsed({
+            tools: { webfetch: "ask" },
+            mcp_tools: { fallback: "allow", rules: [] },
+            custom_tools: { fallback: "allow", rules: [] },
+          }),
+        ),
+      ).toEqual([])
       // A single layer with such a section denies the whole policy, matching decide().
       expect(
         statements(

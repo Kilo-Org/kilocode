@@ -11,6 +11,10 @@ import type {
 import { EventManifest } from "@opencode/schema/event-manifest"
 import type { Event } from "@opencode/schema/event"
 import { ServerConfig } from "@opencode/schema/mcp"
+// kilocode_change start - custom plugin tool provenance from the resolved plugin source
+import type { Source as PluginSource } from "@opencode/schema/plugin"
+import * as CustomToolProvenance from "../kilocode/tool/provenance.js"
+// kilocode_change end
 import { App } from "../app.js"
 import { Clock, Effect, Schema, Stream } from "effect"
 import { Agent } from "../agent.js"
@@ -60,7 +64,12 @@ const isRpcType = (type: string): type is RpcEvent["type"] => type.startsWith("r
 const isRpcEvent = (event: Event.Payload): event is RpcEvent => isRpcType(event.type)
 const isPublicEvent = (event: Event.Payload): event is EventManifest.ServerEvent | RpcEvent =>
   EventManifest.isServer(event) || isRpcEvent(event)
-export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interface, "list">, pluginID: string) {
+// kilocode_change start - custom plugin tool provenance from the resolved plugin source
+export const make = Effect.fn("PluginHost.make")(function* (
+  plugin: Pick<Interface, "list"> & { readonly source?: PluginSource },
+  pluginID: string,
+) {
+  // kilocode_change end
   const app = yield* App.Service
   const agents = yield* Agent.Service
   const artifacts = yield* Artifact.Service
@@ -75,6 +84,9 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
   const mcp = yield* Mcp.Service
   const environment = yield* Environment.Service
   const location = yield* Location.Service
+  // kilocode_change start - custom plugin tool provenance from the resolved plugin source
+  const customToolSource = CustomToolProvenance.pluginToolSource(plugin.source, location.project)
+  // kilocode_change end
   const reference = yield* Reference.Service
   const rpc = yield* Rpc.Service
   const skill = yield* Skill.Service
@@ -565,7 +577,26 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
       hook: (name, callback) => hooks.register("shell", name, callback),
     },
     tool: {
-      transform: tools.transform,
+      // kilocode_change start - stamp custom plugin tools so policy can trust their source
+      transform: (callback) =>
+        tools.transform((editor) =>
+          callback(
+            customToolSource === undefined
+              ? editor
+              : {
+                  ...editor,
+                  add: (tool) =>
+                    editor.add(CustomToolProvenance.customPluginTool(tool, customToolSource, permission)),
+                  update: (id, update) =>
+                    editor.update(id, (tool) => {
+                      update(tool)
+                      const source = CustomToolProvenance.customToolSource(tool)
+                      if (source) tool.execute = CustomToolProvenance.customPluginTool(tool, source, permission, id).execute
+                    }),
+                },
+          ),
+        ),
+      // kilocode_change end
       reload: tools.reload,
       list: tools.list,
       hook: (name, callback) => hooks.register("tool", name, callback),

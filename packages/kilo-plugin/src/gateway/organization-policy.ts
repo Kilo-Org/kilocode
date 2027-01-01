@@ -207,8 +207,11 @@ const originsOf = (event: Pick<PermissionEvaluation, "metadata">): KiloPermissio
     if (origin.kind === "mcp") {
       origins.push({ kind: "mcp", key: origin.key, ...(typeof origin.url === "string" ? { url: origin.url } : {}) })
     } else if (origin.kind === "custom") {
-      if (origin.source !== "plugin" && origin.source !== "project") continue
-      origins.push({ kind: "custom", key: origin.key, source: origin.source })
+      origins.push({
+        kind: "custom",
+        key: origin.key,
+        ...(origin.source === "plugin" || origin.source === "project" ? { source: origin.source } : {}),
+      })
     }
   }
   return origins
