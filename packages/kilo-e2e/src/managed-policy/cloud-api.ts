@@ -175,6 +175,8 @@ async function readBoundedJson(response: Response, limit: number): Promise<Bound
     } catch {
       return { ok: false }
     }
+  } catch {
+    return { ok: false }
   } finally {
     void reader.cancel().catch(() => undefined)
   }

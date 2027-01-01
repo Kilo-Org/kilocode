@@ -264,6 +264,44 @@ describe("real Cloud API execution mode", () => {
     }
   })
 
+  test("wraps streamed body read failures as redacted invalid-response errors", async () => {
+    const failingBody = () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error(`stream failure ${TOKEN}`))
+        },
+      })
+    const failing = Object.assign(
+      async (input: string | URL | Request) => {
+        if (String(input).includes("/api/profile")) {
+          return new Response(failingBody(), {
+            status: 200,
+            headers: { "content-type": "application/json", "cache-control": "private, no-store" },
+          })
+        }
+        return new Response(failingBody(), {
+          status: 200,
+          headers: {
+            "content-type": "application/vnd.kilo.permission-policy+json",
+            etag: '"wire-stream"',
+          },
+        })
+      },
+      { preconnect() {} },
+    )
+    const execution = createCloudApiExecution(parseCloudApiExecution(baseEnv()), { fetch: failing })
+    for (const run of [() => execution.readProfileContext(), () => execution.readPolicy()]) {
+      try {
+        await run()
+        throw new Error("Expected a CloudApiError")
+      } catch (error) {
+        if (!(error instanceof CloudApiError)) throw error
+        expect(error.code).toBe("invalid-response")
+        expect(error.message).not.toContain(TOKEN)
+      }
+    }
+  })
+
   test("redacts the bearer token from transport errors", async () => {
     const failing = Object.assign(
       async () => {
