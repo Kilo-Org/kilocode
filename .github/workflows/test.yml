@@ -231,6 +231,12 @@ jobs:
       # kilocode_change end
 
       # kilocode_change start
+      # Run separately from parallel shards to keep timing noise out of the benchmark.
+      - name: Measure CLI server startup
+        if: matrix.settings.run && matrix.settings.os == 'linux' && matrix.settings.index == 1 && github.event_name != 'pull_request'
+        working-directory: packages/opencode
+        run: bun test ./test/kilocode/serve-startup.bench.ts
+
       - name: Publish unit reports
         if: always() && matrix.settings.run
         uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6.4.0
@@ -258,6 +264,7 @@ jobs:
             .artifacts/unit/junit.xml
             packages/*/.artifacts/unit/junit.xml
             packages/opencode/.artifacts/unit/startup.json
+            packages/opencode/.artifacts/unit/serve-startup.json
       # kilocode_change end
 
   # kilocode_change start

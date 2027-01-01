@@ -257,3 +257,20 @@ Regenerate the SDK and OpenAPI spec so `/doc` and typed clients stay in sync:
 ```
 
 See `AGENTS.md` for the full rationale.
+
+## 11. Server startup benchmark
+
+From `packages/opencode`, run `bun test ./test/kilocode/serve-startup.bench.ts` on Linux or macOS.
+This measures process launch through the first listening URL printed after `Server.listen`.
+It includes CLI bootstrap and a fresh in-memory database, excluding the bundle build,
+npm launcher, first request and shutdown. Each process has a fresh home and an offline
+fetch stub. Telemetry is on or off, with or without a synthetic Conda installation
+that sleeps one second on the offline info lookup. No real Conda installation is needed.
+
+The Linux unit job runs this separately on main pushes and manual runs. Download
+`serve-startup.json` from the unit artifacts. Times are milliseconds. Discard the
+first sample of each scenario and compare the median of the next three to the budget.
+A 1.5 s initial baseline plus 1 s of noise allowance triggers a warning above 2.5 s.
+Allow the additional 1 s only for enabled telemetry with Conda while its lookup blocks.
+Timing warnings do not fail the build. Missing readiness or unexpected Conda calls do.
+Compare repeated runs on the same runner class before adjusting the baseline in the benchmark.
