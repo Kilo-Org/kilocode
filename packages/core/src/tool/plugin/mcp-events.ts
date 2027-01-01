@@ -3,6 +3,7 @@ export * as McpEventTools from "./mcp-events.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Effect, Schema } from "effect"
+import { KiloMcpPolicy } from "../../kilocode/tool/mcp-policy.js" // kilocode_change - managed MCP policy provenance
 import { Mcp } from "../../mcp/index.js"
 import { Permission } from "../../permission.js"
 
@@ -39,13 +40,23 @@ export const Plugin = {
           output: Schema.Struct({ events: Schema.Array(EventType) }),
           execute: (input, context) =>
             Effect.gen(function* () {
+              // kilocode_change start - managed MCP policy provenance
+              const origin = yield* mcp.origin(input.server)
+              // kilocode_change end
               yield* permission.assert({
                 action: "opencode_list_mcp_events",
                 resources: [input.server],
                 save: [input.server],
-                metadata: {},
+                // kilocode_change start - managed MCP policy provenance
+                metadata: { origins: [KiloMcpPolicy.policyOrigin(origin)] },
+                // kilocode_change end
                 ...Permission.invocation(context),
               })
+              // kilocode_change start - managed MCP policy provenance: recheck before execution
+              const current = yield* mcp.origin(input.server)
+              if (KiloMcpPolicy.changed(origin, current))
+                return yield* new ToolFailure({ message: `MCP server "${input.server}" changed before execution` })
+              // kilocode_change end
               const events = yield* mcp.events(input.server)
               if (!events)
                 return yield* new ToolFailure({

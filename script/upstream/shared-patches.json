@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 217,
-    "markedLines": 5394,
+    "files": 221,
+    "markedLines": 5576,
     "unmarkedLines": 1242,
     "deletedFiles": 1
   },
@@ -65,7 +65,7 @@
     },
     "packages/core/src/plugin/host.ts": {
       "rung": 4,
-      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins."
+      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. It also receives each plugin generation source and stamps tools added or updated by configured local/package plugins with Kilo-owned plugin/project provenance, because a plugin tool is registered through this host adapter and no plugin hook sees which plugin owns it. Managed policy stays in Kilo-owned plugins and the stamp changes nothing for internal or SDK plugins."
     },
     "packages/core/test/plugin/host.ts": {
       "rung": 4,
@@ -228,8 +228,8 @@
       "seam": "An optional projectDefaults loader supplies lowest-priority project entries and a change filter; it receives only discovered project roots. MCP must resolve fallback and native servers together before a local process starts, and a plugin transform cannot supply a lower-priority config document. Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService`, a global node with upstream defaults (`opencode.json`, `opencode.jsonc`, `.opencode`, no walk bound) that discovery and `Config` read for the root file names, the project directory names, the file order inside those directories, the upward-walk bound and the global write target (the last existing name). Optional systemFiles and parse hooks let a host select managed file order and decode its own config schema from raw and normalized fields; the decoder also preserves host fields when managed policies split from settings. The host decoder can request WARN for its own actionable diagnostics; routine upstream normalization still logs at DEBUG. Optional input normalization and command document composition let the host apply model-only overrides after file discovery. Upstream's integration reloads (v2.2) run discovery with a captured layer context, so that context also carries the layout service. Without the hooks, the default graph and canonical schema behave as upstream. Config watches include missing host config candidates so first-time creation triggers reload. The Kilo host supplies kilo2 names, file orders, a worktree boundary and Kilo-owned config policy. Rungs 1 and 2 cannot do it alone: config parsing precedes plugins, the command editor cannot update captured definitions, and replacing Config.node would lose the server's configured options. Codebase indexing (feature `indexing`): an optional `reload` re-reads the config sources after a host write, so a saved `indexing` key applies also when `fs.filewatcher` is false. It runs the same reload as the watcher and publishes `config.updated` when the result changes. Without a caller nothing changes. Rungs 1 and 2 cannot do it: the reload is a closure inside the Config layer."
     },
     "packages/core/src/automation.ts": {
-      "rung": 3,
-      "seam": "Generic due-automation claim seam for location plugins. Only a hook-owned row is offered to the experimental session hook, after plugin activation has finished (hooks register during activation), so native prompt and code rows keep upstream behavior exactly. Claiming a row suppresses its prompt and advances it through the existing settle path, preserving leader election, advancement and outcome bookkeeping. A hook-owned action stays suppressed when its owner is unavailable. The hook runs after the location config check, which the Kilo host controls through EnabledOverride to retain its scheduling policy and kill switch; a hook defect propagates instead of counting as fired, so the row keeps its due time and uses the existing failed-retry backoff. Kilo managed Flows and the wakeup plugin use the hook, but no Kilo value lives here. Rungs 1 and 2 cannot reach the scheduler between its due-time claim and prompt admission, and a second plugin-owned timing loop would duplicate leader election and advancement behavior."
+      "rung": 4,
+      "seam": "Generic due-automation claim seam for location plugins. Only a hook-owned row is offered to the experimental session hook, after plugin activation has finished (hooks register during activation), so native prompt and code rows keep upstream behavior exactly. Claiming a row suppresses its prompt and advances it through the existing settle path, preserving leader election, advancement and outcome bookkeeping. A hook-owned action stays suppressed when its owner is unavailable. The hook runs after the location config check, which the Kilo host controls through EnabledOverride to retain its scheduling policy and kill switch; a hook defect propagates instead of counting as fired, so the row keeps its due time and uses the existing failed-retry backoff. Kilo managed Flows and the wakeup plugin use the hook, but no Kilo value lives here. Rungs 1 and 2 cannot reach the scheduler between its due-time claim and prompt admission, and a second plugin-owned timing loop would duplicate leader election and advancement behavior. MCP event watch creation and re-checks attach trusted MCP origins from the MCP service and recheck the server origin after approval, because those permission requests originate in the automation service and no plugin hook observes the server target before the watch opens."
     },
     "packages/schema/src/automation.ts": {
       "rung": 3,
@@ -353,19 +353,35 @@
     },
     "packages/core/src/mcp/index.ts": {
       "rung": 3,
-      "seam": "Carry the optional `Mcp.Options.host` embedding hooks to the client and OAuth paths. The MCP service has no plugin hook for its transport, OAuth identity or auth-failure classification; the host composes them through `Mcp.configured`. The construction-only field is not decoded, and an absent host changes nothing."
+      "seam": "Carry the optional `Mcp.Options.host` embedding hooks to the client and OAuth paths. The MCP service has no plugin hook for its transport, OAuth identity or auth-failure classification; the host composes them through `Mcp.configured`. The construction-only field is not decoded, and an absent host changes nothing. Also exposes `origin(server, tool?)` from the service's own configured entries and attachments: normalized server pattern, canonical configured remote URL (`URL.href`, never a client-reported URL), owner-aware URL omission when an attached client serves the tool, and a stable token covering both the serving attachment and configured entry identity. Only the service closure knows which server is attached or configured over another, so a plugin cannot reconstruct trusted MCP origin or detect a server or entry swap."
     },
     "packages/core/src/mcp/oauth.ts": {
       "rung": 3,
       "seam": "Use the optional host OAuth policy: `client_name`, `client_uri` and the initialize challenge, the client ID metadata document and the loopback callback it lists, the redirect a non-interactive registration must record, and the client-information binding that keeps a configured client's secret with the authorization server that issued it. Only this provider knows the selected credential and bound client before the first request; the optional `beforeConnect` hook exposes them and the configured metadata loader so the host can apply its refresh deadline to discovery. No plugin hook reaches this point or OAuth registration; the host supplies the policy through `Mcp.configured({ host })`. With `host` unset, defaults stay upstream's own document, callback, redirect and static client."
     },
     "packages/core/src/tool/mcp.ts": {
-      "rung": 3,
-      "seam": "Mark every MCP tool registration with `mcp: true`. The sandbox plugin must treat an MCP tool as delegated network authority even when a server named `opencode` exposes a tool named like a built-in, and namespace plus declared name cannot separate the two. Provenance exists only at registration and no plugin hook observes it. Without the sandbox plugin nothing reads the flag, so upstream behavior and defaults are unchanged."
+      "rung": 4,
+      "seam": "Mark every MCP tool registration with `mcp: true` so the sandbox plugin treats an MCP tool as delegated network authority even when a server named `opencode` exposes a tool named like a built-in. The tool execute also attaches trusted `mcp` origins from `Mcp.origin` to the permission metadata and rechecks the server entry/URL token after approval, so `mcp_tools` rules apply to direct and Code Mode calls and a server swapped during approval cannot execute. Provenance exists only at registration and inside the MCP service; no plugin hook observes the executing tool's server before dispatch. Without those plugins the extra metadata is unread and defaults are unchanged."
+    },
+    "packages/core/src/tool/plugin/mcp-resource.ts": {
+      "rung": 4,
+      "seam": "MCP resource tools attach the server-scoped `mcp` origins (`<server>_*` plus configured remote URL) from `Mcp.origin` to their permission metadata and recheck that no server entry/attachment changed after approval. The built-in MCP resource tools are the call site that knows which servers and resource operation are requested, and no plugin hook sees their permission metadata; `mcp_tools` policy lives in a Kilo-owned plugin. Without the policy plugin the metadata is unread and upstream behavior is unchanged."
+    },
+    "packages/core/test/fixture/mcp.ts": {
+      "rung": 4,
+      "seam": "Test fixture stub for the host `Mcp.Service.origin` accessor so shared upstream tests typecheck against the Kilo-extended service interface. The stub returns a neutral pattern and no upstream test calls the policy path."
+    },
+    "packages/core/src/tool/plugin/mcp-events.ts": {
+      "rung": 4,
+      "seam": "The MCP event listing tool attaches the server-scoped `mcp` origin from `Mcp.origin` to its permission metadata and rechecks that the server entry/attachment did not change after approval. This bundled tool is the call site that knows the requested server, and no plugin hook sees its permission metadata; `mcp_tools` policy lives in a Kilo-owned plugin. Without the policy plugin the metadata is unread and upstream behavior is unchanged."
+    },
+    "packages/core/test/automation-event.test.ts": {
+      "rung": 4,
+      "seam": "Test mock stub for the host `Mcp.Service.origin` accessor used by automation watch permission checks so the shared automation-event tests typecheck and exercise the service path against the Kilo-extended MCP interface."
     },
     "packages/core/src/tool.ts": {
-      "rung": 3,
-      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The optional `experimental.tool.snapshot` hook applies session-specific visibility and direct placement to the captured registry before the request catalog and executors are materialized. Hiding `execute` suppresses its catalog and runtime without automatically making Code Mode-only tools native. The existing model-request hook can only remove definitions from an assembled snapshot; replacing the registry in the host would mirror the whole service. With neither option nor hook, placement is unchanged. Nested calls use the same offered set when the host hides execute; a tool available only through Code Mode is not offered in that snapshot."
+      "rung": 4,
+      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The optional `experimental.tool.snapshot` hook applies session-specific visibility and direct placement to the captured registry before the request catalog and executors are materialized. Hiding `execute` suppresses its catalog and runtime without automatically making Code Mode-only tools native. The existing model-request hook can only remove definitions from an assembled snapshot; replacing the registry in the host would mirror the whole service. With neither option nor hook, placement is unchanged. Nested calls use the same offered set when the host hides execute; a tool available only through Code Mode is not offered in that snapshot. The executor also asserts permission for tools carrying Kilo custom plugin provenance once per call before decoding or running the handler, so Code Mode, chained calls and updates share one boundary; unstamped upstream tools skip the call. Provenance is copied between registered tool records in a Kilo-owned private side table keyed by the object, never stored as a property the plugin-visible tool object could mutate or remove."
     },
     "packages/core/src/session/context.ts": {
       "rung": 3,
@@ -790,7 +806,7 @@
     },
     "packages/core/src/plugin.ts": {
       "rung": 3,
-      "seam": "Plugin source resolver seam (feature `plugin`, cell plugin:25cfde80052f): `Plugin.configured(options)` decorates the registry node with a loader-options service through `mapLayer`, so an embedding host can resolve its own plugin source syntax (Kilo's `git:` specs) without the shared loader knowing about it. The node still provides `Plugin.Service`, its service, layer and dependencies keep their single upstream declaration, and the extra service changes nothing when a host does not configure it. No plugin hook reaches the loader's local/npm split before a plugin is active. Rung 3 because rung 1 has no hook before activation and rung 2 cannot replace the registry without losing the server's configured options."
+      "seam": "Plugin source resolver seam (feature `plugin`, cell plugin:25cfde80052f): `Plugin.configured(options)` decorates the registry node with a loader-options service through `mapLayer`, so an embedding host can resolve its own plugin source syntax (Kilo's `git:` specs) without the shared loader knowing about it. The node still provides `Plugin.Service`, its service, layer and dependencies keep their single upstream declaration, and the extra service changes nothing when a host does not configure it. No plugin hook reaches the loader's local/npm split before a plugin is active. Rung 3 because rung 1 has no hook before activation and rung 2 cannot replace the registry without losing the server's configured options. Also passes the generation's resolved source to `PluginHost.make` so configured plugin tools carry trusted provenance into the host adapter."
     },
     "packages/core/src/plugin/module.ts": {
       "rung": 3,

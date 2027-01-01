@@ -122,15 +122,127 @@ describe("member policy schema and evaluator", () => {
     }
   })
 
-  test("refuses unsupported sections in later layers despite an earlier tool allow", () => {
-    for (const section of [
-      { shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
-      { mcp_tools: { fallback: "allow", rules: [] } },
-      { custom_tools: { fallback: "allow", rules: [] } },
-    ]) {
-      const value = policy({ schema_version: 2, tools: { edit: "allow" } }, { schema_version: 2, ...section })
-      expect(decide(value, { tool: "edit" }, match)).toBe("deny")
+  test("refuses an unsupported shell section in a later layer despite an earlier tool allow", () => {
+    const value = policy(
+      { schema_version: 2, tools: { edit: "allow" } },
+      { schema_version: 2, shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
+    )
+    expect(decide(value, { tool: "edit" }, match)).toBe("deny")
+  })
+
+  test("applies the shared category vectors only to calls with runtime provenance", () => {
+    const raw = structuredClone(vector("shared-managed")) as { policy: { agent_permissions: { layers: Record<string, unknown>[] } } }
+    for (const layer of raw.policy.agent_permissions.layers) delete layer.shell
+    const shared = parsed(raw)
+    const url = "https://mcp.example.com/api/readonly"
+    const mcp = (key: string, url?: string) => ({ kind: "mcp" as const, key, url })
+    const custom = (source?: "plugin" | "project") => ({ kind: "custom" as const, key: "lint_report", source })
+    const call = (origin: KiloPermissionPolicy.PolicyTool, tool = origin.key) =>
+      decide(shared, { tool, origins: [origin] }, match)
+    expect(call(mcp("catalog_search", url))).toBe("allow")
+    expect(call(mcp("catalog_search"))).toBe("deny")
+    expect(call(mcp("catalog_search", "https://mcp.example.com/api/other"))).toBe("ask")
+    expect(call(mcp("catalog_private", url))).toBe("deny")
+    expect(call(mcp("catalog_*", url), "list_mcp_resources")).toBe("ask")
+    expect(call(custom("plugin"))).toBe("allow")
+    expect(call(custom("project"))).toBe("ask")
+    expect(call(custom())).toBe("deny")
+    expect(call(mcp("lint_report", url))).toBe("deny")
+    expect(decide(shared, { tool: "lint_report" }, match)).toBeUndefined()
+    expect(decide(shared, { tool: "catalog_search" }, match)).toBeUndefined()
+    expect(decide(layered, { tool: "lint_report", origins: [custom()] }, match)).toBeUndefined()
+    expect(decide(layered, { tool: "catalog_search", origins: [mcp("catalog_search")] }, match)).toBeUndefined()
+    const alias = policy({ schema_version: 2, tools: { edit: "allow", write: "deny" } })
+    expect(decide(alias, { tool: "edit", origins: [{ kind: "custom", key: "write" }] }, match)).toBe("deny")
+  })
+
+  test("matches literal normalized origins and case-sensitive serialized paths without decoding", () => {
+    const parsed = policy({
+      schema_version: 2,
+      mcp_tools: {
+        fallback: "deny",
+        rules: [
+          { pattern: "srv_?et", action: "ask" },
+          { pattern: "srv_get", action: "allow", server: { url: "HTTPS://API.EXAMPLE.TEST:443/A%2FB/*" } },
+          { pattern: "srv_get", action: "deny", server: { url: "https://api.example.test/A%2FB/private" } },
+        ],
+      },
+    })
+    const call = (url: string, key = "srv_get") =>
+      decide(parsed, { tool: key, origins: [{ kind: "mcp", key, url }] }, () => true)
+    const url = "https://api.example.test/A%2FB/public"
+    expect(call(url)).toBe("allow")
+    expect(call(url.replace("public", "private"))).toBe("deny")
+    expect(call(url, "Srv_get")).toBe("deny")
+    expect(call(url, "srv_set")).toBe("ask")
+    expect(call(url, "srv_get_more")).toBe("deny")
+    for (const [other, expected] of [
+      [url.replace("https:", "http:"), "ask"],
+      [url.replace(".test", ".test:444"), "ask"],
+      [url.replace(".test", ".test:"), "deny"],
+      [url.replace(".test", ".test.example.org"), "ask"],
+      [url.replace("A%2FB", "A/B"), "ask"],
+      [url.toLowerCase(), "ask"],
+      [url.replace("//", "//user@"), "deny"],
+      [`${url}?`, "allow"],
+      [`${url}#fragment`, "allow"],
+      [`${url}?query=1`, "allow"],
+      [`${url.replace("public", "private")}?query=1`, "deny"],
+      [`${url.replace("public", "private")}#fragment`, "deny"],
+      [`${url}%zz`, "deny"],
+      ["not an endpoint", "deny"],
+    ] as const)
+      expect(call(other)).toBe(expected)
+  })
+
+  test("fails closed when a server-constrained rule cannot evaluate the origin URL", () => {
+    const denyRule = policy({
+      schema_version: 2,
+      mcp_tools: {
+        fallback: "allow",
+        rules: [{ pattern: "srv_*", action: "deny", server: { url: "https://api.example.test/*" } }],
+      },
+    })
+    const allowRule = policy({
+      schema_version: 2,
+      mcp_tools: {
+        fallback: "allow",
+        rules: [{ pattern: "srv_*", action: "allow", server: { url: "https://api.example.test/*" } }],
+      },
+    })
+    for (const url of ["not an endpoint", "https://api.example.test/a\\b", "https://api.example.test/a%zz"]) {
+      const origin = { kind: "mcp" as const, key: "srv_get", url }
+      expect(decide(denyRule, { tool: "srv_get", origins: [origin] }, () => true)).toBe("deny")
+      expect(decide(allowRule, { tool: "srv_get", origins: [origin] }, () => true)).toBe("deny")
     }
+    const unrelated = { kind: "mcp" as const, key: "other_get", url: "not an endpoint" }
+    expect(decide(allowRule, { tool: "other_get", origins: [unrelated] }, () => true)).toBe("allow")
+  })
+
+  test("combines category fallbacks, last matches, exact keys, servers and layers by strictness", () => {
+    const parsed = policy(
+      {
+        schema_version: 2,
+        tools: { lookup: "allow", "*": "deny", read_mcp_resource: "ask" },
+        custom_tools: { fallback: "deny", rules: [] },
+        mcp_tools: { fallback: "deny", rules: [{ pattern: "docs_*", action: "allow" }] },
+      },
+      {
+        schema_version: 2,
+        custom_tools: { fallback: "allow", rules: [] },
+        mcp_tools: { fallback: "allow", rules: [{ pattern: "docs_delete", action: "ask" }] },
+      },
+    )
+    const docs = { kind: "mcp", key: "docs_*" } as const
+    expect(decide(parsed, { tool: "lookup", origins: [{ kind: "custom", key: "lookup" }] }, match)).toBe("deny")
+    expect(decide(parsed, { tool: "list_mcp_resources", origins: [docs] }, match)).toBe("allow")
+    expect(decide(parsed, { tool: "read_mcp_resource", origins: [docs] }, match)).toBe("ask")
+    expect(decide(parsed, { tool: "docs_delete", origins: [{ ...docs, key: "docs_delete" }] }, match)).toBe("ask")
+    const origins = [docs, { ...docs, key: "other_*" }]
+    expect(decide(parsed, { tool: "list_mcp_resources", origins }, match)).toBe("deny")
+    const deny = policy({ schema_version: 2, mcp_tools: { fallback: "deny", rules: [] } })
+    expect(decide(deny, { tool: "list_mcp_resources", origins: [docs] }, match)).toBe("deny")
+    expect(decide(deny, { tool: "docs_search", origins: [{ ...docs, key: "docs_search" }] }, match)).toBe("deny")
   })
 
   test("matches layered decisions without changing local matcher input", () => {

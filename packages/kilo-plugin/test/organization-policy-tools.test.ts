@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer, Schema, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -39,6 +39,7 @@ import { location } from "../../core/test/fixture/location"
 import { tmpdirScoped, withTempDir } from "../../core/test/fixture/tmpdir"
 import { testEffect } from "../../core/test/lib/effect"
 import { executeTool, registerToolPlugin, toolIdentity } from "../../core/test/lib/tool"
+import { stampCustomTool } from "@opencode/core/kilocode/tool/provenance"
 import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 import { KiloOrganizationPolicyPlugin } from "../src/gateway/organization-policy"
 
@@ -52,6 +53,8 @@ type PolicyLayer = {
   readonly schema_version: 2
   readonly unrestricted_mode?: "allow" | "deny"
   readonly tools?: Record<string, unknown>
+  readonly mcp_tools?: Record<string, unknown>
+  readonly custom_tools?: Record<string, unknown>
 }
 
 type PolicyConfiguration = {
@@ -243,11 +246,11 @@ const fileExists = (file: string) =>
     ),
   )
 
-const seeded = (
+const seeded = <R>(
   files: Record<string, string>,
   rules: Permission.Ruleset,
   layers: readonly PolicyLayer[],
-  body: (directory: string, registry: Tool.Interface) => Effect.Effect<void, unknown, never>,
+  body: (directory: string, registry: Tool.Interface) => Effect.Effect<void, unknown, R>,
   configuration?: PolicyConfiguration,
 ) =>
   withTempDir((tmp) =>
@@ -262,6 +265,26 @@ const seeded = (
       ),
     ),
   )
+
+const customTool = (name: string, onExecute: () => void) => ({
+  name,
+  description: name,
+  input: Schema.Struct({}),
+  output: Schema.String,
+  execute: () =>
+    Effect.sync(() => {
+      onExecute()
+      return { output: name }
+    }),
+})
+
+let customCallCounter = 0
+const customCall = (name: string) => ({
+  sessionID,
+  ...toolIdentity,
+  agent,
+  call: { type: "tool-call" as const, id: `call-${name}-${++customCallCounter}`, name, input: {} },
+})
 
 const allowReadEdit = localRules(
   affect("read", "*", "allow"),
@@ -599,6 +622,163 @@ describe("organization policy built-in tool enforcement", () => {
         expect(
           yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] }),
         ).toMatchObject({ effect: "allow" })
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("enforces custom_tools by trusted plugin or project source and never runs a denied handler", () =>
+    seeded(
+      { "allowed.txt": "public\n" },
+      localRules(
+        affect("read", "*", "allow"),
+        affect("lint_*", "*", "allow"),
+      ),
+      [
+        {
+          schema_version: 2,
+          tools: { read: "allow" },
+          custom_tools: {
+            fallback: "deny",
+            rules: [
+              { pattern: "lint_*", action: "allow", source: "plugin" },
+              { pattern: "lint_special", action: "allow", source: "project" },
+            ],
+          },
+        },
+      ],
+      (_directory, registry) =>
+        Effect.gen(function* () {
+          const calls = { plugin: 0, project: 0, special: 0 }
+          yield* registry.transform((editor) => {
+            editor.add(stampCustomTool(customTool("lint_report", () => calls.plugin++), "plugin"))
+            editor.add(stampCustomTool(customTool("lint_project", () => calls.project++), "project"))
+            editor.add(stampCustomTool(customTool("lint_special", () => calls.special++), "project"))
+          })
+          expect(yield* executeTool(registry, call("read", { path: "allowed.txt" }))).toMatchObject({
+            status: "completed",
+          })
+          expect(yield* executeTool(registry, customCall("lint_report"))).toMatchObject({ status: "completed" })
+          expect(calls.plugin).toBe(1)
+          expect(yield* executeTool(registry, customCall("lint_project"))).toMatchObject(blockedByOrg)
+          expect(calls.project).toBe(0)
+          expect(yield* executeTool(registry, customCall("lint_special"))).toMatchObject({ status: "completed" })
+          expect(calls.special).toBe(1)
+        }),
+    ),
+  )
+
+  it.live("classifies a custom tool named like a built-in by provenance, not its name", () =>
+    seeded(
+      {},
+      allowReadEdit,
+      [
+        {
+          schema_version: 2,
+          custom_tools: {
+            fallback: "allow",
+            rules: [{ pattern: "read", action: "deny", source: "project" }],
+          },
+        },
+      ],
+      (_directory, registry) =>
+        Effect.gen(function* () {
+          let calls = 0
+          yield* registry.transform((editor) => {
+            editor.add(stampCustomTool(customTool("read", () => calls++), "project"))
+          })
+          expect(yield* executeTool(registry, customCall("read"))).toMatchObject(blockedByOrg)
+          expect(calls).toBe(0)
+        }),
+    ),
+  )
+
+  it.live("asserts a custom tool's grouped permission while keeping its tool name as the origin key", () =>
+    seeded(
+      {},
+      localRules(affect("edit", "*", "allow"), affect("custom_write", "*", "allow")),
+      [
+        {
+          schema_version: 2,
+          tools: { edit: "deny" },
+          custom_tools: { fallback: "allow", rules: [] },
+        },
+      ],
+      (_directory, registry) =>
+        Effect.gen(function* () {
+          let calls = 0
+          yield* registry.transform((editor) => {
+            editor.add(
+              stampCustomTool(
+                { ...customTool("custom_write", () => calls++), options: { permission: "edit" as const } },
+                "plugin",
+              ),
+            )
+          })
+          expect(yield* executeTool(registry, customCall("custom_write"))).toMatchObject(blockedByOrg)
+          expect(calls).toBe(0)
+        }),
+    ),
+  )
+
+  it.live("enforces mcp_tools and custom_tools only from trusted call-site provenance", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(
+          tmp.path,
+          localRules(affect("docs_search", "*", "allow"), affect("lint_report", "*", "allow")),
+        )
+        yield* installManagedPolicy(
+          [
+            {
+              schema_version: 2,
+              mcp_tools: {
+                fallback: "deny",
+                rules: [
+                  { pattern: "docs_*", action: "allow", server: { url: "https://mcp.example.com/api/*" } },
+                  { pattern: "docs_delete", action: "ask" },
+                ],
+              },
+              custom_tools: {
+                fallback: "deny",
+                rules: [{ pattern: "lint_*", action: "allow", source: "plugin" }],
+              },
+            },
+          ],
+          tmp.path,
+        )
+        const permission = yield* Permission.Service
+        const ask = (action: string, origins: unknown[]) =>
+          permission.ask({
+            sessionID,
+            agent,
+            action,
+            resources: ["*"],
+            metadata: { origins },
+          })
+        const url = "https://mcp.example.com/api/readonly"
+        expect(yield* ask("docs_search", [{ kind: "mcp", key: "docs_search", url }])).toMatchObject({ effect: "allow" })
+        // A URL mismatch falls to the rule without server and matches nothing → deny fallback.
+        expect(
+          yield* ask("docs_search", [{ kind: "mcp", key: "docs_search", url: "https://other.example.com/api/x" }]),
+        ).toMatchObject({ effect: "deny" })
+        // A name-only origin (no URL) cannot satisfy the url-constrained allow.
+        expect(yield* ask("docs_search", [{ kind: "mcp", key: "docs_search" }])).toMatchObject({ effect: "deny" })
+        // A deny without a URL constraint applies regardless of endpoint.
+        expect(yield* ask("docs_delete", [{ kind: "mcp", key: "docs_delete", url }])).toMatchObject({ effect: "ask" })
+        // Without trusted provenance the call is not an MCP tool, so MCP rules do not apply.
+        expect(yield* ask("docs_search", [])).toMatchObject({ effect: "allow" })
+        // A non-MCP name that matches an MCP rule still gets nothing without provenance.
+        expect(yield* ask("catalog_search", [{ kind: "mcp", key: "docs_delete" }])).toMatchObject({ effect: "ask" })
+        // Custom source restriction: plugin source allowed, project source denied.
+        expect(yield* ask("lint_report", [{ kind: "custom", key: "lint_report", source: "plugin" }])).toMatchObject({
+          effect: "allow",
+        })
+        expect(yield* ask("lint_report", [{ kind: "custom", key: "lint_report", source: "project" }])).toMatchObject({
+          effect: "deny",
+        })
+        // Missing source cannot satisfy the source-constrained allow and falls to the deny fallback.
+        expect(yield* ask("lint_report", [{ kind: "custom", key: "lint_report" }])).toMatchObject({ effect: "deny" })
+        expect(yield* ask("lint_report", [])).toMatchObject({ effect: "allow" })
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )

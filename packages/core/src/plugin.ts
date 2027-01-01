@@ -77,7 +77,9 @@ const layer = Layer.effect(
           release: holdUnsafe(),
         })
       })
-      const host = yield* PluginHost.make({ list }, plugin.id).pipe(Effect.provideContext(hostContext))
+      // kilocode_change start - custom-tool-policy: pass the plugin source for custom tool provenance
+      const host = yield* PluginHost.make({ list, source: plugin.source }, plugin.id).pipe(Effect.provideContext(hostContext))
+      // kilocode_change end
       const exit = yield* Effect.suspend(() => plugin.effect(host)).pipe(
         grouped,
         inherit,

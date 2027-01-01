@@ -323,6 +323,10 @@ export interface Interface extends State.Transformable<Editor> {
    * window ends. Servers past their window never wait.
    */
   readonly awaitStartup: () => Effect.Effect<void>
+  // kilocode_change start - managed MCP policy provenance
+  /** Trusted call-site origin for a server/tool: normalized name pattern, serving remote URL and connection token. */
+  readonly origin: (server: ServerName | string, tool?: string) => Effect.Effect<{ readonly pattern: string; readonly url?: string; readonly token?: string }, never>
+  // kilocode_change end
   readonly callTool: (input: {
     readonly server: ServerName | string
     readonly name: string
@@ -551,6 +555,18 @@ export const layer = (options?: Options) =>
 
       const entries = new Map<ServerName, ServerEntry>()
       const attached = new Map<ServerName, AttachedEntry[]>()
+      // kilocode_change start - stable identity tokens for managed MCP policy rechecks
+      const originTokens = new WeakMap<object, number>()
+      let nextOriginToken = 0
+      const originToken = (value: object | undefined) => {
+        if (!value) return "-"
+        const existing = originTokens.get(value)
+        if (existing !== undefined) return String(existing)
+        const id = ++nextOriginToken
+        originTokens.set(value, id)
+        return String(id)
+      }
+      // kilocode_change end
       // Serializes lifecycle operations per server. Anything taking this lock from a connection
       // callback must stay forked: lifecycle operations close scopes while holding it, firing onClose.
       const locks = KeyedMutex.makeUnsafe<ServerName>()
@@ -1407,6 +1423,19 @@ export const layer = (options?: Options) =>
             ...clients,
           ].toSorted((a, b) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name))
         }),
+        // kilocode_change start - managed MCP policy provenance
+        origin: Effect.fn("MCP.origin")(function* (server, tool) {
+          const name = ServerName.make(server)
+          const pattern = `${name.replace(/[^a-zA-Z0-9_-]/gu, "_")}_*`
+          const entry = entries.get(name)
+          const client = attached.get(name)?.at(-1)
+          // Match callTool dispatch: an attached client owns a tool it lists, or the whole name when unconfigured.
+          const attachedOwns = tool !== undefined && client !== undefined && (client.tools.some((item) => item.name === tool) || !entry)
+          const target = !attachedOwns && entry ? remoteTarget(entry) : undefined
+          const url = target?.type === "remote" ? target.url.href : undefined
+          return { pattern, ...(url === undefined ? {} : { url }), token: `${originToken(client)}:${originToken(entry)}` }
+        }),
+        // kilocode_change end
         awaitStartup: Effect.fn("MCP.awaitStartup")(function* () {
           const now = yield* Clock.currentTimeMillis
           yield* Effect.all(
