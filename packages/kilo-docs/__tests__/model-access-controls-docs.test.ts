@@ -113,6 +113,39 @@ describe("model access controls documentation", () => {
     expect(page).not.toContain("**Model allowed** checkbox")
   })
 
+  it("documents regional inference pricing, surcharges, unavailable-region labels, and errors", () => {
+    const page = read()
+
+    const pricingStart = page.indexOf("## Model pricing")
+    const pricingEnd = page.indexOf("\n## Filtering Options", pricingStart)
+    expect(pricingStart).toBeGreaterThanOrEqual(0)
+    expect(pricingEnd).toBeGreaterThan(pricingStart)
+    const pricing = page.slice(pricingStart, pricingEnd)
+
+    expect(pricing).toContain(
+      "When your organization selects an inference region (**United States**, **European Union**, **Australia**, or **Japan**), the dialogs show regional prices and a legend naming the selected region.",
+    )
+    expect(pricing).toContain(
+      "When a region costs more than the global list price, a **+N%** surcharge label appears next to its region flag.",
+    )
+    expect(pricing).toContain(
+      "Hovering over or focusing the label shows a tooltip with that region's **In** and **Out** prices.",
+    )
+    expect(pricing).toContain(
+      "When an offering is unavailable in the selected inference region, **Not available in `<Region>`** appears in place of its price.",
+    )
+
+    const requestRoutingStart = page.indexOf("#### Request routing")
+    const requestRoutingEnd = page.indexOf("\n### ", requestRoutingStart)
+    expect(requestRoutingStart).toBeGreaterThanOrEqual(0)
+    expect(requestRoutingEnd).toBeGreaterThan(requestRoutingStart)
+    const requestRouting = page.slice(requestRoutingStart, requestRoutingEnd)
+
+    expect(requestRouting).toContain(
+      "Requests for a model that is unavailable in the selected inference region fail with an error.",
+    )
+  })
+
   it("documents that privacy values reflect only enabled models and exclude BYOK-only routes", () => {
     const page = read()
 
