@@ -110,7 +110,7 @@ Type `@` in the TUI to get file autocomplete suggestions, or mention file paths 
 - URLs → Opens in browser
 - Messages → Expand/collapse details
 - Code blocks → Copy button appears
-- Mermaid code blocks → In VS Code and JetBrains, fenced `mermaid` blocks render as diagrams after the message finishes streaming. The source remains copyable, invalid Mermaid syntax stays visible in a contained error state, and the Zoom action opens a fullscreen viewer with zoom and pan controls. The CLI TUI does not render Mermaid; it shows Mermaid blocks as source code.
+- Mermaid code blocks → In VS Code and JetBrains, fenced `mermaid` blocks render as diagrams after the message finishes streaming. The source remains copyable, invalid Mermaid syntax stays visible in a contained error state. In VS Code, the Zoom action opens a fullscreen viewer with zoom and pan controls. In JetBrains, use **Open in Editor** (or click the rendered diagram) to open it in a separate diagram window with zoom and pan controls. The CLI TUI does not render Mermaid; it shows Mermaid blocks as source code.
 - Charts → In VS Code, asking for a chart, graph, or plot renders an inline chart in the conversation. Supported types include bar, line, scatter, pie, doughnut, radar, bubble, and polar area. Diagrams and flowcharts still render as Mermaid.
 
 **Status signals:**

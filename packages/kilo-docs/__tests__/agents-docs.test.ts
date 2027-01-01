@@ -19,7 +19,7 @@ describe("agent documentation", () => {
   it("lists active code agent tools in both tabs", () => {
     const usingAgents = read("using-agents.md")
     const codeToolAccess =
-      "Full access to all tools: `read`, `edit`, `write`, `glob`, `grep`, `bash`, `task`, `webfetch`, `websearch`, `semantic_search`, `todowrite`, `skill`, `question`, `board_read`, `board_post`, plus tools from MCP servers"
+      "Full access to all tools, including `read`, `edit`, `write`, `glob`, `grep`, `bash`, `task`, `webfetch`, `websearch`, `semantic_search`, `todowrite`, `skill`, `question`, `board_read`, `board_post`, plus tools from MCP servers"
 
     expect(usingAgents.split(codeToolAccess).length - 1).toBe(2)
     expect(usingAgents).not.toContain(
