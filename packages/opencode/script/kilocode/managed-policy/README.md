@@ -120,6 +120,31 @@ bun script/kilocode/managed-policy/pty-driver.ts \
 - Frames, final cells, recordings and error text strip VT control sequences and redact strong token patterns plus any explicit `secrets` values passed to the API. Child env never inherits `KILO_*`, provider keys, daemon endpoints, or terminal session variables.
 - SIGINT/SIGTERM terminates the full PTY process tree, removes the temporary profile, and exits `130`. Other exit codes follow the shared contract: `0` passed, `1` failed/mismatch, `2` usage/setup.
 
+### Production-equivalent TUI lifecycle flow
+
+`--flow tui.lifecycle` registers the production-equivalent TUI lifecycle. It validates a complete CLI distribution, builds a production-profile environment from the documented development overrides derived from an isolated local Cloud/UTS `connection.json` descriptor, starts the normal daemon with the shipped binary, launches the TUI in a fresh profile against that daemon, signs in through the TUI `/connect` Kilo device authorization against local UTS, selects the deterministic gateway model through the normal model picker, runs a deterministic prompt turn, resizes, cancels a slow deterministic response with double Escape, and exits with SIGINT.
+
+```bash
+cd packages/opencode
+
+bun script/kilocode/managed-policy/pty-driver.ts \
+  --binary dist/@kilocode/cli-linux-arm64/bin/kilo \
+  --target linux-arm64 --expected-sha256 <64-hex> --distribution \
+  --flow tui.lifecycle \
+  --connection <isolated-root>/connection.json \
+  --email tui-e2e@example.test \
+  --email-code-command '<command printing the local UTS email code>' \
+  --out /tmp/tui-lifecycle-recording.json \
+  --evidence /tmp/tui-lifecycle-evidence.json \
+  --timeout-ms 300000
+```
+
+- `--connection <file>` is the isolated local Cloud/UTS descriptor (`version`, `instanceId`, loopback `origins` with `web`, `aiGateway`, `uts`, `eventService`, and `sessionIngest`). The driver derives only the documented development endpoints (`KILO_CLI_UTS_ENVIRONMENT=development`, `KILO_CLI_UTS_DEV_ISSUER`, `KILO_CLI_UTS_DEV_PROFILE`, `KILO_CLI_UTS_DEV_GATEWAY`, `KILO_API_URL`, `KILO_EVENT_SERVICE_URL`, `KILO_SESSION_INGEST_URL`); non-loopback, credentialed, pathful, or incomplete origins are rejected before spawn.
+- Lifecycle sessions use a production-profile env that omits fixture defaults (`KILO_AUTH_CONTENT`, `KILO_DISABLE_MODELS_FETCH`, `KILO_PURE`, project/default plugin disables) and rejects test-only or fixture keys (`KILO_NO_DAEMON`, `KILO_TEST_HOME`, `KILO_E2E_LLM_URL`, `KILO_TEST_*`, `KILO_FAKE_*`, `KILO_CONFIG_CONTENT`). Autoupdate and telemetry are disabled and declared as deviations.
+- `--email-code-command` prints the verification code for the email address passed to the command as `KILO_LIFECYCLE_EMAIL`; it is the boundary adapter for the isolated environment's local mail sink while the product device flow, approval, and token exchange stay real. Codes and credentials never enter the recording or evidence.
+- `--evidence <file>` is required for `tui.lifecycle`. It writes the fidelity-classified lifecycle evidence document (`version`, `fidelity`, `artifact` digests unchanged before/after, sanitized connection/environment keys, daemon start/session/stop proof, auth flow, terminal marks/resize/frames/final digest, declared deviations, and recording digest). `--distribution` is required, so evidence is `production-equivalent`; the library classifies `boundary-fixture` only for non-distribution harness runs. Evidence fails closed when fixture env, undeclared deviations, missing lifecycle marks, daemon without the TUI session, changed artifact digest, or non-replayable terminal evidence appear.
+- The flow records marks `daemon-attached`, `signed-in`, `onboarded`, `model-configured`, `turn-completed`, `resized`, and `cancelled` as timing events, drives real terminal input via `type`/`wait` steps including `wait { matches }` regex and `wait { absent }`, and the `uts-device-sign-in` step completes local UTS device approval from the visible device code. Replaying a `tui.lifecycle` recording reruns the flow and therefore needs the same isolated environment options.
+
 ## Requirements
 
 - Docker Desktop / Docker Engine on macOS or Linux (including WSL2; prefer native arm64 on Apple Silicon). Native Windows hosts are not supported because the shared Docker helper rejects `:` in host mount paths.
@@ -130,7 +155,7 @@ bun script/kilocode/managed-policy/pty-driver.ts \
 
 - `run.ts` — host orchestrator: parses flags/selectors, lists the catalog, validates or builds the CLI target, stages/bundles `container.ts`/`seed.ts`/the stdio MCP fixture or reuses `--helpers`, prepares the Docker image through the shared helper, mounts CLI and helpers read-only and artifacts writable, runs the container with signal cleanup/exit propagation, finalizes and validates `report.json`, and prints paths/results.
 - `prebuilt.ts` — shared SHA-256, ELF/Mach-O/PE target detection, complete CLI distribution validation and helper-input/manifest validation.
-- `pty-driver.ts` — strict prebuilt PTY interaction and replay driver: registered flows, isolated profile/env, sanitized frame/timing/resize events, final visible-cell comparison, signal cleanup.
+- `pty-driver.ts` — strict prebuilt PTY interaction and replay driver: registered flows (`tui.input`, `tui.lifecycle`), isolated profile/env, production-profile lifecycle env, daemon start/attach/stop evidence, sanitized frame/timing/resize events, final visible-cell comparison, signal cleanup.
 - `report.ts` — maps the TUI run metadata and case results into the shared normalized `ManagedPolicyReport` while preserving legacy fields, plus fallback/finalization helpers that scan existing logs/screenshots and record host cleanup.
 - `container.ts` — container-side driver: Xvfb/Openbox/xterm/tmux lifecycle, fixture/enrollment, scenario mapping and execution, tmux/scrot capture, report generation.
 - `seed.ts` — the needs-organization local-account enrollment seed (bundled for the container).

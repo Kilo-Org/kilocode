@@ -141,7 +141,7 @@ function development(source: Record<string, string | undefined> = process.env) {
     profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
     api: loopback(source.KILO_API_URL, "http://localhost:3000"),
     gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
-    ingest: "http://localhost:8821",
+    ingest: loopback(source.KILO_SESSION_INGEST_URL, "http://localhost:8821"),
   }
 }
 

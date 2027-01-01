@@ -1,10 +1,22 @@
 #!/usr/bin/env bun
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import z from "zod"
 import { MANAGED_POLICY_EXIT_CODES } from "@kilocode/kilo-e2e/managed-policy/report"
+import {
+  classifyEvidence,
+  declaredDeviations,
+  developmentEndpoints,
+  findProhibitedEnv,
+  LifecycleContractError,
+  parseConnection,
+  type IsolatedConnection,
+  type LifecycleEvidence,
+} from "@kilocode/kilo-e2e/managed-policy/lifecycle"
+import { completeLocalUtsDeviceSignIn } from "@kilocode/kilo-e2e/managed-policy/uts-device"
 import { VtScreen } from "../../../src/kilocode/cli/cmd/tui/vt/vt-screen"
 import {
   hostTarget,
@@ -54,7 +66,12 @@ export class UsageError extends Error {
   }
 }
 
-const WaitSchema = z.union([z.enum(["nonempty", "changed"]), z.object({ contains: z.string().min(1) })])
+const WaitSchema = z.union([
+  z.enum(["nonempty", "changed"]),
+  z.object({ contains: z.string().min(1).max(500) }),
+  z.object({ matches: z.string().min(1).max(500) }),
+  z.object({ absent: z.string().min(1).max(500) }),
+])
 const StepSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("wait"),
@@ -69,6 +86,8 @@ const StepSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("signal"), signal: z.enum(["SIGINT", "SIGTERM"]) }),
   z.object({ kind: z.literal("exit"), timeoutMs: z.number().int().positive().max(MAX_TIMEOUT).optional() }),
+  z.object({ kind: z.literal("mark"), name: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/) }),
+  z.object({ kind: z.literal("uts-device-sign-in") }),
 ])
 export type FlowStep = z.infer<typeof StepSchema>
 
@@ -153,6 +172,13 @@ export type SessionResult = {
   profile: string
   cleaned: boolean
   recording: SessionRecording
+  lifecycle?: LifecycleEvidence
+}
+
+export type LifecycleOptions = {
+  connection: IsolatedConnection
+  email: string
+  getCode: (email: string) => Promise<string>
 }
 
 export type ReplayResult = {
@@ -181,6 +207,7 @@ export type SessionOptions = {
   keepProfile?: boolean
   signal?: AbortSignal
   stream?: (event: SessionEvent) => void
+  lifecycle?: LifecycleOptions
 }
 
 const flows = new Map<string, SessionFlow>()
@@ -358,6 +385,61 @@ registerFlow({
   ],
 })
 
+const HOME_READY = "Ask anything|ctrl\\+p|tab agents"
+
+registerFlow({
+  id: "tui.lifecycle",
+  description:
+    "Production-equivalent TUI lifecycle: daemon attach, local UTS device sign-in, deterministic gateway model, prompt turn, resize, cancellation and exit",
+  steps: [
+    { kind: "wait", until: { matches: HOME_READY }, timeoutMs: 60_000 },
+    { kind: "mark", name: "daemon-attached" },
+    { kind: "type", text: "/connect" },
+    { kind: "wait", until: { contains: "/connect" }, timeoutMs: STEP_TIMEOUT },
+    { kind: "type", text: "\r" },
+    { kind: "wait", until: { contains: "Connect a provider" }, timeoutMs: 20_000 },
+    { kind: "type", text: "\r" },
+    { kind: "wait", until: { matches: "enter code:\\s*[A-Z0-9]{4}-[A-Z0-9]{4}" }, timeoutMs: 30_000 },
+    { kind: "uts-device-sign-in" },
+    { kind: "wait", until: { matches: "signed in to " }, timeoutMs: 60_000 },
+    { kind: "mark", name: "signed-in" },
+    { kind: "wait", until: { matches: HOME_READY }, timeoutMs: 30_000 },
+    { kind: "mark", name: "onboarded" },
+    { kind: "type", text: "/models" },
+    { kind: "wait", until: { contains: "/models" }, timeoutMs: STEP_TIMEOUT },
+    { kind: "type", text: "\r" },
+    { kind: "wait", until: { contains: "Select model" }, timeoutMs: 15_000 },
+    { kind: "type", text: "deterministic" },
+    { kind: "wait", until: { matches: "deterministic" }, timeoutMs: 15_000 },
+    { kind: "type", text: "\r" },
+    { kind: "wait", until: { matches: HOME_READY }, timeoutMs: 15_000 },
+    { kind: "mark", name: "model-configured" },
+    { kind: "type", text: "pf3 lifecycle probe" },
+    { kind: "wait", until: { contains: "pf3 lifecycle probe" }, timeoutMs: STEP_TIMEOUT },
+    { kind: "type", text: "\r" },
+    {
+      kind: "wait",
+      until: { matches: "pf3 lifecycle probe[\\s\\S]*pf3 lifecycle probe" },
+      timeoutMs: 60_000,
+    },
+    { kind: "mark", name: "turn-completed" },
+    { kind: "resize", cols: 88, rows: 28 },
+    { kind: "mark", name: "resized" },
+    { kind: "type", text: "__fake__:slow:20:500" },
+    { kind: "wait", until: { contains: "__fake__:slow:20:500" }, timeoutMs: STEP_TIMEOUT },
+    { kind: "type", text: "\r" },
+    { kind: "wait", until: { matches: "esc\\s*interrupt" }, timeoutMs: STEP_TIMEOUT },
+    { kind: "type", text: "\u001b" },
+    { kind: "wait", until: { contains: "again to interrupt" }, timeoutMs: 5_000 },
+    { kind: "type", text: "\u001b" },
+    { kind: "wait", until: { absent: "again to interrupt" }, timeoutMs: STEP_TIMEOUT },
+    { kind: "wait", until: { matches: "interrupted|ctrl\\+p|Ask anything" }, timeoutMs: STEP_TIMEOUT },
+    { kind: "mark", name: "cancelled" },
+    { kind: "signal", signal: "SIGINT" },
+    { kind: "exit", timeoutMs: STEP_TIMEOUT },
+  ],
+})
+
 const SECRET_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
@@ -490,6 +572,208 @@ export function isolatedEnv(profile: ProfilePaths, extra: Record<string, string>
   return env
 }
 
+export function productionProfileEnv(profile: ProfilePaths, endpoints: Record<string, string>): Record<string, string> {
+  const prohibited = findProhibitedEnv(endpoints)
+  if (prohibited.length > 0) {
+    throw new SessionError(`Lifecycle environment contains prohibited keys: ${prohibited.join(", ")}`)
+  }
+  const env: Record<string, string> = {}
+  for (const key of ENV_ALLOW) {
+    const value = process.env[key]
+    if (value != null) env[key] = value
+  }
+  Object.assign(env, {
+    TERM: "xterm-256color",
+    KILO_DISABLE_AUTOUPDATE: "1",
+    KILO_TELEMETRY_LEVEL: "off",
+    HOME: profile.root,
+    USERPROFILE: profile.root,
+    APPDATA: join(profile.root, "AppData", "Roaming"),
+    LOCALAPPDATA: join(profile.root, "AppData", "Local"),
+    XDG_CONFIG_HOME: profile.config,
+    XDG_DATA_HOME: profile.data,
+    XDG_STATE_HOME: profile.state,
+    XDG_CACHE_HOME: profile.cache,
+    TMPDIR: profile.tmp,
+    TMP: profile.tmp,
+    TEMP: profile.tmp,
+    ...endpoints,
+  })
+  const bad = findProhibitedEnv(env)
+  if (bad.length > 0) throw new SessionError(`Lifecycle environment contains prohibited keys: ${bad.join(", ")}`)
+  return env
+}
+
+type LifecycleDaemonEvidence = LifecycleEvidence["daemon"]
+
+function emptyDaemonEvidence(): LifecycleDaemonEvidence {
+  return {
+    started: false,
+    reused: false,
+    healthy: false,
+    url: "",
+    pid: 0,
+    sessionsBefore: 0,
+    sessionsAfter: 0,
+    attached: false,
+    stopped: false,
+    runningAfterStop: false,
+  }
+}
+
+type BinaryResult = { code: number; stdout: string; stderr: string }
+
+async function runBinary(
+  binary: string,
+  args: string[],
+  input: { env: Record<string, string>; cwd: string; timeoutMs?: number },
+): Promise<BinaryResult> {
+  const proc = Bun.spawn([binary, ...args], {
+    cwd: input.cwd,
+    env: input.env,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    windowsHide: true,
+  } as Parameters<typeof Bun.spawn>[1])
+  const timer = setTimeout(() => {
+    try {
+      proc.kill()
+    } catch {
+      // process already exited
+    }
+  }, input.timeoutMs ?? 30_000)
+  try {
+    const [code, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout as ReadableStream).text(),
+      new Response(proc.stderr as ReadableStream).text(),
+    ])
+    return { code, stdout, stderr }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function lifecycleDaemonState(profile: ProfilePaths): Promise<{ url: string; token: string }> {
+  const file = join(profile.state, "kilo", "daemon.json")
+  const text = await readFile(file, "utf8").catch(() => {
+    throw new SessionError("Lifecycle daemon state file is missing")
+  })
+  let parsed: { url?: unknown; token?: unknown }
+  try {
+    parsed = JSON.parse(text) as { url?: unknown; token?: unknown }
+  } catch {
+    throw new SessionError("Lifecycle daemon state file is not valid JSON")
+  }
+  if (typeof parsed.url !== "string" || typeof parsed.token !== "string" || !parsed.url || !parsed.token) {
+    throw new SessionError("Lifecycle daemon state file did not include a URL and credential")
+  }
+  return { url: parsed.url, token: parsed.token }
+}
+
+async function lifecycleDaemonSessions(profile: ProfilePaths, cwd: string): Promise<number> {
+  const state = await lifecycleDaemonState(profile)
+  const response = await fetch(`${state.url}/session?directory=${encodeURIComponent(cwd)}`, {
+    headers: { Authorization: `Basic ${state.token}` },
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!response.ok) {
+    throw new SessionError(`Lifecycle daemon session query failed (${response.status})`)
+  }
+  const body = (await response.json().catch(() => undefined)) as unknown
+  if (!Array.isArray(body)) throw new SessionError("Lifecycle daemon session query did not return a list")
+  return body.length
+}
+
+async function startLifecycleDaemon(input: {
+  binary: string
+  env: Record<string, string>
+  cwd: string
+  profile: ProfilePaths
+}): Promise<LifecycleDaemonEvidence> {
+  const result = await runBinary(input.binary, ["daemon", "start", "--json"], input)
+  if (result.code !== 0) {
+    const detail = sanitizeText((result.stderr || result.stdout).trim()).slice(0, 300)
+    throw new SessionError(`Lifecycle daemon start failed (${result.code}): ${detail}`)
+  }
+  let doc: {
+    running?: unknown
+    reused?: unknown
+    health?: { healthy?: unknown }
+    state?: { url?: unknown; pid?: unknown }
+  }
+  try {
+    doc = JSON.parse(result.stdout) as typeof doc
+  } catch {
+    throw new SessionError("Lifecycle daemon start did not return JSON status")
+  }
+  if (doc.running !== true) throw new SessionError("Lifecycle daemon did not report running after start")
+  const state = doc.state
+  if (!state || typeof state.url !== "string" || typeof state.pid !== "number" || state.pid <= 0) {
+    throw new SessionError("Lifecycle daemon start did not expose a loopback state")
+  }
+  if (!/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(state.url)) {
+    throw new SessionError("Lifecycle daemon URL is not loopback")
+  }
+  const daemon: LifecycleDaemonEvidence = {
+    started: true,
+    reused: doc.reused === true,
+    healthy: doc.health?.healthy === true,
+    url: state.url,
+    pid: state.pid,
+    sessionsBefore: await lifecycleDaemonSessions(input.profile, input.cwd),
+    sessionsAfter: 0,
+    attached: false,
+    stopped: false,
+    runningAfterStop: false,
+  }
+  return daemon
+}
+
+async function stopLifecycleDaemon(input: {
+  binary: string
+  env: Record<string, string>
+  cwd: string
+  profile: ProfilePaths
+  daemon: LifecycleDaemonEvidence
+}): Promise<LifecycleDaemonEvidence> {
+  const sessions = await lifecycleDaemonSessions(input.profile, input.cwd)
+  const stop = await runBinary(input.binary, ["daemon", "stop", "--json"], input)
+  if (stop.code !== 0) {
+    const detail = sanitizeText((stop.stderr || stop.stdout).trim()).slice(0, 300)
+    throw new SessionError(`Lifecycle daemon stop failed (${stop.code}): ${detail}`)
+  }
+  let stoppedResult: { stopped?: unknown; running?: unknown }
+  try {
+    stoppedResult = JSON.parse(stop.stdout) as { stopped?: unknown; running?: unknown }
+  } catch {
+    throw new SessionError("Lifecycle daemon stop did not return JSON status")
+  }
+  const status = await runBinary(input.binary, ["daemon", "status", "--json"], input)
+  let runningAfterStop = true
+  if (status.code === 0) {
+    try {
+      runningAfterStop = (JSON.parse(status.stdout) as { running?: unknown }).running !== false
+    } catch {
+      runningAfterStop = true
+    }
+  }
+  return {
+    ...input.daemon,
+    sessionsAfter: sessions,
+    attached: sessions > input.daemon.sessionsBefore,
+    stopped: stoppedResult.stopped === true,
+    runningAfterStop,
+  }
+}
+
+async function digestFile(file: string): Promise<string> {
+  return createHash("sha256")
+    .update(await readFile(file))
+    .digest("hex")
+}
+
 async function createProfile(): Promise<ProfilePaths> {
   const root = await mkdtemp(join(tmpdir(), "kilo-pty-session-"))
   const profile: ProfilePaths = {
@@ -525,6 +809,19 @@ function parseRecording(input: unknown): SessionRecording {
 
 export async function runSession(options: SessionOptions): Promise<SessionResult> {
   const flow = lookupFlow(options.flow)
+  const lifecycleFlow = flow.id === "tui.lifecycle"
+  if (lifecycleFlow && !options.lifecycle) {
+    throw new SessionError("Flow tui.lifecycle requires lifecycle options with an isolated connection descriptor")
+  }
+  if (!lifecycleFlow && options.lifecycle) {
+    throw new SessionError("Lifecycle options are only supported by the tui.lifecycle flow")
+  }
+  if (options.lifecycle) {
+    const prohibited = findProhibitedEnv(options.env)
+    if (prohibited.length > 0) {
+      throw new SessionError(`Test-only or fixture environment is not allowed: ${prohibited.join(", ")}`)
+    }
+  }
   const cols = options.cols ?? DEFAULT_COLS
   const rows = options.rows ?? DEFAULT_ROWS
   if (!Number.isInteger(cols) || cols < 1 || cols > 500) throw new SessionError("cols must be an integer between 1 and 500")
@@ -681,6 +978,14 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     else options.signal.addEventListener("abort", external, { once: true })
   }
 
+  const hooks = {
+    marks: [] as string[],
+    authCompleted: false,
+    daemon: emptyDaemonEvidence(),
+    env: undefined as Record<string, string> | undefined,
+    project: undefined as string | undefined,
+    daemonError: undefined as unknown,
+  }
   let proc: PtyProc | undefined
   let profile: ProfilePaths | undefined
   let closeTerminal: (() => void) | undefined
@@ -702,6 +1007,28 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
 
   const runStep = async (step: FlowStep, index: number) => {
     if (!proc) throw new SessionError("PTY process was not started")
+    if (step.kind === "mark") {
+      hooks.marks.push(step.name)
+      timing("mark", undefined, step.name)
+      return
+    }
+    if (step.kind === "uts-device-sign-in") {
+      if (!options.lifecycle) throw new SessionFlowError("uts-device-sign-in requires lifecycle options")
+      const text = screen.text()
+      const code = /[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(text) ?? /\b[A-Za-z0-9]{4}-[A-Za-z0-9]{4}\b/.exec(text)
+      if (!code) throw new SessionError(`Device sign-in code was not visible on screen during step ${index}`)
+      const startedSignIn = performance.now()
+      await completeLocalUtsDeviceSignIn({
+        issuer: options.lifecycle.connection.origins.uts,
+        email: options.lifecycle.email,
+        userCode: code[0],
+        getCode: options.lifecycle.getCode,
+        log: (message) => timing("lifecycle.signin", undefined, message.slice(0, 200)),
+      })
+      hooks.authCompleted = true
+      timing("lifecycle.signin.complete", Math.round(performance.now() - startedSignIn))
+      return
+    }
     if (step.kind === "type") {
       proc.write(step.text)
       return
@@ -736,7 +1063,25 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
       return
     }
     if (typeof until !== "object") throw new SessionFlowError(`Unsupported wait condition: ${String(until)}`)
-    await waitUntil(() => screen.text().includes(until.contains), `step ${index} screen text`, timeout)
+    if ("contains" in until) {
+      await waitUntil(() => screen.text().includes(until.contains), `step ${index} screen text`, timeout)
+      return
+    }
+    if ("matches" in until) {
+      let pattern: RegExp
+      try {
+        pattern = new RegExp(until.matches, "is")
+      } catch {
+        throw new SessionFlowError(`Invalid wait regex in step ${index}`)
+      }
+      await waitUntil(() => pattern.test(screen.text()), `step ${index} screen match`, timeout)
+      return
+    }
+    if ("absent" in until) {
+      await waitUntil(() => !screen.text().includes(until.absent), `step ${index} screen absence`, timeout)
+      return
+    }
+    throw new SessionFlowError(`Unsupported wait condition: ${JSON.stringify(until)}`)
   }
 
   try {
@@ -746,9 +1091,19 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     const profileMs = Math.round(performance.now() - profileStart)
     const project = options.cwd ? resolve(options.cwd) : profile.project
     if (options.cwd) await mkdir(project, { recursive: true })
-    const env = isolatedEnv(profile, options.env)
+    const env = options.lifecycle
+      ? productionProfileEnv(profile, developmentEndpoints(options.lifecycle.connection))
+      : isolatedEnv(profile, options.env)
+    hooks.env = env
+    hooks.project = project
     timing("profile", profileMs)
     if (controller.signal.aborted) throw controller.signal.reason
+    if (options.lifecycle) {
+      const daemonStart = performance.now()
+      hooks.daemon = await startLifecycleDaemon({ binary, env, cwd: project, profile })
+      timing("daemon", Math.round(performance.now() - daemonStart), `pid=${hooks.daemon.pid}`)
+      if (controller.signal.aborted) throw controller.signal.reason
+    }
     const spawnStart = performance.now()
     const spawned = spawnTerminal(binary, options.args ?? [], {
       cwd: project,
@@ -790,6 +1145,22 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     }
     timing("terminate", Math.round(performance.now() - stopStart))
     if (state.exit) timing("exit", undefined, `code=${state.exit.code}`)
+    if (options.lifecycle && profile && hooks.project && hooks.daemon.started) {
+      const stopDaemonStart = performance.now()
+      try {
+        hooks.daemon = await stopLifecycleDaemon({
+          binary,
+          env: hooks.env ?? productionProfileEnv(profile, developmentEndpoints(options.lifecycle.connection)),
+          cwd: hooks.project,
+          profile,
+          daemon: hooks.daemon,
+        })
+        timing("daemon.stop", Math.round(performance.now() - stopDaemonStart))
+      } catch (error) {
+        hooks.daemonError = error instanceof Error ? error : new SessionError(String(error))
+        timing("daemon.stop.error", Math.round(performance.now() - stopDaemonStart))
+      }
+    }
     const cleanupStart = performance.now()
     let removeError: unknown
     if (!options.keepProfile && profile) {
@@ -801,7 +1172,7 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     }
     state.cleaned = !options.keepProfile && removeError == null
     timing("cleanup", Math.round(performance.now() - cleanupStart), state.cleaned ? "profile_removed" : "profile_kept")
-    state.failure ??= stopError ?? removeError ?? state.streamFailure
+    state.failure ??= stopError ?? removeError ?? state.streamFailure ?? hooks.daemonError
     if (state.failure == null && controller.signal.aborted) {
       const reason = controller.signal.reason
       state.failure = reason instanceof Error ? reason : new SessionError(String(reason))
@@ -837,7 +1208,68 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
     exit: state.exit ?? { code: null, signal: null },
     cleanup: { profileRemoved: state.cleaned },
   }
-  return { profile: root, cleaned: state.cleaned, recording }
+  let lifecycle: LifecycleEvidence | undefined
+  if (options.lifecycle) {
+    const connection = options.lifecycle.connection
+    const env = hooks.env
+    if (!env) throw new SessionError("Lifecycle environment was not established")
+    const binaryAfter = await digestFile(binary)
+    const fixtureKeysPresent = findProhibitedEnv(env)
+    const candidate = {
+      version: 1,
+      flow: "tui.lifecycle",
+      fidelity: options.distribution ? "production-equivalent" : "boundary-fixture",
+      recordedAt: new Date().toISOString(),
+      target: `${target.os}-${target.arch}`,
+      artifact: {
+        distribution: Boolean(options.distribution),
+        sha256Before: validated.sha256,
+        sha256After: binaryAfter,
+        unchanged: binaryAfter === validated.sha256,
+      },
+      connection: {
+        instanceId: connection.instanceId,
+        originNames: Object.keys(connection.origins).sort(),
+        fixtureEnvAbsent: fixtureKeysPresent.length === 0,
+      },
+      environment: {
+        keys: Object.keys(env).sort(),
+        fixtureKeysPresent,
+      },
+      daemon: hooks.daemon,
+      auth: {
+        flow: "local-uts-device",
+        issuer: connection.origins.uts,
+        email: options.lifecycle.email,
+        completed: hooks.authCompleted,
+        emailCodeSource: "command",
+      },
+      terminal: {
+        cols,
+        rows,
+        frames: events.filter((event) => event.kind === "frame").length,
+        resizeEvents: events.filter((event) => event.kind === "resize").length,
+        marks: [...hooks.marks],
+        finalDigest: final.digest,
+        replayable: events.some((event) => event.kind === "frame"),
+        cancellation: "double-escape interrupted the slow deterministic response before SIGINT exit",
+      },
+      deviations: declaredDeviations(connection),
+      recording: {
+        events: events.length,
+        digest: hashText(JSON.stringify(recording)),
+      },
+    }
+    try {
+      lifecycle = classifyEvidence(candidate)
+    } catch (error) {
+      if (error instanceof LifecycleContractError) {
+        throw new SessionError(sanitizeText(error.message, secrets))
+      }
+      throw error
+    }
+  }
+  return { profile: root, cleaned: state.cleaned, recording, ...(lifecycle ? { lifecycle } : {}) }
 }
 
 export async function replaySession(
@@ -907,6 +1339,10 @@ type CliOptions = {
   keepProfile: boolean
   timeoutMs: number
   args: string[]
+  connection?: string
+  email?: string
+  emailCodeCommand?: string
+  evidence?: string
 }
 
 export function usage() {
@@ -923,9 +1359,13 @@ export function usage() {
     "  --distribution           Require a complete CLI distribution beside the binary",
     "  --cols <n> --rows <n>    Initial terminal size (default 100x40)",
     "  --out <file>             Write the recording or replay result JSON",
-    "  --events <file|->        Write sanitized events as JSON lines (\"-\" for stdout)",
+    "  --evidence <file>        Write lifecycle evidence JSON (required for tui.lifecycle)",
+    '  --events <file|->        Write sanitized events as JSON lines ("-" for stdout)',
     "  --keep-profile           Keep the temporary isolated profile and print its path",
     "  --timeout-ms <n>         Overall session timeout (default 120000, max 600000)",
+    "  --connection <file>      Isolated environment connection descriptor (tui.lifecycle)",
+    "  --email <address>        Synthetic local UTS account email (tui.lifecycle)",
+    "  --email-code-command <c> Boundary command printing the local UTS email code (tui.lifecycle)",
     "  --help, -h               Show this help",
     "",
     "Exit codes: 0 passed, 1 failed/mismatch, 2 usage/setup, 130 interrupted.",
@@ -1029,6 +1469,26 @@ export function parseCli(argv: string[]): CliOptions {
       if (arg === "--timeout-ms") index++
       continue
     }
+    if (arg === "--connection" || arg.startsWith("--connection=")) {
+      options.connection = value(argv, index, arg, "--connection")
+      if (arg === "--connection") index++
+      continue
+    }
+    if (arg === "--email" || arg.startsWith("--email=")) {
+      options.email = value(argv, index, arg, "--email")
+      if (arg === "--email") index++
+      continue
+    }
+    if (arg === "--email-code-command" || arg.startsWith("--email-code-command=")) {
+      options.emailCodeCommand = value(argv, index, arg, "--email-code-command")
+      if (arg === "--email-code-command") index++
+      continue
+    }
+    if (arg === "--evidence" || arg.startsWith("--evidence=")) {
+      options.evidence = value(argv, index, arg, "--evidence")
+      if (arg === "--evidence") index++
+      continue
+    }
     throw new UsageError(`Unknown option: ${arg}\n\n${usage()}`)
   }
   if (!options.help && !options.binary) throw new UsageError(`Missing --binary\n\n${usage()}`)
@@ -1040,7 +1500,51 @@ export function parseCli(argv: string[]): CliOptions {
   if (options.timeoutMs < 1 || options.timeoutMs > MAX_TIMEOUT) {
     throw new UsageError(`--timeout-ms must be between 1 and ${MAX_TIMEOUT}`)
   }
+  const lifecycleFlags = [options.connection, options.email, options.emailCodeCommand, options.evidence].some(
+    (value) => value !== undefined,
+  )
+  if (!options.help && options.flow === "tui.lifecycle") {
+    if (!options.distribution) throw new UsageError("--flow tui.lifecycle requires --distribution")
+    if (!options.connection) throw new UsageError("--flow tui.lifecycle requires --connection <file>")
+    if (!options.email) throw new UsageError("--flow tui.lifecycle requires --email <address>")
+    if (!options.emailCodeCommand) {
+      throw new UsageError("--flow tui.lifecycle requires --email-code-command <command>")
+    }
+    if (!options.evidence) throw new UsageError("--flow tui.lifecycle requires --evidence <file>")
+  } else if (lifecycleFlags && !options.help && !options.replay) {
+    throw new UsageError(
+      "--connection/--email/--email-code-command/--evidence are only valid with --flow tui.lifecycle",
+    )
+  }
   return options
+}
+
+async function emailCodeFromCommand(command: string, email: string): Promise<string> {
+  const shell = process.platform === "win32" ? ["cmd", "/c", command] : ["sh", "-c", command]
+  const proc = Bun.spawn(shell, {
+    env: { ...process.env, KILO_LIFECYCLE_EMAIL: email },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const timer = setTimeout(() => {
+    try {
+      proc.kill()
+    } catch {
+      // process already exited
+    }
+  }, 30_000)
+  try {
+    const [code, stdout] = await Promise.all([proc.exited, new Response(proc.stdout as ReadableStream).text()])
+    if (code !== 0) throw new SessionError(`Email code command failed (${code})`)
+    const value = stdout.trim().split(/\s+/)[0] ?? ""
+    if (!/^[A-Za-z0-9-]{4,16}$/.test(value)) {
+      throw new SessionError("Email code command did not print a usable verification code")
+    }
+    return value
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function readJsonFile(file: string): Promise<unknown> {
@@ -1082,6 +1586,21 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const flow = registerFlow(await readJsonFile(resolve(process.cwd(), options.flowFile)))
       if (!options.flow) options.flow = flow.id
     }
+    let lifecycle: LifecycleOptions | undefined
+    if (options.flow === "tui.lifecycle" && !options.replay) {
+      let connection: IsolatedConnection
+      try {
+        connection = parseConnection(await readJsonFile(resolve(process.cwd(), options.connection!)))
+      } catch (error) {
+        if (error instanceof LifecycleContractError) throw new UsageError(`Invalid --connection: ${error.message}`)
+        throw error
+      }
+      lifecycle = {
+        connection,
+        email: options.email!,
+        getCode: (email) => emailCodeFromCommand(options.emailCodeCommand!, email),
+      }
+    }
     const stream =
       options.events === "-"
         ? (event: SessionEvent) => {
@@ -1113,11 +1632,27 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       return MANAGED_POLICY_EXIT_CODES.passed
     }
-    const result = await runSession({ ...common, flow: options.flow! })
+    const result = await runSession({ ...common, flow: options.flow!, ...(lifecycle ? { lifecycle } : {}) })
     if (options.keepProfile) console.error(`[pty-driver] retained profile: ${result.profile}`)
     if (options.events && options.events !== "-") await writeEvents(options.events, result.recording.events)
     if (options.out) await writeJson(options.out, result.recording)
     else if (options.events !== "-") console.log(JSON.stringify(result.recording, null, 2))
+    if (result.lifecycle) {
+      if (!options.evidence) throw new UsageError("--flow tui.lifecycle requires --evidence <file>")
+      let evidence = result.lifecycle
+      if (options.out) {
+        try {
+          evidence = classifyEvidence({
+            ...evidence,
+            recording: { ...evidence.recording, file: options.out },
+          })
+        } catch (error) {
+          if (error instanceof LifecycleContractError) throw new SessionError(sanitizeText(error.message))
+          throw error
+        }
+      }
+      await writeJson(options.evidence, evidence)
+    }
     return MANAGED_POLICY_EXIT_CODES.passed
   } catch (error) {
     const retained = retainedProfile(error)

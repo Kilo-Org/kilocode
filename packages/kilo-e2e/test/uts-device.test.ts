@@ -1,0 +1,197 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { completeLocalUtsDeviceSignIn, parseForms, UtsDeviceError } from "../src/managed-policy/uts-device"
+
+const USER_CODE = "ABCD-EFGH"
+const EMAIL_CODE = "448822"
+const COOKIE = "sid=local-session"
+
+type Seen = {
+  requests: string[]
+  decision?: Record<string, unknown>
+  decisionOrigin?: string | null
+  emailForm?: Record<string, string>
+}
+
+function page(body: string) {
+  return new Response(`<!doctype html><html><body>${body}</body></html>`, {
+    headers: { "content-type": "text/html; charset=utf-8" },
+  })
+}
+
+function localUts(options: { gate?: boolean; approvalBinding?: boolean } = {}) {
+  const seen: Seen = { requests: [] }
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const url = new URL(request.url)
+      const method = request.method
+      const signedIn = (request.headers.get("cookie") ?? "").includes(COOKIE)
+      seen.requests.push(`${method} ${url.pathname}`)
+      if (method === "GET" && url.pathname === "/device") {
+        if (!signedIn) {
+          return new Response(null, { status: 303, headers: { location: "/signin?return_to=%2Fdevice" } })
+        }
+        return page(
+          `<form method="post" action="/device" id="device-code-form">
+          <input type="hidden" name="linked_code" value="">
+          <input id="user-code" name="user_code" value="">
+          <button type="submit">Continue</button></form>`,
+        )
+      }
+      if (method === "POST" && url.pathname === "/device") {
+        const form = new URLSearchParams(await request.text())
+        if (!signedIn) {
+          return new Response(null, { status: 303, headers: { location: "/signin?return_to=%2Fdevice" } })
+        }
+        if (form.get("user_code") !== USER_CODE) {
+          return page(`<p id="device-code-error">That code is unknown or has expired.</p>`)
+        }
+        return page(
+          `<span id="device-user-code" data-user-code="${USER_CODE}" data-code-source="typed" data-approval-session="sess-1" data-device-code-id="dev-1"${
+            options.approvalBinding === false ? "" : ' data-approval-binding="bind-1"'
+          }>${USER_CODE}</span>`,
+        )
+      }
+      if (method === "GET" && url.pathname === "/signin") {
+        return page(
+          `<form method="post" action="/signin/email" id="email-form">
+          <input id="email-address" name="email" type="email">
+          <input type="hidden" id="email-device-code" name="device_code" value="">
+          <button type="submit">Continue with email</button></form>`,
+        )
+      }
+      if (method === "POST" && url.pathname === "/signin/email") {
+        const form = new URLSearchParams(await request.text())
+        seen.emailForm = Object.fromEntries(form.entries())
+        if (form.get("cf-turnstile-response") !== "local-action:email-sign-in") {
+          return new Response("refused", { status: 400 })
+        }
+        return page(
+          `<form method="post" action="/signin/code" id="code-form">
+          <input name="code" inputmode="numeric">
+          <button type="submit">Continue</button></form>`,
+        )
+      }
+      if (method === "POST" && url.pathname === "/signin/code") {
+        const form = new URLSearchParams(await request.text())
+        if (form.get("code") !== EMAIL_CODE) return new Response("bad code", { status: 400 })
+        return new Response(null, {
+          status: 303,
+          headers: { location: "/device", "set-cookie": `${COOKIE}; Path=/; HttpOnly` },
+        })
+      }
+      if (method === "POST" && url.pathname === "/device/decision") {
+        seen.decisionOrigin = request.headers.get("origin")
+        if (request.headers.get("origin") !== url.origin) {
+          return Response.json({ error: "forbidden_origin" }, { status: 403 })
+        }
+        const body = (await request.json()) as Record<string, unknown>
+        seen.decision = body
+        if (options.gate === true) return Response.json({ error: "gate_required" }, { status: 403 })
+        if (
+          !signedIn ||
+          body.user_code !== USER_CODE ||
+          body.approval_session !== "sess-1" ||
+          body.device_code_id !== "dev-1" ||
+          body.approval_binding !== "bind-1" ||
+          body.source !== "typed" ||
+          body.approve !== true
+        ) {
+          return Response.json({ error: "client_denied" }, { status: 404 })
+        }
+        return Response.json({ outcome: "approved" })
+      }
+      return new Response("not found", { status: 404 })
+    },
+  })
+  return { server, seen, issuer: server.url.origin }
+}
+
+const servers: Array<ReturnType<typeof Bun.serve>> = []
+afterEach(() => {
+  for (const server of servers.splice(0)) server.stop(true)
+})
+
+describe("local UTS device sign-in adapter", () => {
+  test("parses UTS form fields used by the sign-in flow", () => {
+    const forms = parseForms(
+      `<form method="post" action="/device" id="device-code-form"><input name="user_code" value=""><select name="organization"><option value="personal" selected>Personal</option></select><button name="go" value="1">Go</button></form>`,
+      new URL("http://localhost:3200/device"),
+    )
+    expect(forms).toHaveLength(1)
+    expect(forms[0]?.action).toBe("http://localhost:3200/device")
+    expect(forms[0]?.fields.map((field) => field.name)).toEqual(["user_code", "organization", "go"])
+    expect(forms[0]?.fields[1]?.value).toBe("personal")
+  })
+
+  test("completes device sign-in through email verification and approval", async () => {
+    const uts = localUts()
+    servers.push(uts.server)
+    const result = await completeLocalUtsDeviceSignIn({
+      issuer: uts.issuer,
+      verificationUrl: `${uts.issuer}/device#user_code=${USER_CODE}`,
+      userCode: "",
+      email: "tui@example.test",
+      getCode: async (email) => {
+        expect(email).toBe("tui@example.test")
+        return EMAIL_CODE
+      },
+    })
+    expect(result).toMatchObject({
+      approved: true,
+      issuer: uts.issuer,
+      email: "tui@example.test",
+      emailCodes: 1,
+    })
+    expect(uts.seen.emailForm).toMatchObject({
+      email: "tui@example.test",
+      "cf-turnstile-response": "local-action:email-sign-in",
+      device_code: USER_CODE,
+    })
+    expect(uts.seen.decisionOrigin).toBe(uts.issuer)
+    expect(uts.seen.decision).toMatchObject({
+      user_code: USER_CODE,
+      source: "typed",
+      approval_session: "sess-1",
+      device_code_id: "dev-1",
+      approval_binding: "bind-1",
+      approve: true,
+    })
+    expect(uts.seen.requests).toEqual([
+      "GET /device",
+      "GET /signin",
+      "POST /signin/email",
+      "POST /signin/code",
+      "GET /device",
+      "POST /device",
+      "POST /device/decision",
+    ])
+  })
+
+  test("fails clearly when UTS requires a passkey step-up", async () => {
+    const uts = localUts({ gate: true })
+    servers.push(uts.server)
+    await expect(
+      completeLocalUtsDeviceSignIn({
+        issuer: uts.issuer,
+        userCode: USER_CODE,
+        email: "tui@example.test",
+        getCode: async () => EMAIL_CODE,
+      }),
+    ).rejects.toMatchObject({ outcome: "gate_required" })
+  })
+
+  test("fails when the approval page omits the binding proof", async () => {
+    const uts = localUts({ approvalBinding: false })
+    servers.push(uts.server)
+    await expect(
+      completeLocalUtsDeviceSignIn({
+        issuer: uts.issuer,
+        userCode: USER_CODE,
+        email: "tui@example.test",
+        getCode: async () => EMAIL_CODE,
+      }),
+    ).rejects.toBeInstanceOf(UtsDeviceError)
+  })
+})
