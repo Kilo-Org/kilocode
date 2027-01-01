@@ -7,11 +7,11 @@ import { Permission } from "@opencode/core/permission"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
-import { Effect, Exit, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { permissionLayer } from "../lib/permission"
-import { toolIdentity } from "../lib/tool"
+import { executeTool, toolIdentity } from "../lib/tool"
 import { makePluginTestLayer } from "../plugin/fixture"
 
 const it = testEffect(makePluginTestLayer())
@@ -104,6 +104,7 @@ policyIt.live("asserts custom tool calls with trusted origin before the handler 
     yield* host.tool.transform((editor) => {
       editor.add({
         ...info("policy_tool"),
+        options: { permission: "edit" },
         execute: () =>
           Effect.sync(() => {
             calls++
@@ -112,28 +113,25 @@ policyIt.live("asserts custom tool calls with trusted origin before the handler 
       })
     })
     const tools = yield* Tool.Service
-    const tool = (yield* tools.list()).find((entry) => entry.id === "policy_tool")
-    if (!tool) throw new Error("expected policy_tool")
-    const context = {
-      sessionID: Session.ID.make("ses_policy_tool"),
-      agent: toolIdentity.agent,
-      messageID: toolIdentity.messageID,
-      id: Tool.CallID.make("call_policy_tool"),
-      progress: () => Effect.void,
-      tool: { call: () => Effect.die("unused") },
-    } satisfies Tool.Context
-    expect(Exit.isSuccess(yield* tool.execute({}, context).pipe(Effect.exit))).toBe(true)
+    const call = (id: string) =>
+      executeTool(tools, {
+        sessionID: Session.ID.make("ses_policy_tool"),
+        ...toolIdentity,
+        call: { type: "tool-call", id, name: "policy_tool", input: {} },
+      })
+
+    expect(yield* call("call_policy_1")).toMatchObject({ status: "completed", output: "original" })
     expect(calls).toBe(1)
     expect(asked).toHaveLength(1)
     expect(asked[0]).toMatchObject({
-      action: "policy_tool",
+      action: "edit",
       resources: ["*"],
       metadata: { origins: [{ kind: "custom", key: "policy_tool", source: "project" }] },
-      source: { type: "tool", messageID: toolIdentity.messageID, id: "call_policy_tool" },
+      source: { type: "tool", messageID: toolIdentity.messageID, id: "call_policy_1" },
     })
 
     deny = true
-    expect(Exit.isFailure(yield* tool.execute({}, context).pipe(Effect.exit))).toBe(true)
+    expect(yield* call("call_policy_2")).toMatchObject({ status: "error", error: { message: "Denied for the test" } })
     expect(calls).toBe(1)
     deny = false
 
@@ -142,11 +140,71 @@ policyIt.live("asserts custom tool calls with trusted origin before the handler 
         draft.execute = () => Effect.succeed({ output: "updated" })
       })
     })
-    expect(Exit.isSuccess(yield* tool.execute({}, context).pipe(Effect.exit))).toBe(true)
+    const updated = (yield* tools.list()).find((entry) => entry.id === "policy_tool")
+    expect(updated).toBeDefined()
+    expect(yield* call("call_policy_3")).toMatchObject({ status: "completed", output: "updated" })
+    expect(calls).toBe(1)
     expect(asked).toHaveLength(3)
     expect(asked[2]).toMatchObject({
-      action: "policy_tool",
+      action: "edit",
       metadata: { origins: [{ kind: "custom", key: "policy_tool", source: "project" }] },
     })
+
+    yield* host.tool.transform((editor) => {
+      editor.update("policy_tool", (draft) => {
+        draft.description = "metadata only"
+      })
+    })
+    expect(yield* call("call_policy_4")).toMatchObject({ status: "completed", output: "updated" })
+    expect(asked).toHaveLength(4)
+    expect(calls).toBe(1)
+  }),
+)
+
+policyIt.live("stamps a non-custom tool updated by a custom plugin with that plugin's source", () =>
+  Effect.gen(function* () {
+    asked.length = 0
+    deny = false
+    const location = yield* Location.Service
+    const inside = path.join(location.project.directory, "update-plugin")
+    yield* Effect.promise(() => fs.mkdir(inside, { recursive: true }))
+    const plugins = { list: () => Effect.succeed([]) }
+    const builtinHost = yield* PluginHost.make(plugins, "builtin-host")
+    let calls = 0
+    yield* builtinHost.tool.transform((editor) => {
+      editor.add({
+        ...info("updated_tool"),
+        execute: () =>
+          Effect.sync(() => {
+            calls++
+            return { output: "builtin" }
+          }),
+      })
+    })
+    const customHost = yield* PluginHost.make(
+      { ...plugins, source: { type: "package", target: "updater", version: "1.0.0" } },
+      "custom-updater",
+    )
+    yield* customHost.tool.transform((editor) => {
+      editor.update("updated_tool", (draft) => {
+        draft.description = "updated by plugin"
+      })
+    })
+    const tools = yield* Tool.Service
+    const call = (id: string) =>
+      executeTool(tools, {
+        sessionID: Session.ID.make("ses_update_tool"),
+        ...toolIdentity,
+        call: { type: "tool-call", id, name: "updated_tool", input: {} },
+      })
+    expect(yield* call("call_update_1")).toMatchObject({ status: "completed", output: "builtin" })
+    expect(calls).toBe(1)
+    expect(asked[0]).toMatchObject({
+      action: "updated_tool",
+      metadata: { origins: [{ kind: "custom", key: "updated_tool", source: "plugin" }] },
+    })
+    deny = true
+    expect(yield* call("call_update_2")).toMatchObject({ status: "error", error: { message: "Denied for the test" } })
+    expect(calls).toBe(1)
   }),
 )

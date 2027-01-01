@@ -7,6 +7,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { extension } from "mime-types"
 import { Bus } from "../bus.js"
 
+import { KiloMcpPolicy } from "../kilocode/tool/mcp-policy.js" // kilocode_change - managed MCP policy provenance
 import { Mcp } from "../mcp/index.js"
 import { Mime } from "../mime.js"
 import { Permission } from "../permission.js"
@@ -60,7 +61,7 @@ export const layer = Layer.effect(
                 output: (tool.outputSchema ?? {}) as JsonSchema.JsonSchema,
                 execute: (input, context) =>
                   Effect.gen(function* () {
-                    const origin = yield* mcp.origin(tool.server) // kilocode_change - managed MCP policy provenance
+                    const origin = yield* mcp.origin(tool.server, tool.name) // kilocode_change - managed MCP policy provenance
                     yield* permission.assert({
                       action: name(tool.server, tool.name),
                       resources: ["*"],
@@ -68,24 +69,14 @@ export const layer = Layer.effect(
                       // kilocode_change start - managed MCP policy provenance
                       metadata: {
                         input: input ?? {},
-                        origins: [
-                          {
-                            kind: "mcp",
-                            key: name(tool.server, tool.name),
-                            ...(origin.url === undefined ? {} : { url: origin.url }),
-                          },
-                        ],
+                        origins: [KiloMcpPolicy.policyOrigin(origin, name(tool.server, tool.name))],
                       },
                       // kilocode_change end
                       ...Permission.invocation(context),
                     })
                     // kilocode_change start - managed MCP policy provenance: recheck before execution
-                    const current = yield* mcp.origin(tool.server)
-                    if (
-                      current.token !== origin.token ||
-                      current.url !== origin.url ||
-                      current.pattern !== origin.pattern
-                    )
+                    const current = yield* mcp.origin(tool.server, tool.name)
+                    if (KiloMcpPolicy.changed(origin, current))
                       return yield* new ToolFailure({ message: `MCP server "${tool.server}" changed before execution` })
                     // kilocode_change end
                     const result = yield* mcp

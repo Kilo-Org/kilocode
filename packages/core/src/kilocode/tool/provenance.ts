@@ -1,6 +1,8 @@
+export * as KiloCustomTool from "./provenance.js"
+
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Source } from "@opencode/schema/plugin"
-import type { Info } from "@opencode/schema/tool"
+import type { Context, Info } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Effect } from "effect"
 import { Permission } from "../../permission.js"
@@ -9,7 +11,6 @@ import { effectiveName } from "../../tool/runtime.js"
 export type CustomToolSource = "plugin" | "project"
 
 const stamp = Symbol.for("@kilocode/custom-tool-source")
-const guarded = new WeakMap<object, { action: string; source: CustomToolSource; permission: Permission.Interface }>()
 
 /**
  * Classify a configured plugin's generated source as a custom tool source. Host built-ins (internal or SDK
@@ -28,48 +29,51 @@ export function pluginToolSource(
     : "plugin"
 }
 
-/**
- * Wrap a registered plugin tool with its trusted custom source and a permission assert carrying the custom origin.
- * The wrapper runs before the tool handler on every call, including nested Code Mode calls.
- */
-export function customPluginTool(
-  tool: Info,
-  source: CustomToolSource,
-  permission: Permission.Interface,
-  action = effectiveName(tool),
-): Info {
-  const execute = tool.execute
-  const existing = guarded.get(execute)
-  const guardedExecute: Info["execute"] =
-    existing?.action === action && existing.source === source && existing.permission === permission
-      ? execute
-      : (input, context) =>
-          Effect.gen(function* () {
-            yield* permission.assert({
-              sessionID: context.sessionID,
-              agent: context.agent,
-              action,
-              resources: ["*"],
-              save: ["*"],
-              metadata: { origins: [{ kind: "custom", key: action, source }] },
-              source: { type: "tool", messageID: context.messageID, id: context.id },
-            }).pipe(
-              Effect.mapError((error) => {
-                if (error instanceof Permission.BlockedError) return new ToolFailure({ message: error.message, error })
-                if (error instanceof Permission.CorrectedError) return new ToolFailure({ message: error.feedback, error })
-                return new ToolFailure({ message: `Unable to execute ${action}`, error })
-              }),
-            )
-            return yield* execute(input, context)
-          })
-  if (guardedExecute !== execute) guarded.set(guardedExecute, { action, source, permission })
-  const stamped = { ...tool, execute: guardedExecute }
-  Object.defineProperty(stamped, stamp, { value: source, enumerable: true })
-  return stamped
+/** Stamp trusted custom provenance on a tool registration in place. */
+export function stampCustomTool<T extends object>(tool: T, source: CustomToolSource): T {
+  Object.defineProperty(tool, stamp, { value: source, enumerable: true, configurable: true })
+  return tool
+}
+
+/** Copy a tool with trusted custom provenance, leaving the plugin-supplied object untouched. */
+export function withCustomToolSource<T extends Info>(tool: T, source: CustomToolSource): T {
+  return stampCustomTool({ ...tool }, source)
 }
 
 export function customToolSource(tool: unknown): CustomToolSource | undefined {
   if (typeof tool !== "object" || tool === null) return undefined
   const value = (tool as { [stamp]?: CustomToolSource })[stamp]
   return value === "plugin" || value === "project" ? value : undefined
+}
+
+/**
+ * Assert permission for a custom tool at the execution boundary. Runs once per call for direct, Code Mode and
+ * chained calls, independent of how an adapter wraps the handler across metadata-only updates.
+ */
+export function authorize(
+  permission: Permission.Interface,
+  tool: Info,
+  context: Pick<Context, "sessionID" | "agent" | "messageID" | "id">,
+): Effect.Effect<void, ToolFailure> {
+  const source = customToolSource(tool)
+  if (!source) return Effect.void
+  const key = effectiveName(tool)
+  const action = tool.options?.permission ?? key
+  return permission
+    .assert({
+      sessionID: context.sessionID,
+      agent: context.agent,
+      action,
+      resources: ["*"],
+      save: ["*"],
+      metadata: { origins: [{ kind: "custom", key, source }] },
+      source: { type: "tool", messageID: context.messageID, id: context.id },
+    })
+    .pipe(
+      Effect.mapError((error) => {
+        if (error instanceof Permission.BlockedError) return new ToolFailure({ message: error.message, error })
+        if (error instanceof Permission.CorrectedError) return new ToolFailure({ message: error.feedback, error })
+        return new ToolFailure({ message: `Unable to execute ${action}`, error })
+      }),
+    )
 }

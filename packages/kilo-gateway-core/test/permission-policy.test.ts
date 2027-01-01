@@ -176,20 +176,47 @@ describe("member policy schema and evaluator", () => {
     expect(call(url, "Srv_get")).toBe("deny")
     expect(call(url, "srv_set")).toBe("ask")
     expect(call(url, "srv_get_more")).toBe("deny")
-    for (const other of [
-      url.replace("https:", "http:"),
-      url.replace(".test", ".test:444"),
-      url.replace(".test", ".test:"),
-      url.replace(".test", ".test.example.org"),
-      url.replace("A%2FB", "A/B"),
-      url.toLowerCase(),
-      url.replace("//", "//user@"),
-      `${url}?`,
-      `${url}#fragment`,
-      `${url}%zz`,
-      "not an endpoint",
-    ])
-      expect(call(other)).toBe("ask")
+    for (const [other, expected] of [
+      [url.replace("https:", "http:"), "ask"],
+      [url.replace(".test", ".test:444"), "ask"],
+      [url.replace(".test", ".test:"), "deny"],
+      [url.replace(".test", ".test.example.org"), "ask"],
+      [url.replace("A%2FB", "A/B"), "ask"],
+      [url.toLowerCase(), "ask"],
+      [url.replace("//", "//user@"), "deny"],
+      [`${url}?`, "allow"],
+      [`${url}#fragment`, "allow"],
+      [`${url}?query=1`, "allow"],
+      [`${url.replace("public", "private")}?query=1`, "deny"],
+      [`${url.replace("public", "private")}#fragment`, "deny"],
+      [`${url}%zz`, "deny"],
+      ["not an endpoint", "deny"],
+    ] as const)
+      expect(call(other)).toBe(expected)
+  })
+
+  test("fails closed when a server-constrained rule cannot evaluate the origin URL", () => {
+    const denyRule = policy({
+      schema_version: 2,
+      mcp_tools: {
+        fallback: "allow",
+        rules: [{ pattern: "srv_*", action: "deny", server: { url: "https://api.example.test/*" } }],
+      },
+    })
+    const allowRule = policy({
+      schema_version: 2,
+      mcp_tools: {
+        fallback: "allow",
+        rules: [{ pattern: "srv_*", action: "allow", server: { url: "https://api.example.test/*" } }],
+      },
+    })
+    for (const url of ["not an endpoint", "https://api.example.test/a\\b", "https://api.example.test/a%zz"]) {
+      const origin = { kind: "mcp" as const, key: "srv_get", url }
+      expect(decide(denyRule, { tool: "srv_get", origins: [origin] }, () => true)).toBe("deny")
+      expect(decide(allowRule, { tool: "srv_get", origins: [origin] }, () => true)).toBe("deny")
+    }
+    const unrelated = { kind: "mcp" as const, key: "other_get", url: "not an endpoint" }
+    expect(decide(allowRule, { tool: "other_get", origins: [unrelated] }, () => true)).toBe("allow")
   })
 
   test("combines category fallbacks, last matches, exact keys, servers and layers by strictness", () => {

@@ -13,7 +13,7 @@ import type { Event } from "@opencode/schema/event"
 import { ServerConfig } from "@opencode/schema/mcp"
 // kilocode_change start - custom plugin tool provenance from the resolved plugin source
 import type { Source as PluginSource } from "@opencode/schema/plugin"
-import * as CustomToolProvenance from "../kilocode/tool/provenance.js"
+import { KiloCustomTool } from "../kilocode/tool/provenance.js"
 // kilocode_change end
 import { App } from "../app.js"
 import { Clock, Effect, Schema, Stream } from "effect"
@@ -85,7 +85,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
   const environment = yield* Environment.Service
   const location = yield* Location.Service
   // kilocode_change start - custom plugin tool provenance from the resolved plugin source
-  const customToolSource = CustomToolProvenance.pluginToolSource(plugin.source, location.project)
+  const customToolSource = KiloCustomTool.pluginToolSource(plugin.source, location.project)
   // kilocode_change end
   const reference = yield* Reference.Service
   const rpc = yield* Rpc.Service
@@ -585,13 +585,11 @@ export const make = Effect.fn("PluginHost.make")(function* (
               ? editor
               : {
                   ...editor,
-                  add: (tool) =>
-                    editor.add(CustomToolProvenance.customPluginTool(tool, customToolSource, permission)),
-                  update: (id, update) =>
-                    editor.update(id, (tool) => {
+                  add: (tool) => editor.add(KiloCustomTool.withCustomToolSource(tool, customToolSource)),
+                  update: (_id, update) =>
+                    editor.update(_id, (tool) => {
                       update(tool)
-                      const source = CustomToolProvenance.customToolSource(tool)
-                      if (source) tool.execute = CustomToolProvenance.customPluginTool(tool, source, permission, id).execute
+                      KiloCustomTool.stampCustomTool(tool, customToolSource)
                     }),
                 },
           ),

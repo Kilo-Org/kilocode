@@ -11,6 +11,7 @@ import { Integration } from "@opencode/core/integration"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Permission } from "@opencode/core/permission"
+import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { McpTool } from "@opencode/core/tool/mcp"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -19,6 +20,7 @@ import { hostEnvironmentLayer } from "../fixture/environment"
 import { tempLocationLayer } from "../fixture/location"
 import { testEffect } from "../lib/effect"
 import { imagePassthrough } from "../lib/image"
+import { executeTool, toolIdentity } from "../lib/tool"
 
 const unused = () => Effect.die("unused integration service")
 
@@ -127,18 +129,13 @@ recordingIt.live("carries trusted MCP provenance and never calls the server when
     yield* registration.flush
     const entry = (yield* registry.list()).find((tool) => tool.id === "docs_get")
     expect(entry).toBeDefined()
-    const context = {
-      sessionID: "ses_provenance" as never,
-      agent: "build" as never,
-      messageID: "msg_provenance" as never,
-      id: "call_1",
-      codemode: false,
-      cancel: undefined,
-      abort: undefined,
-      progress: () => Effect.void,
-      tool: { call: () => Effect.die(new Error("unexpected tool.call")) },
-    } as never
-    yield* entry!.execute({}, context).pipe(Effect.exit)
+    expect(entry).toBeDefined()
+    const result = yield* executeTool(registry, {
+      sessionID: Session.ID.make("ses_provenance"),
+      ...toolIdentity,
+      call: { type: "tool-call", id: "call_1", name: "docs_get", input: {} },
+    })
+    expect(result.status).toBe("error")
     expect(recorded.length).toBeGreaterThan(0)
     expect(recorded[0]?.metadata?.origins).toEqual([{ kind: "mcp", key: "docs_get" }])
     expect(calls).toBe(0)

@@ -39,7 +39,7 @@ import { location } from "../../core/test/fixture/location"
 import { tmpdirScoped, withTempDir } from "../../core/test/fixture/tmpdir"
 import { testEffect } from "../../core/test/lib/effect"
 import { executeTool, registerToolPlugin, toolIdentity } from "../../core/test/lib/tool"
-import { customPluginTool } from "@opencode/core/kilocode/tool/provenance"
+import { stampCustomTool } from "@opencode/core/kilocode/tool/provenance"
 import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 import { KiloOrganizationPolicyPlugin } from "../src/gateway/organization-policy"
 
@@ -648,12 +648,11 @@ describe("organization policy built-in tool enforcement", () => {
       ],
       (_directory, registry) =>
         Effect.gen(function* () {
-          const permission = yield* Permission.Service
           const calls = { plugin: 0, project: 0, special: 0 }
           yield* registry.transform((editor) => {
-            editor.add(customPluginTool(customTool("lint_report", () => calls.plugin++), "plugin", permission))
-            editor.add(customPluginTool(customTool("lint_project", () => calls.project++), "project", permission))
-            editor.add(customPluginTool(customTool("lint_special", () => calls.special++), "project", permission))
+            editor.add(stampCustomTool(customTool("lint_report", () => calls.plugin++), "plugin"))
+            editor.add(stampCustomTool(customTool("lint_project", () => calls.project++), "project"))
+            editor.add(stampCustomTool(customTool("lint_special", () => calls.special++), "project"))
           })
           expect(yield* executeTool(registry, call("read", { path: "allowed.txt" }))).toMatchObject({
             status: "completed",
@@ -683,12 +682,39 @@ describe("organization policy built-in tool enforcement", () => {
       ],
       (_directory, registry) =>
         Effect.gen(function* () {
-          const permission = yield* Permission.Service
           let calls = 0
           yield* registry.transform((editor) => {
-            editor.add(customPluginTool(customTool("read", () => calls++), "project", permission))
+            editor.add(stampCustomTool(customTool("read", () => calls++), "project"))
           })
           expect(yield* executeTool(registry, customCall("read"))).toMatchObject(blockedByOrg)
+          expect(calls).toBe(0)
+        }),
+    ),
+  )
+
+  it.live("asserts a custom tool's grouped permission while keeping its tool name as the origin key", () =>
+    seeded(
+      {},
+      localRules(affect("edit", "*", "allow"), affect("custom_write", "*", "allow")),
+      [
+        {
+          schema_version: 2,
+          tools: { edit: "deny" },
+          custom_tools: { fallback: "allow", rules: [] },
+        },
+      ],
+      (_directory, registry) =>
+        Effect.gen(function* () {
+          let calls = 0
+          yield* registry.transform((editor) => {
+            editor.add(
+              stampCustomTool(
+                { ...customTool("custom_write", () => calls++), options: { permission: "edit" as const } },
+                "plugin",
+              ),
+            )
+          })
+          expect(yield* executeTool(registry, customCall("custom_write"))).toMatchObject(blockedByOrg)
           expect(calls).toBe(0)
         }),
     ),

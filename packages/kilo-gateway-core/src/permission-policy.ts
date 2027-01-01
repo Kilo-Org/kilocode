@@ -181,14 +181,16 @@ function toolDecision(
   return decision
 }
 
-function endpoint(value?: string) {
+function endpoint(value?: string, fromOrigin = false) {
   // URL parsing alone can discard empty credentials, malformed separators or whitespace.
-  if (!value || /[\\\s?#\p{Cc}]|%(?![\da-f]{2})/iu.test(value)) return null
+  if (!value || /[\\\s\p{Cc}]|%(?![\da-f]{2})/iu.test(value)) return null
+  if (!fromOrigin && /[?#]/.test(value)) return null
   const authority = /^https?:\/\/([^/@*]+)(?:\/|$)/i.exec(value)?.at(1)
   if (!authority || authority.endsWith(":")) return null
   const parsed = URL.parse(value)
   if (!parsed || parsed.protocol !== "http:" && parsed.protocol !== "https:") return null
-  if (parsed.username || parsed.password || parsed.search || parsed.hash) return null
+  if (parsed.username || parsed.password) return null
+  if (!fromOrigin && (parsed.search || parsed.hash)) return null
   return parsed
 }
 
@@ -228,7 +230,11 @@ function categoryDecision(layer: PolicyLayer, origin: PolicyTool): PolicyAction 
   }
   const block = layer.mcp_tools
   if (!block) return undefined
-  const url = endpoint(origin.url)
+  // Compare canonical origin and pathname; query and fragment cannot be expressed by a server pattern.
+  const url = origin.url === undefined ? null : endpoint(origin.url, true)
+  if (origin.url !== undefined && !url) {
+    if (block.rules.some((rule) => rule.server && glob(origin.key, rule.pattern))) return "deny"
+  }
   const rule = block.rules.findLast((rule) => {
     if (!glob(origin.key, rule.pattern)) return false
     if (!rule.server) return true

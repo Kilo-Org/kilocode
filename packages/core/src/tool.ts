@@ -15,6 +15,7 @@ import { CodeModeJob } from "./codemode/job.js"
 import { CodeModeTool } from "./codemode/tool.js"
 import { Flag } from "./flag.js"
 import { Image } from "./image.js"
+import { KiloCustomTool } from "./kilocode/tool/provenance.js" // kilocode_change - managed custom tool policy
 import { Permission } from "./permission.js"
 import { PermissionPolicy } from "./permission/policy.js"
 import { PluginHooks } from "./plugin/hooks.js"
@@ -190,10 +191,15 @@ const layer = Layer.effect(
         "session.id": context.sessionID,
         "gen_ai.agent.name": context.agent,
       })
-      const execution = yield* execute(tool, input, { ...context, tool: calls(reachable, context) }).pipe(
+      // kilocode_change start - managed custom tool policy: assert trusted custom provenance before execution
+      const execution = yield* Effect.gen(function* () {
+        yield* KiloCustomTool.authorize(permission, tool, context)
+        return yield* execute(tool, input, { ...context, tool: calls(reachable, context) })
+      }).pipe(
         Effect.map((value) => ({ value })),
         Effect.catchTag("Tool.Error", (failure) => Effect.succeed({ failure })),
       )
+      // kilocode_change end
       const base = {
         tool: name,
         info: tool,

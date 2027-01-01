@@ -67,6 +67,7 @@ const it = testEffect(
             ),
           tools: () => Effect.succeed([]),
           awaitStartup: () => Effect.void,
+          origin: (name) => Effect.succeed({ pattern: `${name}_*` }), // kilocode_change - managed MCP policy provenance
         }),
       ),
       Config.node.replace(

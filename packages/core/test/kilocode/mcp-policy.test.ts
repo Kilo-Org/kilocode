@@ -1,8 +1,11 @@
 import { describe, expect } from "bun:test"
+import { InMemoryTransport } from "@modelcontextprotocol/client"
+import { McpServer } from "@modelcontextprotocol/server"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
+import { McpEventTools } from "@opencode/core/tool/plugin/mcp-events"
 import { McpResourceTools } from "@opencode/core/tool/plugin/mcp-resource"
 import { Deferred, Effect, Fiber, Layer } from "effect"
 import { testEffect } from "../lib/effect"
@@ -124,6 +127,11 @@ describe("MCP managed policy provenance", () => {
         Effect.provideService(Mcp.Service, place.mcp),
         Effect.provide(permission),
       )
+      yield* registerToolPlugin(McpEventTools.Plugin).pipe(
+        Effect.provideService(Tool.Service, tools),
+        Effect.provideService(Mcp.Service, place.mcp),
+        Effect.provide(permission),
+      )
       const listed = JSON.parse(
         (yield* run('return await tools.opencode.list_mcp_resources({ server: "fixture" })')).output?.output,
       )
@@ -155,6 +163,15 @@ describe("MCP managed policy provenance", () => {
         resources: ["fixture:docs://notes"],
         metadata: { origins: [{ kind: "mcp", key: "fixture_*", url: server.url }] },
       })
+      const events = JSON.parse(
+        (yield* run('return await tools.opencode.list_mcp_events({ server: "fixture" })')).output?.output,
+      )
+      expect(events).toEqual({ events: [{ server: "fixture", event: "job.finished", args: {}, data: {} }] })
+      expect(asked.at(-1)).toMatchObject({
+        action: "opencode_list_mcp_events",
+        resources: ["fixture"],
+        metadata: { origins: [{ kind: "mcp", key: "fixture_*", url: server.url }] },
+      })
       const reads = server.seen.methods.filter((method) => method === "resources/read").length
       decision.current = Effect.fail(
         new Permission.BlockedError({
@@ -170,6 +187,116 @@ describe("MCP managed policy provenance", () => {
       expect(denied.content).toEqual([text("Error: Blocked by your organization's policy\n    at <program>:1:14")])
       expect(server.seen.methods.filter((method) => method === "resources/read").length).toBe(reads)
       decision.current = Effect.void
+    }),
+  )
+
+  it.live("omits the configured URL when an attached client owns a tool and rechecks the configured entry", () =>
+    Effect.gen(function* () {
+      const remoteServer = yield* serve({ era: "modern" })
+      const secondRemote = yield* serve({ era: "modern" })
+      const local = new McpServer({ name: "local", version: "1.0.0" })
+      let localCalls = 0
+      local.registerTool("echo", { description: "echo" }, () => {
+        localCalls++
+        return { content: [{ type: "text", text: "local" }] }
+      })
+      const [client, transport] = InMemoryTransport.createLinkedPair()
+      yield* Effect.acquireRelease(
+        Effect.promise(() => local.connect(transport)),
+        () => Effect.promise(() => local.close()),
+      )
+      const asked: Permission.AssertInput[] = []
+      const granted = yield* Deferred.make<void>()
+      let hold: Deferred.Deferred<void> | undefined
+      const permission = permissionLayer({
+        assert: (input) => {
+          asked.push(input)
+          return hold ? Deferred.await(hold) : Effect.void
+        },
+      })
+      const places = yield* world
+      const place = yield* places.open({ servers: { fixture: remote(remoteServer.url) }, permission })
+      yield* place.settled("fixture")
+      yield* place.mcpTool.flush
+      yield* place.mcp.attach("fixture", client)
+      yield* until("attached echo owner", place.mcp.origin("fixture", "echo"), (origin) => origin.url === undefined)
+      const call = (id: string) =>
+        executeTool(place.tools, {
+          sessionID: SESSION,
+          ...toolIdentity,
+          call: { type: "tool-call", id, name: "fixture_echo", input: { text: "hi" } },
+        })
+      expect(yield* call("call_attached")).toMatchObject({ status: "completed" })
+      expect(asked[0]).toMatchObject({ action: "fixture_echo" })
+      expect(asked[0]?.metadata?.origins).toEqual([{ kind: "mcp", key: "fixture_echo" }])
+      expect(localCalls).toBe(1)
+      expect(remoteServer.seen.calls).toEqual([])
+
+      const token = (yield* place.mcp.origin("fixture", "echo")).token
+      hold = granted
+      const waiting = yield* call("call_attached_pending").pipe(Effect.forkScoped)
+      yield* until("the pending attached permission", Effect.sync(() => asked.length), (count) => count === 2)
+      hold = undefined
+      yield* place.configure({ servers: { fixture: remote(secondRemote.url) } })
+      yield* until(
+        "the configured entry token change",
+        place.mcp.origin("fixture", "echo"),
+        (origin) => origin.token !== token,
+      )
+      yield* Deferred.succeed(granted, undefined)
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        status: "error",
+        error: { message: 'MCP server "fixture" changed before execution' },
+      })
+      expect(localCalls).toBe(1)
+      expect(remoteServer.seen.calls).toEqual([])
+      expect(secondRemote.seen.calls).toEqual([])
+    }),
+  )
+
+  it.live("refuses list_mcp_resources when the server set changes during approval", () =>
+    Effect.gen(function* () {
+      const first = yield* serve({ era: "modern" })
+      const extra = yield* serve({ era: "modern" })
+      const asked: Permission.AssertInput[] = []
+      const granted = yield* Deferred.make<void>()
+      let hold: Deferred.Deferred<void> | undefined
+      const permission = permissionLayer({
+        assert: (input) => {
+          asked.push(input)
+          return hold ? Deferred.await(hold) : Effect.void
+        },
+      })
+      const places = yield* world
+      const place = yield* places.open({ servers: { fixture: remote(first.url) }, permission })
+      yield* place.settled("fixture")
+      yield* place.mcpTool.flush
+      yield* registerToolPlugin(McpResourceTools.Plugin).pipe(
+        Effect.provideService(Tool.Service, place.tools),
+        Effect.provideService(Mcp.Service, place.mcp),
+        Effect.provide(permission),
+      )
+      hold = granted
+      const waiting = yield* executeTool(place.tools, {
+        sessionID: SESSION,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call_list", name: "opencode_list_mcp_resources", input: {} },
+      }).pipe(Effect.forkScoped)
+      yield* until(
+        "the pending resource list",
+        Effect.sync(() => asked.some((item) => item.action === "opencode_list_mcp_resources")),
+        (seen) => seen,
+      )
+      hold = undefined
+      yield* place.configure({ servers: { fixture: remote(first.url), extra: remote(extra.url) } })
+      yield* place.settled("extra")
+      yield* place.mcpTool.flush
+      yield* Deferred.succeed(granted, undefined)
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        status: "error",
+        error: { message: "MCP servers changed before execution" },
+      })
+      expect(asked[0]?.metadata?.origins).toEqual([{ kind: "mcp", key: "fixture_*", url: first.url }])
     }),
   )
 })

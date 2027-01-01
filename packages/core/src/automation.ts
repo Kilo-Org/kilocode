@@ -57,6 +57,8 @@ import { Instance } from "./instance/service.js"
 import { LeaderLease } from "./kv/lease.js"
 import { Location } from "./location.js"
 import { LocationServiceMap } from "./location-service-map.js"
+import { KiloMcpPolicy } from "./kilocode/tool/mcp-policy.js" // kilocode_change - managed MCP policy provenance
+import { Mcp } from "./mcp/index.js" // kilocode_change - managed MCP policy provenance
 import { Permission } from "./permission.js"
 import { Plugin } from "./plugin/service.js"
 import { PluginHooks } from "./plugin/hooks.js" // kilocode_change - automation claim seam
@@ -878,14 +880,25 @@ const layer = Layer.effect(
             reason: "The session agent that authorized this watch changed",
           })
         const permission = yield* Permission.Service
+        // kilocode_change start - managed MCP policy provenance
+        const mcp = yield* Mcp.Service
+        const origin = yield* mcp.origin(server)
+        // kilocode_change end
         yield* permission
           .assert({
             action,
             resources: [server],
             sessionID: owner.id,
             agent: agent.id,
+            // kilocode_change start - managed MCP policy provenance
+            metadata: { origins: [KiloMcpPolicy.policyOrigin(origin)] },
+            // kilocode_change end
           })
           .pipe(Effect.provideService(Permission.Unattended, [{ action, resource: server, effect: "allow" }]))
+        // kilocode_change start - managed MCP policy provenance: recheck before opening the stream
+        if (KiloMcpPolicy.changed(origin, yield* mcp.origin(server)))
+          return yield* new InvalidError({ reason: `MCP server "${server}" changed before execution` })
+        // kilocode_change end
       }).pipe(inDirectory(row.directory))
     })
 
@@ -1209,12 +1222,22 @@ const layer = Layer.effect(
                 reason: "Create the watch with the session's current agent",
               })
             const permission = yield* Permission.Service
+            // kilocode_change start - managed MCP policy provenance
+            const mcp = yield* Mcp.Service
+            const origin = yield* mcp.origin(trigger.server)
+            // kilocode_change end
             yield* permission.assert({
               ...invocation,
               action: "opencode_watch_mcp_event",
               resources: [trigger.server],
-              metadata: { automation: input.name, trigger },
+              // kilocode_change start - managed MCP policy provenance
+              metadata: { automation: input.name, trigger, origins: [KiloMcpPolicy.policyOrigin(origin)] },
+              // kilocode_change end
             })
+            // kilocode_change start - managed MCP policy provenance: recheck before validating or subscribing
+            if (KiloMcpPolicy.changed(origin, yield* mcp.origin(trigger.server)))
+              return yield* new InvalidError({ reason: `MCP server "${trigger.server}" changed before execution` })
+            // kilocode_change end
             yield* AutomationEvent.check(trigger).pipe(
               Effect.mapError((error) => new InvalidError({ reason: error.message })),
             )
