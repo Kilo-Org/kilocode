@@ -9642,6 +9642,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "PermissionRefusedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionRefusedErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Respond to a pending permission request owned by a session.",
@@ -9659,6 +9669,16 @@
                     "anyOf": [
                       {
                         "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "interactive": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
                       },
                       {
                         "type": "null"
@@ -25233,6 +25253,47 @@
         "required": ["token"],
         "additionalProperties": false
       },
+      "Permission.Approval": {
+        "type": "object",
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/Permission.ApprovalCause"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Permission.ApprovalCapabilities"
+          }
+        },
+        "required": ["cause", "capabilities"],
+        "additionalProperties": false
+      },
+      "Permission.ApprovalCapabilities": {
+        "type": "object",
+        "properties": {
+          "human": {
+            "type": "boolean"
+          },
+          "once": {
+            "type": "boolean"
+          },
+          "always": {
+            "type": "boolean"
+          },
+          "revalidate": {
+            "type": "boolean"
+          }
+        },
+        "required": ["human", "once", "always", "revalidate"],
+        "additionalProperties": false
+      },
+      "Permission.ApprovalCause": {
+        "type": "string",
+        "enum": ["organization-policy", "organization-manual", "local"]
+      },
       "Permission.Effect": {
         "type": "string",
         "enum": ["allow", "deny", "ask"]
@@ -25240,6 +25301,17 @@
       "Permission.ID": {
         "type": "string",
         "pattern": "^per"
+      },
+      "Permission.RefusalReason": {
+        "type": "string",
+        "enum": [
+          "organization-policy",
+          "organization-unavailable",
+          "policy-changed",
+          "interactive-required",
+          "approval-required",
+          "one-time-only"
+        ]
       },
       "Permission.Reply": {
         "type": "string",
@@ -25277,6 +25349,9 @@
           },
           "message": {
             "type": "string"
+          },
+          "approval": {
+            "$ref": "#/components/schemas/Permission.Approval"
           }
         },
         "required": ["id", "sessionID", "action", "resources"],
@@ -25340,6 +25415,26 @@
           }
         },
         "required": ["_tag", "requestID", "message"],
+        "additionalProperties": false
+      },
+      "PermissionRefusedErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["PermissionRefusedError"]
+          },
+          "requestID": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Permission.RefusalReason"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["_tag", "requestID", "reason", "message"],
         "additionalProperties": false
       },
       "PermissionSaved.ID": {
@@ -31369,6 +31464,9 @@
               },
               "message": {
                 "type": "string"
+              },
+              "approval": {
+                "$ref": "#/components/schemas/Permission.Approval"
               }
             },
             "required": ["id", "sessionID", "action", "resources"],
