@@ -19,16 +19,27 @@ export type EditorContext = Types.DeepMutable<Schema.Schema.Type<typeof EditorCo
  * remaining editor context is per-message detail.
  */
 export function pinnedEditorContext(
-  msgs: readonly { info: { role: string; editorContext?: EditorContext } }[],
+  msgs: readonly { info: { role: string; editorContext?: EditorContext; time?: { created: number } } }[],
   current?: EditorContext,
 ): EditorContext | undefined {
   if (current?.shell) return current
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    const info = msgs[i].info
+  // msgs may be reordered by compaction projection (filterCompacted), so
+  // pick the chronologically latest shell by time.created rather than by
+  // array position; ties (or missing timestamps) fall back to array order.
+  let shell: string | undefined
+  let latest = -Infinity
+  for (const msg of msgs) {
+    const info = msg.info
     if (info.role !== "user") continue
-    const shell = info.editorContext?.shell
-    if (shell) return { ...current, shell }
+    const candidate = info.editorContext?.shell
+    if (!candidate) continue
+    const created = info.time?.created ?? -Infinity
+    if (created >= latest) {
+      latest = created
+      shell = candidate
+    }
   }
+  if (shell) return { ...current, shell }
   return current
 }
 

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { pinnedEditorContext, staticEnvLines } from "../../src/kilocode/editor-context"
 
-const user = (editorContext?: { shell?: string; activeFile?: string }) => ({
-  info: { role: "user", editorContext },
+const user = (editorContext?: { shell?: string; activeFile?: string }, created?: number) => ({
+  info: { role: "user", editorContext, ...(created === undefined ? {} : { time: { created } }) },
 })
 const assistant = { info: { role: "assistant" } }
 
@@ -25,6 +25,11 @@ describe("pinnedEditorContext", () => {
   test("prefers the current shell and the most recent earlier shell", () => {
     const msgs = [user({ shell: "/bin/bash" }), user({ shell: "/bin/zsh" }), user()]
     expect(pinnedEditorContext(msgs, { shell: "/bin/fish" })).toEqual({ shell: "/bin/fish" })
+    expect(pinnedEditorContext(msgs, undefined)).toEqual({ shell: "/bin/zsh" })
+  })
+
+  test("picks the chronologically latest shell when compaction reorders messages", () => {
+    const msgs = [user({ shell: "/bin/zsh" }, 200), user({ shell: "/bin/bash" }, 100), user(undefined, 300)]
     expect(pinnedEditorContext(msgs, undefined)).toEqual({ shell: "/bin/zsh" })
   })
 
