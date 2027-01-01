@@ -5,6 +5,7 @@ import {
   permissionCancel,
   permissionEscape,
   permissionInfo,
+  permissionOptions,
   permissionReject,
   permissionRun,
 } from "../../src/mini/permission.shared"
@@ -36,6 +37,27 @@ describe("run permission shared", () => {
       requestID: "perm-1",
       decision: "once",
     })
+  })
+
+  test("honors one-time human approval capabilities and interactive replies", () => {
+    const state = createPermissionBodyState(
+      req({
+        save: ["src/*"],
+        message: "Your organization requires a one-time approval for this action.",
+        approval: {
+          cause: "organization-policy",
+          revision: 2,
+          capabilities: { human: true, once: true, always: false, revalidate: true },
+        },
+      }),
+    )
+    expect(permissionOptions("permission", state)).toEqual(["once", "reject"])
+    expect(permissionRun(state, "perm-1", "always").state.stage).toBe("permission")
+    expect(permissionRun(state, "perm-1", "once").reply).toMatchObject({
+      decision: "once",
+      interactive: true,
+    })
+    expect(permissionReject(state, "perm-1")).toMatchObject({ decision: "reject", interactive: true })
   })
 
   test("requires confirmation for allow always", () => {

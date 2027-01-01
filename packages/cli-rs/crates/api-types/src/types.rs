@@ -7692,6 +7692,31 @@ pub struct PermissionSource {
     pub id: String,
 }
 
+literal_enum! {
+/// `Permission.ApprovalCause`
+PermissionApprovalCause {
+    OrganizationPolicy => "organization-policy",
+    OrganizationManual => "organization-manual",
+    Local => "local",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct PermissionApprovalCapabilities {
+    pub human: bool,
+    pub once: bool,
+    pub always: bool,
+    pub revalidate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PermissionApproval {
+    pub cause: PermissionApprovalCause,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
+    pub capabilities: PermissionApprovalCapabilities,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PermissionRequest {
     pub id: PermissionID,
@@ -7707,6 +7732,8 @@ pub struct PermissionRequest {
     pub source: Option<PermissionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<PermissionApproval>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -7807,6 +7834,7 @@ pub struct PermissionReplyInput {
     pub request_id: PermissionID,
     pub decision: PermissionReply,
     pub message: Option<String>,
+    pub interactive: Option<bool>,
 }
 
 /// Input of `Client::file_read`.
@@ -8285,6 +8313,8 @@ pub struct PermissionAskedData {
     pub source: Option<PermissionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<PermissionApproval>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

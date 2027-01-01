@@ -531,6 +531,7 @@ pub(crate) fn asked(data: &PermissionAskedData) -> PermissionRequest {
         metadata: data.metadata,
         source: data.source,
         message: data.message,
+        approval: data.approval, // kilocode_change - carry approval provenance
     }
 }
 
@@ -1579,6 +1580,14 @@ impl Inner {
             request_id: request.info.id.clone(),
             decision: reply.decision,
             message: reply.message,
+            // kilocode_change start - interactive human reply capability
+            interactive: request
+                .info
+                .approval
+                .as_ref()
+                .is_some_and(|approval| approval.capabilities.human)
+                .then_some(true),
+            // kilocode_change end
         };
         let id = request.info.id.0.clone();
         self.app.spawn(

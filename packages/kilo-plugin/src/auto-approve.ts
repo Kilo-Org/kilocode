@@ -89,19 +89,26 @@ export const installAutoApprove = Effect.fn("KiloAutoApprovePlugin")(function* (
     const requests = yield* permission.value.list()
     for (const request of requests) {
       if (KiloPermission.requiresPerson(request.metadata)) continue
+      if (request.approval?.capabilities.human === true) continue // kilocode_change - human-only asks need a person
       const allowed = yield* permission.value
         .allows({ ...request })
         .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.succeed(false)))
       if (!allowed) continue
-      yield* permission.value
-        .reply({ requestID: request.id, reply: "once" })
-        .pipe(Effect.catchTag("Permission.NotFoundError", () => Effect.void))
+      yield* permission.value.reply({ requestID: request.id, reply: "once" }).pipe(
+        Effect.catchTags({
+          "Permission.NotFoundError": () => Effect.void,
+          "Permission.ReplyRefusedError": () => Effect.void,
+          "Session.NotFoundError": () => Effect.void,
+        }),
+      )
     }
   })
 
   yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
     Stream.runForEach(() =>
-      drain.pipe(Effect.catchCause((cause) => Effect.logError("failed to settle auto-approved permissions", { cause }))),
+      drain.pipe(
+        Effect.catchCause((cause) => Effect.logError("failed to settle auto-approved permissions", { cause })),
+      ),
     ),
     Effect.forkScoped({ startImmediately: true }),
   )

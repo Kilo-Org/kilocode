@@ -49,6 +49,7 @@ export const Payload = {
     requestID: Permission.ID,
     reply: Permission.Reply,
     message: Schema.optional(Schema.String),
+    interactive: Schema.optional(Schema.Boolean),
   }),
   question_reply: Schema.Struct({ ...Live, requestID: Form.ID, answers: Schema.Array(Schema.Array(Schema.String)) }),
   question_reject: Schema.Struct({ ...Live, requestID: Form.ID, message: Schema.optional(Schema.String) }),
@@ -194,17 +195,18 @@ export const make = Effect.fn("RemoteCommands.make")(function* (options: Options
   })
   yield* initialize()
   yield* database.db
-    .transaction((tx) =>
-      Effect.gen(function* () {
-        yield* tx.run(sql`CREATE TABLE IF NOT EXISTS _kilo_remote_command (
+    .transaction(
+      (tx) =>
+        Effect.gen(function* () {
+          yield* tx.run(sql`CREATE TABLE IF NOT EXISTS _kilo_remote_command (
           scope TEXT NOT NULL, command_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
           outcome TEXT, created_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope, command_id))`)
-        const columns = yield* tx.all<{ name: string }>("PRAGMA table_info(_kilo_remote_command)")
-        if (!columns.some((column) => column.name === "created_at"))
-          yield* tx.run("ALTER TABLE _kilo_remote_command ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
-        yield* tx.run(sql`CREATE INDEX IF NOT EXISTS _kilo_remote_command_results
+          const columns = yield* tx.all<{ name: string }>("PRAGMA table_info(_kilo_remote_command)")
+          if (!columns.some((column) => column.name === "created_at"))
+            yield* tx.run("ALTER TABLE _kilo_remote_command ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+          yield* tx.run(sql`CREATE INDEX IF NOT EXISTS _kilo_remote_command_results
           ON _kilo_remote_command(created_at DESC) WHERE outcome IS NOT NULL`)
-      }),
+        }),
       { behavior: "immediate" },
     )
     .pipe(retryLockTimeout, Effect.orDie)
@@ -420,7 +422,22 @@ export const make = Effect.fn("RemoteCommands.make")(function* (options: Options
           if (!request || request.sessionID !== id)
             return yield* failure("stale_request", "Permission request is not pending for this session")
           yield* requireRun(sessionID, input)
-          yield* permissions.reply({ requestID: input.requestID, reply: input.reply, message: input.message })
+          const interactive = input.interactive ?? (request.approval?.capabilities.human === true ? true : undefined)
+          const refused = yield* permissions
+            .reply({
+              requestID: input.requestID,
+              reply: input.reply,
+              message: input.message,
+              ...(interactive !== undefined ? { interactive } : {}),
+            })
+            .pipe(
+              Effect.catchTags({
+                "Permission.ReplyRefusedError": (error) => Effect.succeed(error.message),
+                "Permission.NotFoundError": () => Effect.succeed("Permission request is no longer pending"),
+                "Session.NotFoundError": () => Effect.succeed("Session not found"),
+              }),
+            )
+          if (typeof refused === "string") return yield* failure("permission_refused", refused)
           return { requestID: input.requestID }
         }
         const forms = yield* Form.Service

@@ -101,6 +101,7 @@ export const PermissionHandler = HttpApiBuilder.group(Api, "server.permission", 
                     reason: error.reason,
                     message: error.message,
                   }),
+                "Session.NotFoundError": (error) => missingSession(error),
               }),
             )
           // kilocode_change end

@@ -1,6 +1,6 @@
 import fs from "fs/promises"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -40,7 +40,7 @@ import { tmpdirScoped, withTempDir } from "../../core/test/fixture/tmpdir"
 import { testEffect } from "../../core/test/lib/effect"
 import { executeTool, registerToolPlugin, toolIdentity } from "../../core/test/lib/tool"
 import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
-import { KiloOrganizationPolicyPlugin } from "../src/gateway/organization-policy"
+import { KiloOrganizationPolicyPlugin, organizationPolicyKey } from "../src/gateway/organization-policy"
 
 const it = testEffect(Layer.empty)
 
@@ -98,19 +98,14 @@ const toolLayer = (directory: string) => {
       ]),
       [
         Location.node.replace(
-          Layer.succeed(
-            Location.Service,
-            Location.Service.of(location({ directory: AbsolutePath.make(directory) })),
-          ),
+          Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(directory) }))),
         ),
         Config.node.replace(config),
         Global.node.replace(tempGlobalLayer),
         Environment.node.replace(transformEnvironmentFiles()),
         Formatter.node.replace(Layer.mock(Formatter.Service, { file: () => Effect.succeed(false) })),
         Skill.node.replace(Layer.mock(Skill.Service, { get: () => Effect.succeed(undefined) })),
-        SessionInstructions.node.replace(
-          Layer.mock(SessionInstructions.Service, { discover: () => Effect.void }),
-        ),
+        SessionInstructions.node.replace(Layer.mock(SessionInstructions.Service, { discover: () => Effect.void })),
       ],
     ),
     config,
@@ -125,6 +120,8 @@ interface ManagedPolicyState {
   etag: string
   fetches: number
   lastIfNoneMatch: string | null
+  fail?: boolean
+  notModified?: boolean
 }
 
 function installManagedPolicyState(state: ManagedPolicyState, directory: string) {
@@ -137,6 +134,9 @@ function installManagedPolicyState(state: ManagedPolicyState, directory: string)
           fetch: (request) => {
             state.fetches++
             state.lastIfNoneMatch = request.headers.get("if-none-match")
+            if (state.fail) return new Response("policy unavailable", { status: 503 })
+            if (state.notModified && request.headers.get("if-none-match") === state.etag)
+              return new Response(null, { status: 304, headers: { etag: state.etag } })
             const document = { ...policyDocument(state.layers, state.configuration), revision: state.revision }
             return Response.json(document, { headers: { etag: state.etag } })
           },
@@ -189,11 +189,8 @@ function installManagedPolicy(layers: readonly PolicyLayer[], directory: string,
 
 const localRules = (...rules: Permission.Ruleset): Permission.Ruleset => [...rules]
 
-const affect = (
-  action: string,
-  resource: string,
-  effect: "allow" | "ask" | "deny",
-): Permission.Ruleset[number] => ({ action, resource, effect }) as Permission.Ruleset[number]
+const affect = (action: string, resource: string, effect: "allow" | "ask" | "deny"): Permission.Ruleset[number] =>
+  ({ action, resource, effect }) as Permission.Ruleset[number]
 
 const prepareSession = (directory: string, rules: Permission.Ruleset = []) =>
   Effect.gen(function* () {
@@ -281,10 +278,7 @@ const seeded = (
     ),
   )
 
-const allowReadEdit = localRules(
-  affect("read", "*", "allow"),
-  affect("edit", "*", "allow"),
-)
+const allowReadEdit = localRules(affect("read", "*", "allow"), affect("edit", "*", "allow"))
 
 const blockedByOrg = { status: "error", error: { message: "Blocked by your organization's policy" } }
 
@@ -309,9 +303,10 @@ describe("organization policy built-in tool enforcement", () => {
       ],
       (directory, registry) =>
         Effect.gen(function* () {
-          expect(
-            yield* executeTool(registry, call("read", { path: "allowed.txt" })),
-          ).toMatchObject({ status: "completed", output: { type: "text", content: "public\n" } })
+          expect(yield* executeTool(registry, call("read", { path: "allowed.txt" }))).toMatchObject({
+            status: "completed",
+            output: { type: "text", content: "public\n" },
+          })
           expect(yield* executeTool(registry, call("read", { path: "secret.txt" }))).toMatchObject(blockedByOrg)
           expect(yield* executeTool(registry, call("write", { path: "absent.txt", content: "ok\n" }))).toMatchObject({
             status: "completed",
@@ -322,22 +317,28 @@ describe("organization policy built-in tool enforcement", () => {
   )
 
   it.live("keeps folded write and apply_patch policy keys inert while edit governs all file mutations", () =>
-    seeded({}, allowReadEdit, [{ schema_version: 2, tools: { write: "deny", apply_patch: "deny" } }], (directory, registry) =>
-      Effect.gen(function* () {
-        expect(yield* executeTool(registry, call("write", { path: "created.txt", content: "one\n" }))).toMatchObject({
-          status: "completed",
-        })
-        expect(
-          yield* executeTool(registry, call("edit", { path: "created.txt", oldString: "one", newString: "two" })),
-        ).toMatchObject({ status: "completed" })
-        expect(
-          yield* executeTool(
-            registry,
-            call("patch", { patchText: "*** Begin Patch\n*** Update File: created.txt\n@@\n-two\n+three\n*** End Patch" }),
-          ),
-        ).toMatchObject({ status: "completed" })
-        expect(yield* readFile(path.join(directory, "created.txt"))).toBe("three\n")
-      }),
+    seeded(
+      {},
+      allowReadEdit,
+      [{ schema_version: 2, tools: { write: "deny", apply_patch: "deny" } }],
+      (directory, registry) =>
+        Effect.gen(function* () {
+          expect(yield* executeTool(registry, call("write", { path: "created.txt", content: "one\n" }))).toMatchObject({
+            status: "completed",
+          })
+          expect(
+            yield* executeTool(registry, call("edit", { path: "created.txt", oldString: "one", newString: "two" })),
+          ).toMatchObject({ status: "completed" })
+          expect(
+            yield* executeTool(
+              registry,
+              call("patch", {
+                patchText: "*** Begin Patch\n*** Update File: created.txt\n@@\n-two\n+three\n*** End Patch",
+              }),
+            ),
+          ).toMatchObject({ status: "completed" })
+          expect(yield* readFile(path.join(directory, "created.txt"))).toBe("three\n")
+        }),
     ),
   )
 
@@ -430,9 +431,9 @@ describe("organization policy built-in tool enforcement", () => {
             yield* executeTool(registry, call("write", { path: "src/private/override.txt", content: "no\n" })),
           ).toMatchObject(blockedByOrg)
           expect(yield* fileExists(path.join(directory, "src/private/override.txt"))).toBe(false)
-          expect(
-            yield* executeTool(registry, call("write", { path: "other.txt", content: "other\n" })),
-          ).toMatchObject({ status: "completed" })
+          expect(yield* executeTool(registry, call("write", { path: "other.txt", content: "other\n" }))).toMatchObject({
+            status: "completed",
+          })
         }),
     ),
   )
@@ -475,12 +476,10 @@ describe("organization policy built-in tool enforcement", () => {
         yield* installManagedPolicy([{ schema_version: 2, tools: { external_directory: "deny" } }], tmp.path)
         const registry = yield* registerFileTools()
         expect(yield* executeTool(registry, call("read", { path: external }))).toMatchObject(blockedByOrg)
-        expect(
-          JSON.stringify(yield* executeTool(registry, call("read", { path: external }))),
-        ).not.toContain("outside")
-        expect(
-          yield* executeTool(registry, call("write", { path: external, content: "changed\n" })),
-        ).toMatchObject(blockedByOrg)
+        expect(JSON.stringify(yield* executeTool(registry, call("read", { path: external })))).not.toContain("outside")
+        expect(yield* executeTool(registry, call("write", { path: external, content: "changed\n" }))).toMatchObject(
+          blockedByOrg,
+        )
         expect(yield* readFile(external)).toBe("outside\n")
         expect(yield* executeTool(registry, call("write", { path: "inside.txt", content: "inside\n" }))).toMatchObject({
           status: "completed",
@@ -550,8 +549,7 @@ describe("organization policy built-in tool enforcement", () => {
           tmp.path,
         )
         const permission = yield* Permission.Service
-        const ask = (action: string) =>
-          permission.ask({ sessionID, agent, action, resources: ["src/file.ts"] })
+        const ask = (action: string) => permission.ask({ sessionID, agent, action, resources: ["src/file.ts"] })
         const block = (action: string) =>
           permission.assert({ sessionID, agent, action, resources: ["src/file.ts"] }).pipe(Effect.flip)
         // Organization allow never loosens a local ask.
@@ -604,9 +602,9 @@ describe("organization policy built-in tool enforcement", () => {
           disable_auto_approve: true,
         })
         const permission = yield* Permission.Service
-        expect(
-          yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] }),
-        ).toMatchObject({ effect: "ask" })
+        expect(yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] })).toMatchObject({
+          effect: "ask",
+        })
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )
@@ -617,9 +615,9 @@ describe("organization policy built-in tool enforcement", () => {
         yield* prepareSession(tmp.path, [affect("read", "*", "allow")])
         yield* installManagedPolicy([{ schema_version: 2, unrestricted_mode: "deny", tools: {} }], tmp.path)
         const permission = yield* Permission.Service
-        expect(
-          yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] }),
-        ).toMatchObject({ effect: "allow" })
+        expect(yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] })).toMatchObject({
+          effect: "allow",
+        })
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )
@@ -674,7 +672,7 @@ describe("organization policy approval provenance and revalidation", () => {
         const expectedApproval = {
           cause: "organization-policy" as const,
           revision: 4,
-          capabilities: { human: true, once: true, always: false, revalidate: true },
+          capabilities: { human: true, once: true as const, always: false, revalidate: true },
         }
         expect(live.approval).toEqual(expectedApproval)
         expect(live.message).toBe("Your organization requires a one-time approval for this action.")
@@ -749,6 +747,15 @@ describe("organization policy approval provenance and revalidation", () => {
         state.etag = '"policy-r2"'
         state.layers = [{ schema_version: 2, tools: { edit: "allow" } }]
         const permission = yield* Permission.Service
+        const replied: string[] = []
+        const stopReplies = yield* bus.listen((event) =>
+          event.type === Permission.Event.Replied.type
+            ? Effect.sync(() => {
+                replied.push((event.data as { reply: string }).reply)
+              })
+            : Effect.void,
+        )
+        yield* Effect.addFinalizer(() => stopReplies)
         yield* permission.reply({ requestID: pending.id, reply: "once", interactive: true })
         expect(yield* Fiber.join(fiber)).toMatchObject({
           status: "error",
@@ -757,6 +764,9 @@ describe("organization policy approval provenance and revalidation", () => {
               "Organization permission policy changed before execution. Retry the operation for a new authorization.",
           },
         })
+        // A failed revalidation publishes a rejection, never a committed approval event.
+        expect(replied).not.toContain("once")
+        expect(replied.at(-1)).toBe("reject")
         expect(state.fetches).toBeGreaterThan(fetchesBefore)
         expect(state.lastIfNoneMatch).toBe('"policy-r1"')
         expect(yield* fileExists(path.join(tmp.path, "never.txt"))).toBe(false)
@@ -821,15 +831,16 @@ describe("organization policy approval provenance and revalidation", () => {
         }
         yield* installManagedPolicyState(state, tmp.path)
         const permission = yield* Permission.Service
-        const manual = yield* permission.ask({
+        const manualAsk = yield* permission.ask({
           sessionID,
           agent,
           action: "read",
           resources: ["src/file.ts"],
           save: ["src/*"],
         })
+        const manual = yield* permission.get(manualAsk.id)
+        expect(manualAsk).toMatchObject({ effect: "ask" })
         expect(manual).toMatchObject({
-          effect: "ask",
           message: "Your organization has disabled automatic approval, so this action needs your approval.",
           approval: {
             cause: "organization-manual",
@@ -837,10 +848,10 @@ describe("organization policy approval provenance and revalidation", () => {
             capabilities: { human: true, once: true, always: true, revalidate: true },
           },
         })
-        const refused = yield* permission.reply({ requestID: manual.id, reply: "once" }).pipe(Effect.flip)
+        const refused = yield* permission.reply({ requestID: manualAsk.id, reply: "once" }).pipe(Effect.flip)
         expect(refused).toMatchObject({ _tag: "Permission.ReplyRefusedError", reason: "interactive-required" })
-        expect(yield* permission.get(manual.id)).toBeDefined()
-        yield* permission.reply({ requestID: manual.id, reply: "once", interactive: true })
+        expect(yield* permission.get(manualAsk.id)).toBeDefined()
+        yield* permission.reply({ requestID: manualAsk.id, reply: "once", interactive: true })
         expect(yield* permission.list()).toEqual([])
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
@@ -859,22 +870,23 @@ describe("organization policy approval provenance and revalidation", () => {
         }
         yield* installManagedPolicyState(state, tmp.path)
         const permission = yield* Permission.Service
-        const local = yield* permission.ask({
+        const localAsk = yield* permission.ask({
           sessionID,
           agent,
           action: "read",
           resources: ["src/file.ts"],
           save: ["src/*"],
         })
-        expect(local.effect).toBe("ask")
-        expect(local.message).toBeUndefined()
-        expect(local.approval).toEqual({
+        const local = yield* permission.get(localAsk.id)
+        expect(localAsk.effect).toBe("ask")
+        expect(local?.message).toBeUndefined()
+        expect(local?.approval).toEqual({
           cause: "local",
           revision: 3,
           capabilities: { human: false, once: true, always: true, revalidate: true },
         })
         // Local choices stay usable without an interactive human capability.
-        yield* permission.reply({ requestID: local.id, reply: "once" })
+        yield* permission.reply({ requestID: localAsk.id, reply: "once" })
         expect(yield* permission.list()).toEqual([])
         // A new managed revision still invalidates a pending local approval before it executes.
         const id = Permission.ID.create("per_local_revision")
@@ -900,4 +912,138 @@ describe("organization policy approval provenance and revalidation", () => {
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )
+
+  it.live("accepts a 304-revalidated unchanged policy before committing an approval", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path)
+        const state: ManagedPolicyState = {
+          revision: 1,
+          layers: [{ schema_version: 2, tools: { read: "ask" } }],
+          etag: '"policy-304"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const permission = yield* Permission.Service
+        const id = Permission.ID.create("per_org_304")
+        const fiber = yield* permission
+          .assert({ id, sessionID, agent, action: "read", resources: ["src/file.ts"] })
+          .pipe(Effect.forkScoped)
+        for (let attempt = 0; attempt < 100 && !(yield* permission.get(id)); attempt++) yield* Effect.sleep(5)
+        state.notModified = true
+        const fetchesBefore = state.fetches
+        yield* permission.reply({ requestID: id, reply: "once", interactive: true })
+        const exit = yield* Fiber.await(fiber)
+        expect(Exit.isSuccess(exit)).toBe(true)
+        expect(state.fetches).toBeGreaterThan(fetchesBefore)
+        expect(state.lastIfNoneMatch).toBe('"policy-304"')
+        expect(yield* permission.list()).toEqual([])
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("does not persist or release followers when an always reply fails revalidation", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path, [affect("read", "*", "ask")])
+        const state: ManagedPolicyState = {
+          revision: 1,
+          layers: [{ schema_version: 2, tools: { read: "allow" } }],
+          etag: '"policy-r1"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const permission = yield* Permission.Service
+        const first = yield* permission.ask({
+          sessionID,
+          agent,
+          action: "read",
+          resources: ["src/a.ts"],
+          save: ["src/*"],
+        })
+        const second = yield* permission.ask({
+          sessionID,
+          agent,
+          action: "read",
+          resources: ["src/b.ts"],
+          save: ["src/*"],
+        })
+        const firstFiber = yield* permission
+          .assert({
+            id: first.id,
+            sessionID,
+            agent,
+            action: "read",
+            resources: ["src/a.ts"],
+            save: ["src/*"],
+          })
+          .pipe(Effect.forkScoped)
+        expect(yield* permission.get(second.id)).toBeDefined()
+        state.revision = 2
+        state.etag = '"policy-r2"'
+        yield* permission.reply({ requestID: first.id, reply: "always" })
+        const exit = yield* Fiber.await(firstFiber)
+        expect(Exit.isFailure(exit)).toBe(true)
+        const saved = yield* PermissionSaved.Service
+        expect(yield* saved.list({ projectID: Project.ID.global })).toEqual([])
+        expect(yield* permission.get(second.id)).toBeDefined()
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("fails closed when a revalidation refresh cannot be verified", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path)
+        const state: ManagedPolicyState = {
+          revision: 1,
+          layers: [{ schema_version: 2, tools: { read: "ask" } }],
+          etag: '"policy-r1"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const permission = yield* Permission.Service
+        const id = Permission.ID.create("per_org_unavailable")
+        const fiber = yield* permission
+          .assert({ id, sessionID, agent, action: "read", resources: ["src/file.ts"] })
+          .pipe(Effect.forkScoped)
+        for (let attempt = 0; attempt < 100 && !(yield* permission.get(id)); attempt++) yield* Effect.sleep(5)
+        state.fail = true
+        yield* permission.reply({ requestID: id, reply: "once", interactive: true })
+        const exit = yield* Fiber.await(fiber)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({
+          _tag: "Permission.BlockedError",
+          reason: "Your organization's policy could not be verified, so this action is blocked.",
+          code: "organization-unavailable",
+        })
+        expect(yield* permission.list()).toEqual([])
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+})
+
+test("organizationPolicyKey ignores validation renewal but changes with policy identity", () => {
+  const base = {
+    state: "active" as const,
+    organizationID: orgID,
+    accountVersion: "v-org",
+    revision: 3,
+    policy: policyDocument([{ schema_version: 2, tools: { read: "allow" } }]) as never,
+    flags: {
+      disableAutoApprove: false,
+      disableTelemetry: false,
+      hideSessionDollarValues: false,
+      disableClientByok: false,
+    },
+    unrestricted: true,
+    validatedAt: 1000,
+    expiresAt: 61000,
+  }
+  expect(organizationPolicyKey({ ...base, validatedAt: 2000, expiresAt: 62000 })).toBe(organizationPolicyKey(base))
+  expect(organizationPolicyKey({ ...base, revision: 4 })).not.toBe(organizationPolicyKey(base))
+  expect(organizationPolicyKey({ ...base, policy: {} as never })).not.toBe(organizationPolicyKey(base))
 })

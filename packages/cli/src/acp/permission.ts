@@ -76,7 +76,12 @@ export const ask = Effect.fnUntraced(function* (input: Input) {
 export function respond(input: Input, decision: Permission.Reply) {
   // kilocode_change start - interactive human reply capability
   return input.client.permission
-    .reply({ sessionID: input.sessionID, requestID: input.event.data.id, decision, interactive: true })
+    .reply({
+      sessionID: input.sessionID,
+      requestID: input.event.data.id,
+      decision,
+      ...(input.event.data.approval?.capabilities.human === true ? { interactive: true } : {}),
+    })
     .pipe(
       Effect.catchTag("PermissionNotFoundError", () => Effect.void),
       Effect.catch(ACPClient.classify),

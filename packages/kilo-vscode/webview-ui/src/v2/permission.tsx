@@ -59,7 +59,7 @@ export function PermissionDock(props: {
     return value === key ? props.request.action : value
   }
 
-  const wider = () => widerRule(props.request)
+  const wider = () => (savable(props.request) ? widerRule(props.request) : undefined)
 
   const answer = async (decision: "once" | "always" | "reject", broader?: string, message?: string) => {
     const request = props.request
@@ -71,7 +71,11 @@ export function PermissionDock(props: {
       requestID: string
       decision: "once" | "always" | "reject"
       message?: string
-    }) => v2.data.session.permission.reply({ ...input, interactive: true })
+    }) =>
+      v2.data.session.permission.reply({
+        ...input,
+        ...(request.approval?.capabilities.human === true ? { interactive: true } : {}),
+      })
     if (!broader)
       return reply({
         sessionID: request.sessionID,
@@ -217,9 +221,11 @@ export function PermissionDock(props: {
             when={rejecting()}
             fallback={
               <>
-                <Button variant="primary" size="small" onClick={() => submit("once")} disabled={sending()}>
-                  {language.t("ui.permission.allowOnce")}
-                </Button>
+                <Show when={props.request.approval?.capabilities.once !== false}>
+                  <Button variant="primary" size="small" onClick={() => submit("once")} disabled={sending()}>
+                    {language.t("ui.permission.allowOnce")}
+                  </Button>
+                </Show>
                 <Show when={savable(props.request)}>
                   <Button variant="secondary" size="small" onClick={() => submit("always")} disabled={sending()}>
                     {language.t("ui.permission.allowAlways")}

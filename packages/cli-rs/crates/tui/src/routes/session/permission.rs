@@ -637,6 +637,9 @@ fn reply(
         request_id: request.id.clone(),
         decision,
         message,
+        // kilocode_change start - interactive human reply capability
+        interactive: request.approval.as_ref().is_some_and(|approval| approval.capabilities.human).then_some(true),
+        // kilocode_change end
     };
     let weak = tui.weak();
     tui.app.spawn(tui.data.permission_reply(input), move |_, result| {

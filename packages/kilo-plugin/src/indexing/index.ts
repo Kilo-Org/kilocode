@@ -13,6 +13,7 @@ import { Effect, Option, Stream, type Scope } from "effect"
 import { KiloGatewayAccounts } from "../gateway/accounts"
 import {
   byokBlocked,
+  organizationPolicyKey,
   organizationPolicyState,
   refreshOrganizationPolicy,
   subscribeOrganizationPolicy,
@@ -422,9 +423,13 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
           })
       }, delay)
     }
-    const unsubscribePolicy = subscribeOrganizationPolicy(directory, () => {
-      rearm()
-      restartForPolicy()
+    let policyKey = organizationPolicyKey(settledPolicy(directory, undefined))
+    const unsubscribePolicy = subscribeOrganizationPolicy(directory, (snapshot) => {
+      rearm(snapshot)
+      const next = organizationPolicyKey(snapshot)
+      if (next === policyKey) return
+      policyKey = next
+      return restartForPolicy()
     })
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {

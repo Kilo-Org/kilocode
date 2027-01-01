@@ -101,17 +101,9 @@ export const makePermissionGroup = <
           source: Permission.Request.fields.source,
           agent: Agent.ID.pipe(Schema.optional),
         }),
-        // kilocode_change start - coarse refusal/approval result for direct ask callers
         success: Schema.Struct({
-          data: Schema.Struct({
-            id: Permission.ID,
-            effect: Permission.Effect,
-            message: Schema.String.pipe(Schema.optional),
-            reason: Permission.RefusalReason.pipe(Schema.optional),
-            approval: Permission.Approval.pipe(Schema.optional),
-          }),
+          data: Schema.Struct({ id: Permission.ID, effect: Permission.Effect }),
         }),
-        // kilocode_change end
         error: SessionNotFoundError,
       })
         .middleware(sessionLocationMiddleware)

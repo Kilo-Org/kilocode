@@ -99,6 +99,14 @@ pub async fn respond(input: &Input, decision: &str) -> Result<(), Failure> {
                 _ => PermissionReply::Reject,
             },
             message: None,
+            // kilocode_change start - interactive human reply capability
+            interactive: input
+                .ask
+                .approval
+                .as_ref()
+                .is_some_and(|approval| approval.capabilities.human)
+                .then_some(true),
+            // kilocode_change end
         })
         .await;
     match result {

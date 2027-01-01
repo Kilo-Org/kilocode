@@ -317,14 +317,6 @@ export type PermissionApprovalCapabilities = { human: boolean; once: boolean; al
 
 export type PermissionSavedID = string
 
-export type PermissionRefusalReason =
-  | "organization-policy"
-  | "organization-unavailable"
-  | "policy-changed"
-  | "interactive-required"
-  | "approval-required"
-  | "one-time-only"
-
 export type ConfigModelShort = string
 
 export type RpcOutput = { output?: any }
@@ -4739,15 +4731,7 @@ export type PermissionCreateInput = {
   readonly agent?: string | null | undefined
 }
 
-export type PermissionCreateOutput = {
-  data: {
-    id: PermissionID
-    effect: PermissionEffect
-    message?: string | null
-    reason?: PermissionRefusalReason | null
-    approval?: PermissionApproval | null
-  }
-}["data"]
+export type PermissionCreateOutput = { data: { id: PermissionID; effect: PermissionEffect } }["data"]
 
 export type PermissionListInput = { readonly sessionID: string }
 

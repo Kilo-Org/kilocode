@@ -13,7 +13,7 @@ export function displayResource(action: string, resource: string) {
  * so a request with none (a sensitive browser step, a sandbox escalation) is approved for one call whatever the answer.
  */
 export function savable(request: PermissionRequest) {
-  return (request.save?.length ?? 0) > 0
+  return request.approval?.capabilities.always !== false && (request.save?.length ?? 0) > 0
 }
 
 /** Why the request asks, when it says: a sensitive browser step names the field or page it touches. */
@@ -48,7 +48,12 @@ export async function allowBroader(
   rule: string,
 ) {
   const origin = request.save?.[0]
-  await client.reply({ sessionID: request.sessionID, requestID: request.id, decision: "always", interactive: true })
+  await client.reply({
+    sessionID: request.sessionID,
+    requestID: request.id,
+    decision: "always",
+    ...(request.approval?.capabilities.human === true ? { interactive: true } : {}),
+  })
   if (!origin) return
   const projectID =
     client.project(request.sessionID) ?? (await client.session.get({ sessionID: request.sessionID })).projectID

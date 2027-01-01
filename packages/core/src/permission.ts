@@ -36,6 +36,7 @@ function samePin(a?: ApprovalPin, b?: ApprovalPin) {
     a.cause === b.cause &&
     a.human === b.human &&
     a.oneTime === b.oneTime &&
+    a.always === b.always &&
     a.revision === b.revision &&
     a.scope === b.scope
   )
@@ -80,11 +81,6 @@ export interface ReplyInput {
 export interface AskResult {
   readonly id: ID
   readonly effect: Permission.Effect
-  // kilocode_change start - coarse refusal/approval result for direct ask callers
-  readonly message?: string
-  readonly reason?: Permission.RefusalReason
-  readonly approval?: Permission.Approval
-  // kilocode_change end
 }
 
 export { Event } from "@opencode/schema/permission"
@@ -132,6 +128,7 @@ export class ReplyRefusedError extends Schema.TaggedError<ReplyRefusedError>()("
     if (this.reason === "one-time-only")
       return "Your organization requires a one-time approval for this action; reply once or reject."
     if (this.reason === "interactive-required") return "This approval requires an interactive reply from a person."
+    if (this.reason === "approval-required") return "A one-time approval is not available for this request."
     return "This permission reply was refused; the request remains pending."
   }
 }
@@ -195,7 +192,11 @@ export interface Interface {
   readonly assertNotDenied: (input: AssertInput) => Effect.Effect<void, BlockedError | SessionErrors.NotFoundError>
   /** True only when the rules already allow the request; never asks the user. */
   readonly allows: (input: AssertInput) => Effect.Effect<boolean, SessionErrors.NotFoundError>
-  readonly reply: (input: ReplyInput) => Effect.Effect<void, NotFoundError | ReplyRefusedError> // kilocode_change - reply refusal
+  // kilocode_change start - reply refusal
+  readonly reply: (
+    input: ReplyInput,
+  ) => Effect.Effect<void, NotFoundError | ReplyRefusedError | SessionErrors.NotFoundError>
+  // kilocode_change end
   readonly get: (id: ID) => Effect.Effect<Request | undefined>
   readonly forSession: (sessionID: SessionSchema.ID) => Effect.Effect<ReadonlyArray<Request>>
   readonly list: () => Effect.Effect<ReadonlyArray<Request>>
@@ -213,6 +214,7 @@ interface ApprovalPin {
   readonly cause: Permission.ApprovalCause
   readonly human: boolean
   readonly oneTime: boolean
+  readonly always: boolean
   readonly revision?: number
   readonly scope?: string
 }
@@ -223,6 +225,7 @@ interface Pending {
   readonly agent?: Agent.ID
   // kilocode_change start - a policy recheck can reject an answered prompt with BlockedError; pin detects stale approvals.
   readonly deferred: Deferred.Deferred<void, DeclinedError | CorrectedError | BlockedError>
+  readonly input: AssertInput
   readonly pin?: ApprovalPin
   // kilocode_change end
 }
@@ -327,6 +330,7 @@ const layer = Layer.effect(
       })
       // kilocode_change start - build coarse approval capabilities and preserve an internal revalidation pin
       const plan = event.approval
+      const canAlways = !plan?.oneTime && !saveDenied && (input.save?.length ?? 0) > 0
       const approval: Permission.Approval | undefined =
         event.effect === "ask" && plan
           ? {
@@ -335,7 +339,7 @@ const layer = Layer.effect(
               capabilities: {
                 human: plan.human,
                 once: true,
-                always: !plan.oneTime && !saveDenied && (input.save?.length ?? 0) > 0,
+                always: canAlways,
                 revalidate: plan.revision !== undefined,
               },
             }
@@ -345,6 +349,7 @@ const layer = Layer.effect(
             cause: plan.cause,
             human: plan.human,
             oneTime: plan.oneTime,
+            always: canAlways,
             ...(plan.revision !== undefined ? { revision: plan.revision } : {}),
             ...(plan.scope !== undefined ? { scope: plan.scope } : {}),
           }
@@ -406,30 +411,16 @@ const layer = Layer.effect(
     })
 
     // kilocode_change start - revalidation helpers for pending approvals
-    const pendingInput = (request: Request, agent?: Agent.ID): AssertInput => ({
-      id: request.id,
-      sessionID: request.sessionID,
-      action: request.action,
-      resources: request.resources,
-      save: request.save,
-      metadata: request.metadata,
-      source: request.source,
-      agent,
-    })
-
-    const revalidated = (item: Pending) =>
+    const revalidated = (item: Pending, refresh = true) =>
       Effect.gen(function* () {
-        const result = yield* evaluateInput(pendingInput(item.request, item.agent), { revalidate: true }).pipe(
-          Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
-        )
-        if (!result) return { ok: true as const, result: undefined }
+        const result = yield* evaluateInput(item.input, refresh ? { revalidate: true } : undefined)
         if (result.effect === "deny")
           return {
             ok: false as const,
             error: new BlockedError({
-              rules: PermissionPolicy.relevant(result.policy, item.request.action),
-              permission: item.request.action,
-              resources: item.request.resources,
+              rules: PermissionPolicy.relevant(result.policy, item.input.action),
+              permission: item.input.action,
+              resources: item.input.resources,
               reason: result.message,
               code: result.code,
             }),
@@ -438,9 +429,9 @@ const layer = Layer.effect(
           return {
             ok: false as const,
             error: new BlockedError({
-              rules: [],
-              permission: item.request.action,
-              resources: item.request.resources,
+              rules: PermissionPolicy.relevant(result.policy, item.input.action),
+              permission: item.input.action,
+              resources: item.input.resources,
               reason: changedMessage,
               code: "policy-changed",
             }),
@@ -493,12 +484,12 @@ const layer = Layer.effect(
     }
     // kilocode_change end
 
-    // kilocode_change start - carry approval pin on pending requests
-    const create = (request: Request, agent?: Agent.ID, pin?: ApprovalPin) =>
+    // kilocode_change start - carry approval pin and immutable input on pending requests
+    const create = (request: Request, input: AssertInput, agent?: Agent.ID, pin?: ApprovalPin) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError | BlockedError>() // kilocode_change
-          const item = { request, agent, deferred, ...(pin ? { pin } : {}) }
+          const item = { request, input, agent, deferred, ...(pin ? { pin } : {}) }
           // kilocode_change end
           if (closed) {
             yield* Deferred.fail(deferred, new DeclinedError())
@@ -518,16 +509,8 @@ const layer = Layer.effect(
       if (closed) return { id: input.id ?? ID.create(), effect: "deny" as const }
       const result = yield* evaluateInput(input)
       const value = request(input, result)
-      if (result.effect === "ask") yield* create(value, input.agent, result.pin) // kilocode_change - approval pin
-      // kilocode_change start - coarse refusal/approval result for direct ask callers
-      return {
-        id: value.id,
-        effect: result.effect,
-        ...(result.message !== undefined ? { message: result.message } : {}),
-        ...(result.code !== undefined ? { reason: result.code } : {}),
-        ...(value.approval ? { approval: value.approval } : {}),
-      }
-      // kilocode_change end
+      if (result.effect === "ask") yield* create(value, input, input.agent, result.pin) // kilocode_change - approval pin
+      return { id: value.id, effect: result.effect }
     })
 
     const assert = Effect.fn("Permission.assert")((input: AssertInput) =>
@@ -538,7 +521,7 @@ const layer = Layer.effect(
           Effect.gen(function* () {
             if (result.effect === "deny") return yield* blocked(input, result)
             if (result.effect === "allow") return
-            const item = yield* create(request(input, result), input.agent, result.pin) // kilocode_change - approval pin
+            const item = yield* create(request(input, result), input, input.agent, result.pin) // kilocode_change - approval pin
             // kilocode_change start - deferred tunnel
             yield* restore(Deferred.await(item.deferred)).pipe(
               // kilocode_change end
@@ -556,28 +539,10 @@ const layer = Layer.effect(
             )
             // kilocode_change start - the evaluation above ran before the prompt was answered. An organization
             // switch or a policy that changed or expired while the prompt was pending must deny the call now,
-            // instead of running it under the approval of a policy that no longer applies. Revalidate against
-            // freshly refreshed policy metadata immediately before execution.
-            const settled = yield* evaluateInput(input, { revalidate: true }).pipe(
-              Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
-            )
-            if (!settled) return
-            if (settled.effect === "deny")
-              return yield* new BlockedError({
-                rules: PermissionPolicy.relevant(settled.policy, input.action),
-                permission: input.action,
-                resources: input.resources,
-                reason: settled.message,
-                code: settled.code,
-              })
-            if (samePin(item.pin, settled.pin)) return
-            return yield* new BlockedError({
-              rules: [],
-              permission: input.action,
-              resources: input.resources,
-              reason: changedMessage,
-              code: "policy-changed",
-            })
+            // instead of running it under the approval of a policy that no longer applies. The approving reply
+            // already refreshed policy; re-evaluate against it before execution.
+            const checked = yield* revalidated(item, false)
+            if (!checked.ok) return yield* checked.error
             // kilocode_change end
           }),
         )
@@ -611,15 +576,18 @@ const layer = Layer.effect(
               approval.capabilities.always === false
             )
               return yield* new ReplyRefusedError({ requestID: input.requestID, reason: "one-time-only" })
+            if (input.reply === "once" && approval?.capabilities.once === false)
+              return yield* new ReplyRefusedError({ requestID: input.requestID, reason: "approval-required" })
           }
           // kilocode_change end
-          yield* bus.publish(Permission.Event.Replied, {
-            sessionID: existing.request.sessionID,
-            requestID: existing.request.id,
-            reply: input.reply,
-          })
-
           if (input.reply === "reject") {
+            // kilocode_change start - publish rejection only in the reject branch
+            yield* bus.publish(Permission.Event.Replied, {
+              sessionID: existing.request.sessionID,
+              requestID: existing.request.id,
+              reply: "reject",
+            })
+            // kilocode_change end
             yield* Deferred.fail(
               existing.deferred,
               input.message ? new CorrectedError({ feedback: input.message }) : new DeclinedError(),
@@ -647,29 +615,43 @@ const layer = Layer.effect(
           const checked = yield* revalidated(existing)
           if (!checked.ok) {
             pending.delete(input.requestID)
+            yield* bus.publish(Permission.Event.Replied, {
+              sessionID: existing.request.sessionID,
+              requestID: existing.request.id,
+              reply: "reject",
+            })
             yield* Deferred.fail(existing.deferred, checked.error)
             return
           }
-          // kilocode_change end
-          // kilocode_change start - respect one-time approval capability before persisting
-          if (input.reply === "always" && existing.request.save?.length && approval?.capabilities.always !== false) {
-            // kilocode_change end
+          yield* bus.publish(Permission.Event.Replied, {
+            sessionID: existing.request.sessionID,
+            requestID: existing.request.id,
+            reply: input.reply,
+          })
+          const freshApproval = checked.result.approval
+          const freshSave = checked.result.save
+          const persisted =
+            input.reply === "always" && (freshSave?.length ?? 0) > 0 && freshApproval?.capabilities.always !== false
+          if (persisted && freshSave) {
             yield* saved.add({
               projectID: location.project.id,
               action: existing.request.action,
-              resources: existing.request.save,
+              resources: freshSave,
             })
           }
+          // kilocode_change end
           yield* Deferred.succeed(existing.deferred, undefined)
           pending.delete(input.requestID)
-          if (input.reply !== "always" || !existing.request.save?.length) return
+          if (!persisted) return // kilocode_change - followers only under a persisted fresh rule
 
           for (const [id, item] of pending) {
             if (item.request.metadata?.required === true) continue
-            // kilocode_change start - human-only asks stay pending and followers revalidate before release
-            if (item.request.approval?.capabilities.human === true) continue
-            const checked = yield* revalidated(item)
-            if (!checked.ok || checked.result?.effect !== "allow") continue
+            // kilocode_change start - human-only asks stay pending; followers use fresh revalidated capabilities
+            const checked = yield* revalidated(item, false).pipe(
+              Effect.catchTag("Session.NotFoundError", () => Effect.succeed(undefined)),
+            )
+            if (!checked?.ok || checked.result.effect !== "allow") continue
+            if (checked.result.approval?.capabilities.human === true) continue
             // kilocode_change end
             yield* bus.publish(Permission.Event.Replied, {
               sessionID: item.request.sessionID,
