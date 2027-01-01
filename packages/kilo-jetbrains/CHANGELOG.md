@@ -871,66 +871,20 @@
 ## [7.2.2-rc.1] - 2027-01-01
 
 ### Added
-- feat(cli): qualify sh, dash and ksh shell policy by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17758
-- feat(cli): expose strict prebuilt PTY interaction and replay path by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17767
-- feat(jetbrains): expose Agent Manager MCP server by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17809
-- feat(jetbrains): create worktrees from origin-only branches by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17806
+
+- Expose the Agent Manager MCP server in JetBrains **Integrations** settings: agents can create worktrees and Cloud workspaces with starting prompts, read pull request status as shown in the UI, and list or run workflows in sessions. Kilo core registers the server for open projects and sessions, and turning the toggle off stops the local server and unregisters it.
+- Create worktrees from branches that exist only on `origin`, show each worktree row's branch and merge base as `branch → base`, and compare worktree diffs against the recorded base branch.
+- Apply organization shell policy to `sh`, `dash`, and `ksh`, so shared allow, ask, and deny rules cover these POSIX-family shells while unsupported or uninterpretable input stays blocked or requires approval.
 
 ### Fixed
-- fix(cli): prevent UTS invalid_scope refresh storms, fix DPoP nonce race, add grant-gated Exa search, and fix ACP login command by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17730
-- fix(tui): present manual organization approvals in Core TUI by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17731
-- fix(cli): resolve authorized Cloud history visibility by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17732
-- fix(jetbrains): present manual organization approvals by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17733
-- fix(jetbrains): apply session dollar visibility across scopes by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17762
-- fix(jetbrains): start background worktree prompts and expand sections by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17759
-- fix: remove test-only branches from production clients by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17777
-- fix(cli): harden managed shell policy decomposition by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17795
-- fix(vscode): avoid Select model card for update-required policy by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17801
 
-### Changed
-- docs: clarify bash tool process model in shell integration by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17720
-- docs(teams): update dashboard usage controls and role access by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17721
-- docs(mcp): align config file locations with live loader by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17722
-- release(jetbrains): v7.2.1 by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17718
-- docs: clarify file and MCP permission policies by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17729
-- docs(kilo-docs): document Hide session costs policy in Cloud session history by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17749
-- docs(kilo-docs): add JetBrains auth and quickstart guides by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17746
-- docs: document assigned Code Review access for agent-only GitHub connections by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17742
-- docs(plans): complete Teams and Enterprise feature comparison by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17740
-- docs(cli): correct cloud start --org-id organization behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17741
-- docs(kilo-docs): document Vercel AI Gateway in request routing docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17744
-- docs(jetbrains): document manual-only organization approval card notice by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17745
-- docs(teams): move sub-organization invite rule out of SSO section by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17743
-- docs: complete built-in tool permissions reference for managed policies by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17748
-- docs(enterprise): document supported clients and Cloud Agents limitation for managed permission policies by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17752
-- docs(kilo-docs): align model access controls filters and columns with UI by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17753
-- docs(kilo-docs): document tabbed dashboard Usage layout by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17754
-- docs(sessions): correct sharing and resume link guidance by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17750
-- docs(desktop): document multi-catalog local models and recipes by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17747
-- docs(kilo-docs): document OIDC presets and multi-tenant pinning rules by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17751
-- test(cli): add zsh grammar qualification corpus by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17757
-- test(vscode): cover scoped Cloud history visibility in packaged lab by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17765
-- docs(jetbrains): document session cost policy and Cloud environment picker by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17783
-- docs(agents): remove list tool from ask agent tool access by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17785
-- docs: fix Bitbucket OIDC issuer URL and bot key departure grace window by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17782
-- docs(gateway): update API reference for OpenAPI, Gemini routes, catalog schema, providerOptions, and error types by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17787
-- docs(desktop): document custom provider models, work style rules, and composer usage by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17784
-- docs(teams): align dashboard and team management docs with current UI by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17786
-- docs: simplify GA managed permission docs and add screenshots by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17797
-- docs(kilo-docs): complete tool groups overview table by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17814
-- docs(service-accounts): list IdP-federated client_credentials in credential flows table by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17818
-- docs(collaborate): document assigning parent members to child teams by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17816
-- docs(enterprise): clarify permission policy allowlist availability by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17817
-- docs: update GitHub app name in account FAQ by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17815
-- docs(kilo-docs): document hosted Kilo MCP server and catalog tools by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17819
-- docs(desktop): document automatic worktree cleanup rules by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17837
-- docs(desktop): document Ask mode Switch to Code offer by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17839
-- docs(desktop): document agent-opened sessions and limits by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17842
-- docs(enterprise): document regional inference pricing, surcharges, and errors by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17836
-- docs(agents): correct session costs, Mermaid, Auto Free, and tool access by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17840
-- docs(desktop): document Cleanup settings for sessions and worktrees by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17841
-- docs(jetbrains): document origin-only branches in From Branch by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17838
-
+- Show organization-disabled automatic approval as a manual-only approval in JetBrains permission cards, keep organization one-time asks and local asks distinct, and prevent automatic replies or saved rules from widening them.
+- Start the initial prompt of a worktree created in the background, and expand a collapsed Agent Manager section when a worktree is added to it.
+- Keep session cost hidden in JetBrains when organization policy restricts it or visibility cannot be verified, including restored and hosted history, while keeping token counts visible and re-evaluating on scope switches, reconnects, and policy expiry.
+- Apply managed dollar-value visibility to authorized Cloud session history so costs stay visible under permissive or personal settings and stay hidden when organization policy requires it.
+- Fix managed shell policy evaluation for quoted arguments, `env -C` working directories, and GNU `time` output options so organization shell rules remain enforced.
+- Avoid repeated authorization requests for permissions missing from older sign-ins, keep web search available when managed Exa access is unavailable, and use `kilo account login` for ACP sign-in and search recovery.
+- Honor an absolute `XDG_DATA_HOME` for the Kilo account store on Windows, matching Linux, while falling back to `%LOCALAPPDATA%\kilo-uts` when unset.
 
 ## [7.2.1] - 2026-12-28
 
