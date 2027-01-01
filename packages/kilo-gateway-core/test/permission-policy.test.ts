@@ -288,6 +288,31 @@ describe("member policy schema and evaluator", () => {
     expect(run("& .\\Get-ChildItem Internal")).toBe("allow")
   })
 
+  test("decodes PowerShell backtick escapes in command names and arguments", () => {
+    const value = policy({
+      schema_version: 2,
+      shell: {
+        allowed_shells: ["powershell"],
+        fallback: "allow",
+        rules: [
+          { pattern: "Get-ChildItem Internal *", action: "deny" },
+          { pattern: "Get-Content C:/Data/Secret", action: "deny" },
+        ],
+      },
+    })
+    const run = (command: string) =>
+      decide(
+        value,
+        { tool: "bash", shell: { kind: "powershell", edition: "unix", commands: [command], uncertain: false } },
+        match,
+      )
+    expect(run("Get-`ChildItem Internal")).toBe("deny")
+    expect(run("`Get-ChildItem Internal")).toBe("deny")
+    expect(run("Get-ChildItem Int`ernal")).toBe("deny")
+    expect(run("Get-Content C:\\Data\\Sec`ret")).toBe("deny")
+    expect(run("Get-`ChildItem Other")).toBe("allow")
+  })
+
   test.each(["bash", "zsh"] as const)(
     "strips POSIX assignments and precommand wrappers for %s without treating lookups as execution",
     (kind) => {
@@ -307,6 +332,16 @@ describe("member policy schema and evaluator", () => {
       for (const command of [
         "FOO=bar rm -rf x",
         'FOO="a b" BAR=1 rm -rf x',
+        "'rm' -rf x",
+        '"rm" -rf x',
+        "\\rm -rf x",
+        "FOO=bar 'rm' -rf x",
+        "A[0]=x rm -rf x",
+        ">/dev/null rm -rf x",
+        "2>/dev/null rm -rf x",
+        "> /dev/null rm -rf x",
+        "git 'diff' x",
+        "git d\\iff x",
         "command rm -rf x",
         "command -p rm -rf x",
         "command -- rm -rf x",
@@ -314,13 +349,21 @@ describe("member policy schema and evaluator", () => {
         "exec rm -rf x",
         "exec -l rm -rf x",
         "exec -a foo rm -rf x",
+        "exec -aname rm -rf x",
         "exec -la foo git diff",
         "time rm -rf x",
         "time -p rm -rf x",
         "env LANG=C git diff",
         "env -i git diff",
         "env -u LANG git diff",
+        "env -uLANG git diff",
         "env --chdir . git diff",
+        "env -C/tmp git diff",
+        "env -S 'git diff' x",
+        "env -S'git diff'",
+        "env -iS'LANG=C git diff'",
+        "env --split-string 'git diff' x",
+        "env --split-string='git diff' x",
         'env "MESSAGE=hello world" git diff',
         "! rm -rf x",
         "coproc rm -rf x",
@@ -330,6 +373,7 @@ describe("member policy schema and evaluator", () => {
       expect(run("command -v git")).toBe("allow")
       expect(run("command -V git")).toBe("allow")
       if (kind === "zsh") {
+        expect(run("- rm -rf x")).toBe("deny")
         expect(run("noglob git diff x")).toBe("deny")
         expect(run("nocorrect noglob git diff x")).toBe("deny")
       }

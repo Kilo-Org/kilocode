@@ -59,6 +59,7 @@ export const authorize = Effect.fnUntraced(function* (
           unattended: true,
           command: action.command,
           shell: program,
+          platform: target.environment.path.sep === "\\" ? "win32" : "posix",
         },
       }),
     // kilocode_change end

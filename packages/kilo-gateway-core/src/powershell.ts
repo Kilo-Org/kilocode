@@ -211,19 +211,56 @@ function quoted(input: string, from: number) {
   return { value, end: index }
 }
 
+function token(input: string, from: number) {
+  let index = from
+  let value = ""
+  while (index < input.length && !/\s/.test(input[index]!)) {
+    const char = input[index]!
+    if (char === "`" && index + 1 < input.length) {
+      value += input[index + 1]
+      index += 2
+      continue
+    }
+    value += char
+    index++
+  }
+  return { value, end: index }
+}
+
+function unescaped(input: string) {
+  let value = ""
+  let single = false
+  for (let index = 0; index < input.length; index++) {
+    const char = input[index]!
+    if (char === "'") {
+      single = !single
+      value += char
+      continue
+    }
+    if (!single && char === "`" && index + 1 < input.length) {
+      value += input[index + 1]
+      index++
+      continue
+    }
+    value += char
+  }
+  return value
+}
+
 /**
- * Strips a leading call (`&`) or dot-source (`.`) operator and the quoting around the command name, so rules
- * match the command that runs rather than its syntax.
+ * Strips a leading call (`&`) or dot-source (`.`) operator, the quoting around the command name, and unquoted
+ * backtick escapes, so rules match the command that runs rather than its syntax.
  */
 export function invocation(resource: string): Invocation {
   const after = skipSpace(resource, operator(resource, skipSpace(resource, 0)))
   const quote = resource[after]
   if (quote !== "'" && quote !== '"') {
-    const name = /^\S*/.exec(resource.slice(after))?.[0] ?? ""
-    return { text: resource.slice(after), name, args: resource.slice(after + name.length) }
+    const name = token(resource, after)
+    const args = unescaped(resource.slice(name.end))
+    return { text: name.value + args, name: name.value, args }
   }
   const parsed = quoted(resource, after)
   if (parsed.value === "") return { text: resource.slice(after), name: "", args: resource.slice(after) }
-  const args = resource.slice(parsed.end)
+  const args = unescaped(resource.slice(parsed.end))
   return { text: parsed.value + args, name: parsed.value, args }
 }

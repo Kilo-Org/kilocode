@@ -384,10 +384,42 @@ describe("organization shell policy enforcement", () => {
     ),
   )
 
+  it.live("uses the target platform for bare PowerShell shells", () =>
+    scenario(
+      "/project-shell-target-platform",
+      { allowed_shells: ["powershell"], fallback: "allow", rules: [{ pattern: "Get-ChildItem *", action: "deny" }] },
+      (permission) =>
+        Effect.gen(function* () {
+          const windows = yield* permission.ask({
+            id: Permission.ID.create("per_shell_remote_windows"),
+            sessionID,
+            agent,
+            action: "shell",
+            resources: ["ls Internal"],
+            metadata: { shell: "pwsh", platform: "win32", command: "ls Internal" },
+          })
+          expect(windows).toMatchObject({ effect: "deny" })
+          const posix = yield* permission.ask({
+            id: Permission.ID.create("per_shell_remote_posix"),
+            sessionID,
+            agent,
+            action: "shell",
+            resources: ["ls Internal"],
+            metadata: { shell: "pwsh", platform: "posix", command: "ls Internal" },
+          })
+          expect(posix).toMatchObject({ effect: "allow" })
+        }),
+    ),
+  )
+
   it.live("keeps parse uncertainty when the permission request has no shell metadata", () =>
     scenario(
       "/project-shell-metadata-less",
-      { allowed_shells: ["bash", "zsh", "powershell"], fallback: "allow", rules: [{ pattern: "rm *", action: "deny" }] },
+      {
+        allowed_shells: ["bash", "zsh", "sh", "dash", "ksh", "powershell"],
+        fallback: "allow",
+        rules: [{ pattern: "rm *", action: "deny" }],
+      },
       (permission) =>
         Effect.gen(function* () {
           const opaque = yield* permission.ask({
@@ -430,7 +462,19 @@ describe("organization shell policy enforcement", () => {
           name: "pwsh",
           edition: "unix",
         })
+        expect(OrganizationShell.interpreter("pwsh")).toMatchObject({ edition: "unix" })
+        expect(OrganizationShell.interpreter("pwsh", "posix")).toMatchObject({ edition: "unix" })
       }
+      expect(OrganizationShell.interpreter("pwsh", "win32")).toMatchObject({
+        kind: "powershell",
+        name: "pwsh",
+        edition: "windows",
+      })
+      expect(OrganizationShell.interpreter("powershell", "win32")).toMatchObject({
+        kind: "powershell",
+        name: "powershell",
+        edition: "desktop",
+      })
       expect(OrganizationShell.classify("/bin/bash", undefined, ["echo hi"], true)).toMatchObject({
         commands: ["echo hi"],
         uncertain: true,

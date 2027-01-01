@@ -13,11 +13,14 @@ export type Interpreter = {
 const WINDOWS = /^[A-Za-z]:[\\/]|\\|\.exe$/i
 
 /** The interpreter identity for a resolved shell path, following Core's `shell/select` naming rules. */
-export function interpreter(shell: string): Interpreter {
+export function interpreter(shell: string, platform?: string): Interpreter {
   const name = ShellSelect.name(shell)
   if (ShellSelect.ps(shell) || name === "powershell" || name === "pwsh") {
-    // The shell path names the machine the command runs on, not the server evaluating the policy.
-    const windows = process.platform === "win32" || WINDOWS.test(shell)
+    // The shell path and target platform name the machine the command runs on, not the server evaluating it.
+    const windows =
+      platform === undefined
+        ? process.platform === "win32" || WINDOWS.test(shell)
+        : /^win/i.test(platform) || WINDOWS.test(shell)
     return {
       kind: "powershell",
       name,
@@ -33,8 +36,14 @@ export function interpreter(shell: string): Interpreter {
  * command resources; `command` is the raw text, scanned again only to tell a clean parse from an uncertain one.
  * `opaque` records that the caller already knows the parse was uncertain (a shell request carrying a parse reason).
  */
-export function classify(shell: string, command: string | undefined, resources: readonly string[], opaque = false) {
-  const runtime = interpreter(shell)
+export function classify(
+  shell: string,
+  command: string | undefined,
+  resources: readonly string[],
+  opaque = false,
+  platform?: string,
+) {
+  const runtime = interpreter(shell, platform)
   if (runtime.kind === "unsupported") return { interpreter: runtime, commands: [] as readonly string[], uncertain: true }
   const text = typeof command === "string" ? command : undefined
   if (text === undefined) {
@@ -57,15 +66,10 @@ function shellFor(interpreter: Interpreter, commands: readonly string[], uncerta
   return { kind: interpreter.kind, name: interpreter.name, commands, uncertain }
 }
 
-// Core's shell selection when no metadata names the interpreter: the user's login shell when it is a supported
-// shell, otherwise the OS default.
+// Core's compatible shell selection when no metadata names the interpreter (`$SHELL` when usable, else the OS
+// default including the Windows pwsh -> powershell -> Git Bash -> cmd.exe order).
 function defaultShell() {
-  if (process.platform === "win32") return "pwsh"
-  const shell = process.env.SHELL
-  if (shell && interpreter(shell).kind !== "unsupported") return shell
-  if (process.platform === "darwin") return "/bin/zsh"
-  if (process.platform === "linux") return "bash"
-  return undefined
+  return ShellSelect.resolve({ priority: "compat" })
 }
 
 /** Builds `KiloPermissionPolicy.decide`'s shell input from permission event metadata. */
@@ -78,10 +82,14 @@ export function shellInput(event: {
   )
   const command = typeof event.metadata?.command === "string" ? event.metadata.command : undefined
   const opaque = typeof event.metadata?.reason === "string"
+  const platform =
+    typeof event.metadata?.platform === "string" && event.metadata.platform.length > 0
+      ? event.metadata.platform
+      : undefined
   const shell = named ?? defaultShell()
   if (shell === undefined) {
     return shellFor({ kind: "unsupported", name: "unsupported" }, event.resources, true)
   }
-  const classified = classify(shell, command, event.resources, opaque)
+  const classified = classify(shell, command, event.resources, opaque, platform)
   return shellFor(classified.interpreter, classified.commands, classified.uncertain)
 }

@@ -201,9 +201,9 @@ function glob(input: string, pattern: string, fold: number) {
   return /^\**(?: \*)?$/.test(pattern.slice(pos))
 }
 
-type Word = { readonly start: number; readonly end: number; readonly value: string }
+type Word = { readonly start: number; readonly end: number; readonly raw: string; readonly value: string }
 
-// Reads the next shell word for prefix recognition only: quotes and escapes keep one word together.
+// Reads the next shell word for command recognition only: quotes and escapes decode into one word.
 function word(input: string, from: number): Word | undefined {
   let index = from
   while (index < input.length && /\s/.test(input[index]!)) index++
@@ -219,7 +219,10 @@ function word(input: string, from: number): Word | undefined {
     }
     if (char === "'") {
       const close = input.indexOf("'", index + 1)
-      if (close < 0) return { start, end: input.length, value: value + input.slice(index + 1) }
+      if (close < 0) {
+        const end = input.length
+        return { start, end, raw: input.slice(start, end), value: value + input.slice(index + 1) }
+      }
       value += input.slice(index + 1, close)
       index = close + 1
       continue
@@ -242,11 +245,13 @@ function word(input: string, from: number): Word | undefined {
     value += char
     index++
   }
-  return { start, end: index, value }
+  return { start, end: index, raw: input.slice(start, index), value }
 }
 
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
-const PREFACE = new Set(["!", "command", "builtin", "exec", "time", "env", "coproc", "noglob", "nocorrect"])
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/
+const PREFACE = new Set(["!", "-", "command", "builtin", "exec", "time", "env", "coproc", "noglob", "nocorrect"])
+const REDIRECT = /^(?:\d+)?(?:&>>|&>|>>|>\||<<<|<<|<>|>&|<&|>|<)/
+const REDIRECT_ONLY = /^(?:\d+)?(?:&>>|&>|>>|>\||<<<|<<|<>|>&|<&|>|<)$/
 
 type Step = "next" | "operand" | false
 
@@ -268,59 +273,139 @@ function options(input: string, from: number, handle: (option: Word) => Step): n
   }
 }
 
-function envOption(option: Word): Step {
-  if (option.value.startsWith("--")) return envLong(option.value)
-  let operand = false
-  for (let cursor = 1; cursor < option.value.length; cursor++) {
-    const flag = option.value[cursor]!
-    if (flag === "i" || flag === "0" || flag === "v") continue
-    if (flag === "C" || flag === "u") {
-      operand = cursor === option.value.length - 1
-      continue
-    }
+function execOption(option: string): Step {
+  for (let cursor = 1; cursor < option.length; cursor++) {
+    const flag = option[cursor]!
+    if (flag === "c" || flag === "l") continue
+    if (flag === "a") return cursor === option.length - 1 ? "operand" : "next"
     return false
   }
-  return operand ? "operand" : "next"
-}
-
-function envLong(option: string): Step {
-  if (option === "--ignore-environment" || option === "--null" || option === "--debug") return "next"
-  if (/^--(?:chdir|unset)=/.test(option)) return "next"
-  if (option === "--chdir" || option === "--unset") return "operand"
-  return false
+  return "next"
 }
 
 const OPTIONS: Readonly<Record<string, (input: string, from: number) => number | undefined>> = {
   command: (input, from) =>
     options(input, from, (option) => (/^-[pvV]+$/.test(option.value) && !/[vV]/.test(option.value) ? "next" : false)),
-  exec: (input, from) =>
-    options(input, from, (option) => {
-      if (/^-[cl]*a$/.test(option.value)) return "operand"
-      return /^-[cl]+$/.test(option.value) ? "next" : false
-    }),
+  exec: (input, from) => options(input, from, (option) => execOption(option.value)),
   time: (input, from) => options(input, from, (option) => (/^-p+$/.test(option.value) ? "next" : false)),
-  env: (input, from) => options(input, from, envOption),
+}
+
+type EnvOptions = { readonly index: number; readonly split?: string }
+
+function nextValue(input: string, index: number) {
+  const next = word(input, index)
+  return next ? { value: next.value, end: next.end } : undefined
+}
+
+function envLong(input: string, option: string, index: number): EnvOptions | undefined {
+  if (option === "--ignore-environment" || option === "--null" || option === "--debug") return { index }
+  if (/^--(?:chdir|unset)=/.test(option)) return { index }
+  if (option === "--chdir" || option === "--unset") {
+    const next = nextValue(input, index)
+    return next ? { index: next.end } : undefined
+  }
+  if (option === "--split-string") {
+    const next = nextValue(input, index)
+    return next ? { index: next.end, split: next.value } : undefined
+  }
+  if (option.startsWith("--split-string=")) return { index, split: option.slice("--split-string=".length) }
+  return undefined
+}
+
+function envShort(input: string, option: string, index: number): EnvOptions | undefined {
+  let cursor = 1
+  while (cursor < option.length) {
+    const flag = option[cursor]!
+    if (flag === "i" || flag === "0" || flag === "v") {
+      cursor++
+      continue
+    }
+    if (flag === "S") {
+      if (cursor < option.length - 1) return { index, split: option.slice(cursor + 1) }
+      const next = nextValue(input, index)
+      return next ? { index: next.end, split: next.value } : undefined
+    }
+    if (flag === "C" || flag === "u") {
+      if (cursor < option.length - 1) return { index }
+      const next = nextValue(input, index)
+      return next ? { index: next.end } : undefined
+    }
+    return undefined
+  }
+  return { index }
+}
+
+function envOption(input: string, option: Word, index: number): EnvOptions | undefined {
+  if (option.value.startsWith("--")) return envLong(input, option.value, index)
+  return envShort(input, option.value, index)
+}
+
+function envAssignments(input: string, from: number) {
+  let index = from
+  while (true) {
+    const next = word(input, index)
+    if (!next || !ASSIGNMENT.test(next.value)) return index
+    index = next.end
+  }
+}
+
+function envPrefix(input: string, from: number): EnvOptions | undefined {
+  let index = from
+  let split: string | undefined
+  while (true) {
+    const option = word(input, index)
+    if (!option || !option.value.startsWith("-") || option.value === "-") return { index, split }
+    index = option.end
+    if (option.value === "--") return { index, split }
+    const parsed = envOption(input, option, index)
+    if (parsed === undefined) return undefined
+    index = parsed.index
+    if (parsed.split !== undefined) split = parsed.split
+  }
+}
+
+function decodeWords(input: string, from: number): string | undefined {
+  const values: string[] = []
+  let index = from
+  while (true) {
+    const next = word(input, index)
+    if (!next) break
+    values.push(next.value)
+    index = next.end
+  }
+  return values.length > 0 ? values.join(" ") : undefined
 }
 
 /**
- * The command text after leading variable assignments and precommand wrappers, or undefined when the resource
- * starts with the command itself. A `command -v`/`-V` lookup names a command without executing it, so it keeps
+ * The decoded command text after leading assignments, redirections and precommand wrappers, or undefined when the
+ * command cannot be determined safely. A `command -v`/`-V` lookup names a command without executing it, so it keeps
  * its wrapper.
  */
-function unwrapped(input: string): string | undefined {
+function effective(input: string, depth = 0): string | undefined {
+  if (depth > 8) return undefined
   let index = 0
-  let stripped = false
   while (true) {
     const next = word(input, index)
     if (!next) return undefined
-    if (ASSIGNMENT.test(next.value)) {
-      stripped = true
+    const redirecting = REDIRECT.test(next.raw)
+    if (ASSIGNMENT.test(next.raw) || redirecting) {
       index = next.end
+      if (redirecting && REDIRECT_ONLY.test(next.raw)) {
+        const target = word(input, index)
+        if (!target) return undefined
+        index = target.end
+      }
       continue
     }
-    if (!PREFACE.has(next.value)) return stripped ? input.slice(next.start) : undefined
-    stripped = true
+    if (!PREFACE.has(next.value)) return decodeWords(input, next.start)
     index = next.end
+    if (next.value === "env") {
+      const env = envPrefix(input, index)
+      if (!env) return undefined
+      if (env.split !== undefined) return effective(`env ${env.split} ${input.slice(env.index)}`, depth + 1)
+      index = envAssignments(input, env.index)
+      continue
+    }
     const handler = OPTIONS[next.value]
     if (!handler) continue
     const end = handler(input, index)
@@ -339,11 +424,11 @@ function shellDecision(block: PolicyLayer["shell"], shell: PolicyShell | undefin
       evaluate(block.rules, text, (value, pattern) => glob(value, pattern.replaceAll("\\", "/"), fold))
     const raw = command.replaceAll("\\", "/")
     if (shell.kind !== "powershell") {
-      const stripped = unwrapped(command)
+      const normalized = effective(command)?.replaceAll("\\", "/")
       const result =
-        stripped === undefined
+        normalized === undefined || normalized === raw
           ? action(raw, 0)
-          : restrict(action(raw, 0), action(stripped.replaceAll("\\", "/"), 0))
+          : restrict(action(raw, 0), action(normalized, 0))
       return result ?? block.fallback
     }
     const parsed = invocation(command)
