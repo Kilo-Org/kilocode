@@ -67,9 +67,12 @@ function shellFor(interpreter: Interpreter, commands: readonly string[], uncerta
 }
 
 // Core's compatible shell selection when no metadata names the interpreter (`$SHELL` when usable, else the OS
-// default including the Windows pwsh -> powershell -> Git Bash -> cmd.exe order).
-function defaultShell() {
-  return ShellSelect.resolve({ priority: "compat" })
+// default including the Windows pwsh -> powershell -> Git Bash -> cmd.exe order). A platform that differs from the
+// host describes a remote target whose Core selection is unknown here, so use that platform's guaranteed shell.
+function defaultShell(platform?: string) {
+  const windows = platform === undefined ? process.platform === "win32" : /^win/i.test(platform)
+  if (windows === (process.platform === "win32")) return ShellSelect.resolve({ priority: "compat" })
+  return windows ? "powershell" : "sh"
 }
 
 /** Builds `KiloPermissionPolicy.decide`'s shell input from permission event metadata. */
@@ -86,7 +89,7 @@ export function shellInput(event: {
     typeof event.metadata?.platform === "string" && event.metadata.platform.length > 0
       ? event.metadata.platform
       : undefined
-  const shell = named ?? defaultShell()
+  const shell = named ?? defaultShell(platform)
   if (shell === undefined) {
     return shellFor({ kind: "unsupported", name: "unsupported" }, event.resources, true)
   }

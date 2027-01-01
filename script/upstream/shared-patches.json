@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 218,
-    "markedLines": 5406,
+    "files": 220,
+    "markedLines": 5443,
     "unmarkedLines": 1242,
     "deletedFiles": 1
   },
@@ -371,9 +371,13 @@
       "rung": 3,
       "seam": "Pass the session ID into the tool snapshot so the generic snapshot hook can apply that session's policy before the instruction catalog is rendered. The existing request hook runs too late, and the host cannot provide a per-session ID to the location-scoped registry."
     },
+    "packages/core/src/codemode/fetch.ts": {
+      "rung": 4,
+      "seam": "An `opencode://` fetch is checked as the synthetic `opencode api` shell command, and its permission metadata now includes the resolved compatible shell and server platform so the plugin-owned organization shell policy evaluates the interpreter Core would run instead of a platform guess. The display metadata keeps `method` and `url`; the extra keys are additive and upstream permission decisions ignore them."
+    },
     "packages/core/src/codemode/tool.ts": {
       "rung": 3,
-      "seam": "Mark a dual tool (see `packages/core/src/tool.ts`) in the Code Mode catalog. The catalog is derived from the registry next to the tool options, so a plugin cannot add the mark; unmarked tools keep their existing listing."
+      "seam": "Mark a dual tool (see `packages/core/src/tool.ts`) in the Code Mode catalog. The catalog is derived from the registry next to the tool options, so a plugin cannot add the mark; unmarked tools keep their existing listing. The execution context also forwards the ambient ShellSelect service into a run so `opencode://` shell permission checks evaluate Core's configured shell rather than a default guess."
     },
     "packages/core/src/codemode/catalog.ts": {
       "rung": 3,
@@ -411,9 +415,13 @@
       "rung": 4,
       "seam": "Unattended shell automations assert their fixed command with the resolved interpreter as `metadata.shell`, the target environment's path platform as `metadata.platform`, and the shell request's parse `reason`, so the plugin-owned organization shell policy evaluates the shell that actually runs and keeps opaque parses uncertain. The call site resolves the shell program and target but the permission event carries only parsed resources, and a plugin cannot see the resolved interpreter, target platform, or parse failure. The automation metadata keeps its existing fields and adds three optional keys that upstream permission decisions ignore."
     },
+    "packages/core/test/automation-shell.test.ts": {
+      "rung": 4,
+      "seam": "Extends the unattended automation permission assertion to require `metadata.platform` to match the target environment's path platform, covering the automation metadata seam the organization shell policy uses for remote targets."
+    },
     "packages/core/test/tool-shell.test.ts": {
       "rung": 4,
-      "seam": "Test coverage for the marked live-output progress behavior and model description. The existing progress test asserted a single update, which the new behavior supersedes; the added tests cover streamed output before exit, the bounded large-output preview, the background running state and interruption, plus that the description reaches result metadata and that a command-only call executes successfully. The shell parity test also asserts that the permission boundary receives the resolved interpreter as `metadata.shell`, which the organization policy evaluates its shell profile against. The harness must stay next to the upstream shell tests because it composes the real Job, Session and Shell services."
+      "seam": "Test coverage for the marked live-output progress behavior and model description. The existing progress test asserted a single update, which the new behavior supersedes; the added tests cover streamed output before exit, the bounded large-output preview, the background running state and interruption, plus that the description reaches result metadata and that a command-only call executes successfully. The shell parity test also asserts that the permission boundary receives the resolved interpreter as `metadata.shell` and the target platform as `metadata.platform`, which the organization policy evaluates its shell profile against. The harness must stay next to the upstream shell tests because it composes the real Job, Session and Shell services."
     },
     "packages/core/src/plugin/sdk.ts": {
       "rung": 3,

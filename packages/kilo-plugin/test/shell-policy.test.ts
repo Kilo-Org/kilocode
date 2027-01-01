@@ -412,6 +412,29 @@ describe("organization shell policy enforcement", () => {
     ),
   )
 
+  it.live("uses the target platform for metadata-less shell decisions", () =>
+    scenario(
+      "/project-shell-platform-default",
+      {
+        allowed_shells: ["bash", "zsh", "powershell"],
+        fallback: "allow",
+        rules: [{ pattern: "Get-ChildItem *", action: "deny" }],
+      },
+      (permission) =>
+        Effect.gen(function* () {
+          const denied = yield* permission.ask({
+            id: Permission.ID.create("per_shell_platform_default"),
+            sessionID,
+            agent,
+            action: "shell",
+            resources: ["ls Internal"],
+            metadata: { platform: "win32", command: "ls Internal" },
+          })
+          expect(denied).toMatchObject({ effect: "deny" })
+        }),
+    ),
+  )
+
   it.live("keeps parse uncertainty when the permission request has no shell metadata", () =>
     scenario(
       "/project-shell-metadata-less",

@@ -288,7 +288,7 @@ describe("member policy schema and evaluator", () => {
     expect(run("& .\\Get-ChildItem Internal")).toBe("allow")
   })
 
-  test("decodes PowerShell backtick escapes in command names and arguments", () => {
+  test("decodes PowerShell backtick escapes, mixed quotes, and normalized arguments", () => {
     const value = policy({
       schema_version: 2,
       shell: {
@@ -296,7 +296,9 @@ describe("member policy schema and evaluator", () => {
         fallback: "allow",
         rules: [
           { pattern: "Get-ChildItem Internal *", action: "deny" },
-          { pattern: "Get-Content C:/Data/Secret", action: "deny" },
+          { pattern: "Get-Content *Secret", action: "deny" },
+          { pattern: "Get-Content C:/Data/*", action: "deny" },
+          { pattern: "Invoke-ProbeA *", action: "deny" },
         ],
       },
     })
@@ -308,8 +310,19 @@ describe("member policy schema and evaluator", () => {
       )
     expect(run("Get-`ChildItem Internal")).toBe("deny")
     expect(run("`Get-ChildItem Internal")).toBe("deny")
-    expect(run("Get-ChildItem Int`ernal")).toBe("deny")
-    expect(run("Get-Content C:\\Data\\Sec`ret")).toBe("deny")
+    expect(run("Get-ChildItem Int`u{65}rnal")).toBe("deny")
+    expect(run('& "Get-`ChildItem" Internal')).toBe("deny")
+    expect(run('Get-"ChildItem" Internal')).toBe("deny")
+    expect(run("Inv'oke'-ProbeA x")).toBe("deny")
+    expect(run('Inv"oke"-ProbeA x')).toBe("deny")
+    expect(run('Get-ChildItem "Internal"')).toBe("deny")
+    expect(run("Get-ChildItem   Internal")).toBe("deny")
+    expect(run("Get-ChildItem Internal # trailing comment")).toBe("deny")
+    expect(run("Get-ChildItem <# comment #> Internal")).toBe("deny")
+    expect(run('Get-Content "C:\\Data\\Sec`u{72}et"')).toBe("deny")
+    expect(run("Get-Content \"it's\" C:\\Data\\Sec`u{72}et")).toBe("deny")
+    expect(run('Get-Content "C:\\Data\\other"')).toBe("deny")
+    expect(run("Get-ChildItem 'Int`u{65}rnal'")).toBe("allow")
     expect(run("Get-`ChildItem Other")).toBe("allow")
   })
 
@@ -334,14 +347,31 @@ describe("member policy schema and evaluator", () => {
         'FOO="a b" BAR=1 rm -rf x',
         "'rm' -rf x",
         '"rm" -rf x',
+        "$'rm' -rf x",
+        '$"rm" -rf x',
+        "$'\\x72m' -rf x",
         "\\rm -rf x",
         "FOO=bar 'rm' -rf x",
         "A[0]=x rm -rf x",
         ">/dev/null rm -rf x",
         "2>/dev/null rm -rf x",
+        "{fd}>/dev/null rm -rf x",
         "> /dev/null rm -rf x",
+        "rm>/dev/null -rf x",
+        "rm 2>/dev/null -rf x",
+        "rm &>/dev/null -rf x",
+        "rm >>/dev/null -rf x",
+        "rm 2>&1 -rf x",
+        "rm <<< data -rf x",
+        "rm <input -rf x",
+        "rm < input -rf x",
         "git 'diff' x",
         "git d\\iff x",
+        "git \\\ndiff x",
+        'git "di\\\nff" x',
+        "git >out diff x",
+        "git >>out diff x",
+        "git 2>&1 diff x",
         "command rm -rf x",
         "command -p rm -rf x",
         "command -- rm -rf x",
@@ -358,9 +388,23 @@ describe("member policy schema and evaluator", () => {
         "env -u LANG git diff",
         "env -uLANG git diff",
         "env --chdir . git diff",
+        "env --chdir=/tmp git diff",
+        "env --unset=LANG git diff",
         "env -C/tmp git diff",
+        "env --default-signal=PIPE rm -rf x",
+        "env --block-signal=PIPE rm -rf x",
+        "env --ignore-signal=INT rm -rf x",
+        "env --argv0=foo rm -rf x",
+        "env -P /usr/bin rm -rf x",
+        "env -a foo rm -rf x",
         "env -S 'git diff' x",
         "env -S'git diff'",
+        "env -S 'rm' -rf /",
+        "env -S 'git diff' --cached",
+        "env -S 'rm\\_-rf\\_/etc'",
+        "env -S '-i rm -rf x'",
+        "env -S 'FOO=bar rm -rf x'",
+        "env -S 'rm \"a b\"'",
         "env -iS'LANG=C git diff'",
         "env --split-string 'git diff' x",
         "env --split-string='git diff' x",
@@ -370,6 +414,8 @@ describe("member policy schema and evaluator", () => {
       ]) {
         expect(run(command)).toBe("deny")
       }
+      expect(run("env --totally-unknown rm -rf x")).toBe("ask")
+      expect(run("env -Z rm -rf x")).toBe("ask")
       expect(run("command -v git")).toBe("allow")
       expect(run("command -V git")).toBe("allow")
       if (kind === "zsh") {

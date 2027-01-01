@@ -185,40 +185,96 @@ function operator(input: string, from: number) {
   return from
 }
 
-function quoted(input: string, from: number) {
-  const quote = input[from]!
+const POWERSHELL_ESCAPES: Record<string, string> = {
+  "0": "\0",
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+}
+
+function powerShellEscape(input: string, index: number) {
+  const next = index + 1
+  const char = input[next]
+  if (char === undefined) return { value: "", end: input.length }
+  if (char === "u" && input[next + 1] === "{") {
+    const match = /^u\{([0-9a-f]{1,6})\}/i.exec(input.slice(next))
+    if (match) {
+      const point = Number.parseInt(match[1]!, 16)
+      if (point <= 0x10ffff) return { value: String.fromCodePoint(point), end: next + match[0].length }
+    }
+  }
+  return { value: POWERSHELL_ESCAPES[char] ?? char, end: next + 1 }
+}
+
+function doubleQuoted(input: string, from: number) {
   let index = from + 1
   let value = ""
   while (index < input.length) {
     const char = input[index]!
-    if (quote === '"' && char === "`" && index + 1 < input.length) {
-      value += input[index + 1]
-      index += 2
-      continue
-    }
-    if (char === quote) {
-      if (input[index + 1] === quote) {
-        value += quote
+    if (char === '"') {
+      if (input[index + 1] === '"') {
+        value += '"'
         index += 2
         continue
       }
-      index++
-      break
+      return { value, end: index + 1 }
+    }
+    if (char === "`") {
+      const parsed = powerShellEscape(input, index)
+      value += parsed.value
+      index = parsed.end
+      continue
     }
     value += char
     index++
   }
-  return { value, end: index }
+  return { value, end: input.length }
 }
 
-function token(input: string, from: number) {
+function singleQuoted(input: string, from: number) {
+  let index = from + 1
+  let value = ""
+  while (index < input.length) {
+    if (input[index] === "'") {
+      if (input[index + 1] === "'") {
+        value += "'"
+        index += 2
+        continue
+      }
+      return { value, end: index + 1 }
+    }
+    value += input[index]
+    index++
+  }
+  return { value, end: input.length }
+}
+
+function lex(input: string, from: number) {
   let index = from
   let value = ""
   while (index < input.length && !/\s/.test(input[index]!)) {
     const char = input[index]!
-    if (char === "`" && index + 1 < input.length) {
-      value += input[index + 1]
-      index += 2
+    if (char === "'") {
+      const parsed = singleQuoted(input, index)
+      value += parsed.value
+      index = parsed.end
+      continue
+    }
+    if (char === '"') {
+      const parsed = doubleQuoted(input, index)
+      value += parsed.value
+      index = parsed.end
+      continue
+    }
+    if (char === "`") {
+      const parsed = powerShellEscape(input, index)
+      value += parsed.value
+      index = parsed.end
       continue
     }
     value += char
@@ -227,40 +283,40 @@ function token(input: string, from: number) {
   return { value, end: index }
 }
 
-function unescaped(input: string) {
-  let value = ""
-  let single = false
-  for (let index = 0; index < input.length; index++) {
+function argumentsText(input: string) {
+  const words: string[] = []
+  let index = 0
+  while (index < input.length) {
     const char = input[index]!
-    if (char === "'") {
-      single = !single
-      value += char
-      continue
-    }
-    if (!single && char === "`" && index + 1 < input.length) {
-      value += input[index + 1]
+    if (/\s/.test(char)) {
       index++
       continue
     }
-    value += char
+    if (char === "<" && input[index + 1] === "#") {
+      const end = input.indexOf("#>", index + 2)
+      index = end < 0 ? input.length : end + 2
+      continue
+    }
+    if (char === "#") {
+      const newline = input.indexOf("\n", index + 1)
+      index = newline < 0 ? input.length : newline + 1
+      continue
+    }
+    const word = lex(input, index)
+    if (word.value !== "") words.push(word.value)
+    index = word.end
   }
-  return value
+  return words.length > 0 ? ` ${words.join(" ")}` : ""
 }
 
 /**
- * Strips a leading call (`&`) or dot-source (`.`) operator, the quoting around the command name, and unquoted
- * backtick escapes, so rules match the command that runs rather than its syntax.
+ * Strips a leading call (`&`) or dot-source (`.`) operator, decodes mixed quote segments and backtick escapes in the
+ * command name, and normalizes arguments to decoded words, so rules match the command that runs rather than its syntax.
  */
 export function invocation(resource: string): Invocation {
   const after = skipSpace(resource, operator(resource, skipSpace(resource, 0)))
-  const quote = resource[after]
-  if (quote !== "'" && quote !== '"') {
-    const name = token(resource, after)
-    const args = unescaped(resource.slice(name.end))
-    return { text: name.value + args, name: name.value, args }
-  }
-  const parsed = quoted(resource, after)
-  if (parsed.value === "") return { text: resource.slice(after), name: "", args: resource.slice(after) }
-  const args = unescaped(resource.slice(parsed.end))
-  return { text: parsed.value + args, name: parsed.value, args }
+  const name = lex(resource, after)
+  if (name.value === "") return { text: resource.slice(after), name: "", args: "" }
+  const args = argumentsText(resource.slice(name.end))
+  return { text: name.value + args, name: name.value, args }
 }
