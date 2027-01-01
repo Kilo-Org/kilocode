@@ -4852,6 +4852,16 @@
               "client": {
                 "outcome": "neutral"
               }
+            },
+            "mutation": {
+              "op": "draft",
+              "id": "agent-draft",
+              "kind": "agent_permissions",
+              "document": {
+                "tools": {
+                  "read": "deny"
+                }
+              }
             }
           },
           {
@@ -6380,5 +6390,5 @@
       }
     ]
   },
-  "digest": "067dc01591a614b047ec689c0d56c538e0fdd38078dd0dbad9fd72d170090b34"
+  "digest": "ddd52a8a9d94523e49122717373b7599e434c72481151d2f370c5171b762c12d"
 }

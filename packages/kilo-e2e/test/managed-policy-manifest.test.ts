@@ -14,6 +14,7 @@ import {
   type ManagedPolicyManifest,
 } from "../src/managed-policy/manifest"
 import { V1_SOURCE } from "../src/managed-policy/revision"
+import { buildGaCatalog } from "../src/managed-policy/ga"
 import {
   buildChatScenarios,
   buildUiScenarios,
@@ -126,6 +127,27 @@ describe("portable managed policy manifest", () => {
       clone({ ...historyDuplicate.history[0]!, id: historyDuplicate.cases[0]!.id }),
     )
     expect(manifestError(() => validateManagedPolicyManifest(historyDuplicate)).code).toBe("duplicate")
+
+    const gaCollision = clone(manifest)
+    if (!gaCollision.ga) throw new Error("missing GA catalog")
+    gaCollision.ga.enrollment[0]!.id = gaCollision.cases[0]!.id
+    withDigest(gaCollision)
+    expect(manifestError(() => validateManagedPolicyManifest(gaCollision)).code).toBe("duplicate")
+  })
+
+  test("generation rejects GA catalog IDs that collide with cases or history", () => {
+    const ga = buildGaCatalog()
+    ga.enrollment[0]!.id = "BIN-04-ask"
+    expect(() =>
+      buildManagedPolicyManifestDocument({
+        chat: buildChatScenarios({ base: "$BASE", catalogUrl: "$MCP_CATALOG_URL", otherUrl: "$MCP_OTHER_URL" }),
+        ui: buildUiScenarios(),
+        reload,
+        history: cloudHistoryScenarios,
+        selectors: [],
+        ga,
+      }),
+    ).toThrow("Duplicate managed policy case id")
   })
 
   test("detects missing cases against the current catalog and baseline", async () => {

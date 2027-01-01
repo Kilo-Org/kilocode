@@ -1794,24 +1794,6 @@
                               "properties": {
                                 "outcome": {
                                   "type": "string",
-                                  "const": "unavailable"
-                                },
-                                "reason": {
-                                  "type": "string",
-                                  "const": "policy"
-                                }
-                              },
-                              "required": [
-                                "outcome",
-                                "reason"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "outcome": {
-                                  "type": "string",
                                   "const": "fail-closed"
                                 },
                                 "reason": {

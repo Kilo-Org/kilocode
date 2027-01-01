@@ -13,6 +13,7 @@ function assertClient(
   expectation: GaEnrollmentClientObservation,
   context: Record<string, unknown>,
   document: Record<string, unknown>,
+  organizationId: string,
 ) {
   if (expectation.outcome === "neutral") {
     expect(document).toMatchObject({ schema_version: 1, managed: false, policy: {} })
@@ -24,11 +25,11 @@ function assertClient(
     expect(Object.keys(policy).length === 0).toBe(expectation.empty)
     return
   }
-  if (expectation.outcome === "fail-closed") {
-    expect(context.status).toBe("locked_elsewhere")
-    return
-  }
-  expect(expectation.reason).toBe("policy")
+  expect(context.status).toBe("locked_elsewhere")
+  expect(context.lockedOrganizationId).toBeDefined()
+  expect(context.lockedOrganizationId).not.toBeNull()
+  expect(context.lockedOrganizationId).not.toBe(organizationId)
+  expect(context.lockedOrganization).toBeDefined()
 }
 
 describe("Enterprise GA enrollment catalog", () => {
@@ -69,14 +70,13 @@ describe("Enterprise GA enrollment catalog", () => {
           }
 
           const policy = await fetchGaPolicy(fixture, token.access_token, organizationId, previousEtag)
-          expect(step.expect.policy.status).toBe(200)
           expect(policy.response.headers.get("content-type")).toContain(
             "application/vnd.kilo.permission-policy+json",
           )
           if (previousEtag && step.expect.policy.revalidate === "304") {
             expect(policy.response.status).toBe(304)
           } else {
-            expect(policy.response.status).toBe(200)
+            expect(policy.response.status).toBe(step.expect.policy.status)
           }
           const etag = policy.response.headers.get("etag") ?? ""
           expect(etag).toMatch(/^"[\x21\x23-\x7e]+"$/)
@@ -95,7 +95,7 @@ describe("Enterprise GA enrollment catalog", () => {
             }
           }
           if (!lastDocument) throw new Error("Expected a policy document")
-          assertClient(step.expect.client, context, lastDocument)
+          assertClient(step.expect.client, context, lastDocument, organizationId)
         }
       } finally {
         dispose()

@@ -108,7 +108,6 @@ export type GaPolicyObservation = {
 export type GaEnrollmentClientObservation =
   | { outcome: "neutral" }
   | { outcome: "managed"; empty: boolean }
-  | { outcome: "unavailable"; reason: "policy" }
   | { outcome: "fail-closed"; reason: "locked_elsewhere" }
 
 export type GaEnrollmentStep = {

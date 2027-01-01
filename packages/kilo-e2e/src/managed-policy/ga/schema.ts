@@ -93,7 +93,6 @@ const enrollmentPolicy = z.strictObject({
 const enrollmentClient = z.discriminatedUnion("outcome", [
   z.strictObject({ outcome: z.literal("neutral") }),
   z.strictObject({ outcome: z.literal("managed"), empty: z.boolean() }),
-  z.strictObject({ outcome: z.literal("unavailable"), reason: z.literal("policy") }),
   z.strictObject({ outcome: z.literal("fail-closed"), reason: z.literal("locked_elsewhere") }),
 ])
 

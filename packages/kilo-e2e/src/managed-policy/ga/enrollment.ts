@@ -76,11 +76,19 @@ export const GA_ENROLLMENT_CASES: GaEnrollmentCase[] = [
     executionModes: ["fixture", "cloud-api"],
     initial: enrollment(),
     steps: [
-      step("GA-02-step-1", "A newly created unlinked agent permissions draft remains neutral", {
-        profile: profile([primary(false)]),
-        policy: neutral(),
-        client: clientNeutral,
-      }),
+      step(
+        "GA-02-step-1",
+        "A newly created unlinked agent permissions draft remains neutral",
+        { profile: profile([primary(false)]), policy: neutral(), client: clientNeutral },
+        {
+          mutation: {
+            op: "draft",
+            id: "agent-draft",
+            kind: "agent_permissions",
+            document: { tools: { read: "deny" } },
+          },
+        },
+      ),
       step(
         "GA-02-step-2",
         "An unlinked lock draft remains neutral",

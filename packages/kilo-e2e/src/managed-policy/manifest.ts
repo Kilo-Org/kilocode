@@ -383,14 +383,6 @@ function assertUniqueGaIds(manifest: Pick<ManagedPolicyManifest, "cases" | "hist
   }
 }
 
-function assertUniqueGaSections(ga: GaCatalog) {
-  const seen = new Set<string>()
-  for (const row of [...ga.enrollment, ...ga.compatibility]) {
-    if (seen.has(row.id)) throw new ManifestError("duplicate", `Duplicate GA managed policy case id: ${row.id}`)
-    seen.add(row.id)
-  }
-}
-
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`
   if (value && typeof value === "object") {
@@ -464,7 +456,7 @@ export function buildManagedPolicyManifestDocument(input: {
     v2,
     ...(input.ga ? { ga: jsonClone(input.ga) } : {}),
   }
-  if (input.ga) assertUniqueGaSections(input.ga)
+  if (input.ga) assertUniqueGaIds({ cases, history, ga: input.ga })
   const source = jsonClone((input.source ?? V1_SOURCE) as ManagedPolicySource)
 
   return jsonClone<ManagedPolicyManifest>({
@@ -502,7 +494,6 @@ export function validateManagedPolicyManifest(input: unknown): ManagedPolicyMani
   }
   assertUniqueManifestIds(parsed.data.cases, parsed.data.history)
   assertUniqueGaIds(parsed.data)
-  if (parsed.data.ga) assertUniqueGaSections(parsed.data.ga)
   const caseIds = parsed.data.cases.map((row) => row.id).sort()
   const supportIds = Object.keys(parsed.data.v2.caseSupport).sort()
   if (

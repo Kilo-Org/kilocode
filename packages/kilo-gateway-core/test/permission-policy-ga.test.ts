@@ -160,26 +160,35 @@ describe("GA and compatibility regressions with the real policy client", () => {
       const token = await issueToken(fixture)
       const scope = scopeFor(fixture, token)
       const entry = compat("COMPAT-04-outage-recovery")
+      const [fetchStep, freshStep, expiredStep, recoveryStep] = entry.steps
+      if (!fetchStep || !freshStep || !expiredStep || !recoveryStep) throw new Error("Missing outage steps")
       let clock = 1_000_000
       const client = createPolicyClient({ now: () => clock })
-      const decisions = entry.steps.map((step) => step.expect.current.decision).filter(Boolean)
 
       fixture.setCompatibilityResponse("managed-v2-read-deny")
       const first = parsed(await client.get(scope))
-      expect(decide(first, { tool: "read" }, match)).toBe(decisions[0]?.effect)
+      const firstDecision = fetchStep.expect.current.decision
+      if (!firstDecision) throw new Error("Missing fetch decision")
+      expect(decide(first, { tool: firstDecision.tool }, match)).toBe(firstDecision.effect)
 
       clock += 60_000
       fixture.setCompatibilityResponse("outage")
       const fresh = parsed(await client.get(scope))
-      expect(decide(fresh, { tool: "read" }, match)).toBe(decisions[0]?.effect)
+      const freshDecision = freshStep.expect.current.decision
+      if (!freshDecision) throw new Error("Missing fresh-cache decision")
+      expect(decide(fresh, { tool: freshDecision.tool }, match)).toBe(freshDecision.effect)
       expect(fixture.policyFetches()).toEqual([1])
 
       clock += 400_000
-      expect(await client.get(scope)).toEqual({ status: "unavailable", reason: "transport" })
+      const expired = await client.get(scope)
+      expect(expired.status).toBe("unavailable")
+      if (expired.status === "unavailable") expect(expiredStep.expect.current.reason).toBe(expired.reason)
 
       fixture.setCompatibilityResponse("managed-v2-read-deny")
       const recovered = parsed(await client.get(scope))
-      expect(decide(recovered, { tool: "read" }, match)).toBe(decisions[1]?.effect)
+      const recoveryDecision = recoveryStep.expect.current.decision
+      if (!recoveryDecision) throw new Error("Missing recovery decision")
+      expect(decide(recovered, { tool: recoveryDecision.tool }, match)).toBe(recoveryDecision.effect)
     } finally {
       dispose()
     }

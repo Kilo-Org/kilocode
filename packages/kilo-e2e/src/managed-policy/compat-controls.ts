@@ -4,8 +4,9 @@ import { wireResponse } from "./ga/wire"
 
 export const GA_COMPAT_CONTROL_IDS: GaControlId[] = ["v1-7.9.0", "v2-prefix"]
 
-function isEmptyPolicy(policy: unknown) {
-  return typeof policy === "object" && policy !== null && Object.keys(policy).length === 0
+function policyObject(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  return value as Record<string, unknown>
 }
 
 /**
@@ -25,13 +26,15 @@ export function classifySchemaOneReader(input: {
     return { outcome: "update-required", message: GA_UPDATE_REQUIRED_MESSAGE }
   }
   if (version !== 1) return { outcome: "unavailable", reason: "invalid-response" }
+  const policy = policyObject(body?.policy)
+  if (!policy) return { outcome: "unavailable", reason: "invalid-response" }
   if (body?.managed === false) {
-    return isEmptyPolicy(body.policy)
+    return Object.keys(policy).length === 0
       ? { outcome: "neutral" }
       : { outcome: "unavailable", reason: "invalid-response" }
   }
   if (body?.managed !== true) return { outcome: "unavailable", reason: "invalid-response" }
-  return { outcome: "managed", empty: isEmptyPolicy(body.policy) }
+  return { outcome: "managed", empty: Object.keys(policy).length === 0 }
 }
 
 export function classifyCompatControl(control: GaControlId, response: GaWireResponseId): GaCompatExpectation {

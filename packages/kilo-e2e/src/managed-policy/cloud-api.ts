@@ -7,6 +7,7 @@ const VENDOR_MEDIA_TYPE = "application/vnd.kilo.permission-policy+json"
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 const EXECUTION_OS = ["linux", "macos", "windows"] as const
 const MAX_POLICY_BYTES = 256 * 1024
+const MAX_PROFILE_BYTES = 256 * 1024
 
 export type CloudApiExecutionEnv = Record<string, string | undefined>
 export type CloudApiExecutionOs = (typeof EXECUTION_OS)[number]
@@ -149,8 +150,48 @@ function redact(message: string, config: CloudApiExecutionConfig) {
   return message.split(config.accessToken).join("[redacted]")
 }
 
-function headerValue(response: Response, name: string) {
-  return response.headers.get(name)?.toLowerCase() ?? ""
+type BoundedJson = { ok: true; value: unknown } | { ok: false }
+
+async function readBoundedJson(response: Response, limit: number): Promise<BoundedJson> {
+  const declared = response.headers.get("content-length")
+  if (!response.body || (declared !== null && Number(declared) > limit)) {
+    void response.body?.cancel().catch(() => undefined)
+    return { ok: false }
+  }
+  const reader = response.body.getReader()
+  const bytes = new Uint8Array(limit)
+  let length = 0
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      if (length + chunk.value.byteLength > limit) return { ok: false }
+      bytes.set(chunk.value, length)
+      length += chunk.value.byteLength
+    }
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length))
+      return { ok: true, value: JSON.parse(text) }
+    } catch {
+      return { ok: false }
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined)
+  }
+}
+
+function mediaType(value: string) {
+  return value.split(";")[0]?.trim().toLowerCase() ?? ""
+}
+
+function cacheDirectives(response: Response) {
+  const value = response.headers.get("cache-control") ?? ""
+  return new Set(
+    value
+      .split(",")
+      .map((token) => token.split("=")[0]?.trim().toLowerCase())
+      .filter((token): token is string => Boolean(token)),
+  )
 }
 
 function parseProfileContext(value: unknown): CloudApiProfileContext {
@@ -220,6 +261,15 @@ export function createCloudApiExecution(
     return new CloudApiError(code, redact(message, config))
   }
 
+  async function send(url: string, init: RequestInit, label: string) {
+    try {
+      return await fetcher(url, init)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw failure("transport", `Cloud API ${label} request failed: ${message}`)
+    }
+  }
+
   async function checked(response: Response, path: string) {
     const redirected = response.status >= 300 && response.status < 400 && response.status !== 304
     if (response.redirected || redirected) throw failure("invalid-response", `Cloud API ${path} redirected`)
@@ -228,24 +278,31 @@ export function createCloudApiExecution(
 
   async function readProfileContext() {
     const response = await checked(
-      await fetcher(`${config.origin}/api/profile?client_context=v1`, {
-        method: "GET",
-        headers: { authorization, accept: "application/json" },
-        redirect: "manual",
-        cache: "no-store",
-      }),
+      await send(
+        `${config.origin}/api/profile?client_context=v1`,
+        {
+          method: "GET",
+          headers: { authorization, accept: "application/json" },
+          redirect: "manual",
+          cache: "no-store",
+        },
+        "profile",
+      ),
       "profile",
     )
     if (response.status !== 200) {
       throw failure("profile-status", `Cloud API profile returned HTTP ${response.status}`)
     }
-    const cacheControl = headerValue(response, "cache-control")
-    if (!cacheControl.includes("no-store") || !cacheControl.includes("private")) {
+    const directives = cacheDirectives(response)
+    if (!directives.has("private") || !directives.has("no-store")) {
       throw failure("profile-cache", "Cloud API profile must be private and no-store")
     }
-    const payload = await response.json().catch(() => undefined)
+    const payload = await readBoundedJson(response, MAX_PROFILE_BYTES)
+    if (!payload.ok) {
+      throw failure("invalid-response", "Cloud API profile response was invalid or exceeded the size limit")
+    }
     try {
-      return parseProfileContext(payload)
+      return parseProfileContext(payload.value)
     } catch (error) {
       if (error instanceof CloudApiError) throw failure(error.code, error.message)
       throw failure("invalid-response", "Cloud API profile could not be parsed")
@@ -260,35 +317,34 @@ export function createCloudApiExecution(
     }
     if (input.etag !== undefined) headers["if-none-match"] = input.etag
     const response = await checked(
-      await fetcher(url, { method: "GET", headers, redirect: "manual", cache: "no-store" }),
+      await send(url, { method: "GET", headers, redirect: "manual", cache: "no-store" }, "policy"),
       "policy",
     )
     if (response.status === 500 || response.status === 503) return { status: response.status }
     if (response.status === 304) {
+      if (input.etag === undefined) {
+        throw failure("invalid-response", "Cloud API policy returned 304 without a conditional request")
+      }
       const etag = response.headers.get("etag") ?? ""
-      if (!STRONG_ETAG.test(etag)) throw failure("invalid-response", "Cloud API policy returned an invalid validator")
+      if (!STRONG_ETAG.test(etag) || etag !== input.etag) {
+        throw failure("invalid-response", "Cloud API policy returned an invalid validator")
+      }
       return { status: 304, etag }
     }
     if (response.status !== 200) {
       throw failure("policy-status", `Cloud API policy returned HTTP ${response.status}`)
     }
-    if (!headerValue(response, "content-type").startsWith(VENDOR_MEDIA_TYPE)) {
+    if (mediaType(response.headers.get("content-type") ?? "") !== VENDOR_MEDIA_TYPE) {
       throw failure("invalid-response", "Cloud API policy returned an unexpected media type")
     }
     const etag = response.headers.get("etag") ?? ""
     if (!STRONG_ETAG.test(etag)) throw failure("invalid-response", "Cloud API policy returned an invalid validator")
-    const text = await response.text()
-    if (new TextEncoder().encode(text).byteLength > MAX_POLICY_BYTES) {
-      throw failure("invalid-response", "Cloud API policy response exceeded the size limit")
-    }
-    let payload: unknown
-    try {
-      payload = JSON.parse(text)
-    } catch {
-      throw failure("invalid-response", "Cloud API policy response was not JSON")
+    const payload = await readBoundedJson(response, MAX_POLICY_BYTES)
+    if (!payload.ok) {
+      throw failure("invalid-response", "Cloud API policy response was invalid or exceeded the size limit")
     }
     try {
-      return { status: 200, etag, document: parsePolicyDocument(payload, config.organizationId) }
+      return { status: 200, etag, document: parsePolicyDocument(payload.value, config.organizationId) }
     } catch (error) {
       if (error instanceof CloudApiError) throw failure(error.code, error.message)
       throw failure("invalid-response", "Cloud API policy response was invalid")

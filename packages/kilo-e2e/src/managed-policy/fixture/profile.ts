@@ -50,8 +50,13 @@ function handleGaPolicy(
     return Response.json({ error: "forbidden" }, { status: 403 })
   }
   const keys = [...url.searchParams.keys()]
-  const os = url.searchParams.get("os") ?? undefined
-  if (keys.some((key) => key !== "os") || (os !== undefined && !["linux", "macos", "windows", "other"].includes(os))) {
+  const osValues = url.searchParams.getAll("os")
+  const os = osValues[0]
+  if (
+    keys.some((key) => key !== "os") ||
+    osValues.length > 1 ||
+    (os !== undefined && !["linux", "macos", "windows", "other"].includes(os))
+  ) {
     return Response.json({ error: "invalid_request" }, { status: 400 })
   }
   const result = gaPolicyEndpoint(state, org, os)

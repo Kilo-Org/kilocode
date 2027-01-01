@@ -4,7 +4,11 @@ import {
   buildManagedPolicyManifest,
   manifestLegacyContentDigest,
 } from "../src/managed-policy/manifest"
-import { classifyCompatControl, GA_COMPAT_CONTROL_IDS } from "../src/managed-policy/compat-controls"
+import {
+  classifyCompatControl,
+  classifySchemaOneReader,
+  GA_COMPAT_CONTROL_IDS,
+} from "../src/managed-policy/compat-controls"
 import {
   buildGaCatalog,
   GA_COMPATIBILITY_CASES,
@@ -107,6 +111,29 @@ describe("Enterprise GA and compatibility catalog", () => {
     expect(classifyCompatControl("v1-7.9.0", "neutral-unassigned-v1")).toEqual({ outcome: "neutral" })
     expect(classifyCompatControl("v2-prefix", "neutral-unassigned-v1")).toEqual({ outcome: "neutral" })
     expect(classifyCompatControl("v1-7.9.0", "managed-v1")).toEqual({ outcome: "managed", empty: false })
+    expect(classifySchemaOneReader({ status: 200, body: { schema_version: 1, managed: false, policy: [] } })).toEqual({
+      outcome: "unavailable",
+      reason: "invalid-response",
+    })
+    expect(classifySchemaOneReader({ status: 200, body: { schema_version: 1, managed: true } })).toEqual({
+      outcome: "unavailable",
+      reason: "invalid-response",
+    })
+  })
+
+  test("fixture rejects duplicate os query parameters", async () => {
+    const { fixture, dispose } = gaFixture()
+    try {
+      fixture.setCompatibilityResponse("neutral-unassigned-v1")
+      const token = await issueGaToken(fixture, organizationID)
+      const response = await fetch(
+        `${fixture.serverBase}/api/organizations/${organizationID}/policy/permission?os=linux&os=invalid`,
+        { headers: { authorization: `Bearer ${token.access_token}` } },
+      )
+      expect(response.status).toBe(400)
+    } finally {
+      dispose()
+    }
   })
 
   test("fixture serves every compatibility wire response and outage exactly", async () => {
