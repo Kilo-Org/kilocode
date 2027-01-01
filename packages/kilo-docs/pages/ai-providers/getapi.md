@@ -11,9 +11,9 @@ sidebar_label: GetAPI
 - **OpenAI-compatible / Responses base URL:** `https://api.getapi.pro/v1`
 - **Anthropic Messages base URL (in Kilo Code):** `https://api.getapi.pro/v1` (Kilo appends `/messages` to target `https://api.getapi.pro/v1/messages`)
 
-**Website:** [https://getapi.pro/](https://getapi.pro/)
-**Documentation:** [https://getapi.pro/docs/quickstart](https://getapi.pro/docs/quickstart)
-**Live pricing feed:** [https://getapi.pro/api/public/pricing.json](https://getapi.pro/api/public/pricing.json)
+- **Website:** [https://getapi.pro/](https://getapi.pro/)
+- **Documentation:** [https://getapi.pro/docs/quickstart](https://getapi.pro/docs/quickstart)
+- **Live pricing feed:** [https://getapi.pro/api/public/pricing.json](https://getapi.pro/api/public/pricing.json)
 
 ## Before You Begin
 
@@ -34,7 +34,7 @@ sidebar_label: GetAPI
    - **Provider API:** Select **OpenAI Compatible**, **OpenAI Responses**, or **Anthropic Messages** depending on the model family
    - **Base URL:** `https://api.getapi.pro/v1`
    - **API key:** Paste your GetAPI API key
-   - **Models:** Click **Fetch models** to auto-discover models from `/v1/models`, or add canonical IDs manually such as `anthropic/claude-opus-5.6`, `openai/gpt-6.3-astra`, or `deepseek/deepseek-v4-pro-0813`
+   - **Models:** For **OpenAI Compatible** and **OpenAI Responses**, click **Fetch models** to auto-discover models from `/v1/models` (or add canonical IDs manually such as `openai/gpt-6.3-astra` or `deepseek/deepseek-v4-pro-0813`). For **Anthropic Messages**, **Fetch models** is disabled in Kilo Code, so add canonical model IDs manually (for example, `anthropic/claude-opus-5.6`).
 4. Click **Submit** to save.
 
 {% /tab %}
@@ -102,3 +102,7 @@ Declare `cost` and `limit` inside each model entry using values from [pricing.js
 - **Keep native protocols separate:** Use `@ai-sdk/anthropic` (`Anthropic Messages`) for Claude models so `cache_control` blocks and extended thinking pass through without format translation. Use `@ai-sdk/openai` (`OpenAI Responses`) for Responses-native models.
 - **Verify prompt caching:** Check `cache_read_input_tokens` or inspect the generation receipt (`GET https://api.getapi.pro/v1/generation?id=<X-GetAPI-Generation-Id>`) after repeated calls with a shared system prefix.
 - **Do not double `/v1`:** Always enter `https://api.getapi.pro/v1` (not `/v1/messages` or `/v1/chat/completions`).
+
+{% callout type="note" %}
+This documentation was contributed by a GetAPI affiliate.
+{% /callout %}
