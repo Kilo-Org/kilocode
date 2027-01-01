@@ -183,10 +183,26 @@ shell("uses conda's effective client ID in events", async () => {
     process.env.HOME = root
     process.env.CONDA_EXE = conda
 
+    const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const
+    const listeners = signals.map((signal) => process.listeners(signal))
     expect(await Conda.clientToken()).toBe(token)
+    expect(signals.map((signal) => process.listeners(signal))).toEqual(listeners)
+
+    // Conda does not answer until the gate file exists, so init only resolves here if it does not wait.
+    const gate = join(root, "gate")
+    await Bun.write(
+      conda,
+      `#!/bin/sh\nwhile [ ! -f '${gate}' ]; do sleep 0.01; done\nprintf '%s\\n' '{"user_agent":"conda/26.1 c/${token}"}'\n`,
+    )
     await Telemetry.init({ dataPath: root, version: "test", enabled: true })
     Telemetry.trackCliStart()
-    expect(capture).toHaveBeenCalledWith(TelemetryEvent.CLI_START, expect.objectContaining({ aauClientToken: token }))
+    expect(capture.mock.calls.at(-1)?.at(1)).not.toHaveProperty("aauClientToken")
+
+    await Bun.write(gate, "")
+    while (!JSON.stringify(capture.mock.calls.at(-1)).includes(token)) {
+      await Bun.sleep(10)
+      Telemetry.trackCliStart()
+    }
 
     await Bun.write(conda, "#!/bin/sh\nprintf '%s\\n' '{\"user_agent\":\"conda/26.1\"}'\n")
     expect(await Conda.clientToken()).toBeUndefined()
@@ -207,6 +223,55 @@ shell("uses conda's effective client ID in events", async () => {
     else process.env.HOME = home
     if (exe === undefined) delete process.env.CONDA_EXE
     else process.env.CONDA_EXE = exe
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+shell.each(["exit", "SIGTERM", "SIGINT", "SIGHUP", "handled SIGTERM"])("stops pending conda on %s", async (mode) => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-aau-"))
+  const conda = join(root, "conda")
+  const file = join(root, "pid")
+  const code = `
+    import { Conda } from ${JSON.stringify(join(import.meta.dir, "..", "conda.ts"))}
+    const mode = ${JSON.stringify(mode)}
+    if (mode === "handled SIGTERM") process.once("SIGTERM", () => process.exit(42))
+    setTimeout(() => process.exit(1), 3000)
+    void Conda.clientToken()
+    while (!(await Bun.file(${JSON.stringify(file)}).text().catch(() => ""))) await Bun.sleep(10)
+    if (mode === "exit") process.exit(0)
+    process.kill(process.pid, mode === "handled SIGTERM" ? "SIGTERM" : mode)
+  `
+  const running = (pid: number) => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+
+  let pid = 0
+
+  try {
+    await mkdir(join(root, ".conda"))
+    await Bun.write(join(root, ".conda", "aau_token"), "abcdefghijklmnopqrstuv")
+    await Bun.write(conda, `#!/bin/sh\necho $$ > '${file}'\nexec sleep 25\n`)
+    await chmod(conda, 0o755)
+
+    const parent = Bun.spawn([process.execPath, "-e", code], {
+      env: { ...process.env, HOME: root, CONDA_EXE: conda },
+      stdout: "ignore",
+      stderr: "inherit",
+    })
+    const status = await parent.exited
+    pid = Number(await Bun.file(file).text())
+    expect(pid).toBeGreaterThan(0)
+    if (mode === "exit") expect(status).toBe(0)
+    else if (mode === "handled SIGTERM") expect(status).toBe(42)
+    else expect(parent.signalCode).toBe(mode)
+    for (let i = 0; i < 100 && running(pid); i++) await Bun.sleep(10)
+    expect(running(pid)).toBe(false)
+  } finally {
+    if (pid && running(pid)) process.kill(pid)
     await rm(root, { recursive: true, force: true })
   }
 })

@@ -150,7 +150,9 @@ export namespace Telemetry {
     const enabled = level(options.enabled)
     Client.setEnabled(enabled)
 
-    await Promise.all([Identity.getMachineId(), enabled ? refreshConda() : Promise.resolve()])
+    // Events sent before conda answers carry no client id. Waiting for it would delay startup.
+    if (enabled) void refreshConda()
+    await Identity.getMachineId()
 
     initialized = true
     startTime = Date.now()
