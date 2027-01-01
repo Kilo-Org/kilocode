@@ -19,6 +19,8 @@ export const UNVERIFIED_SESSION =
 export const IMAGE_SIGN_IN = "Sign in to Kilo to generate images."
 
 type Context = Pick<Parameters<Plugin["effect"]>[0], "session" | "storage" | "event">
+type SessionOrganization = string | null | undefined
+type SessionOrganizationReader = (sessionID: string) => Effect.Effect<SessionOrganization, unknown>
 
 const notFound = Schema.is(Schema.Struct({ _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError"]) }))
 
@@ -26,6 +28,26 @@ const organizationKey = (id: string) => `organization/${id}`
 const historyKey = (id: string) => `history/${id}`
 const rootKey = (id: string) => `root/${id}`
 const unresolvedKey = (id: string) => `unresolved/${id}`
+const scopeKey = (id: string) => `scope/${id}`
+
+const sessionOrganizationReaders = new Map<string, SessionOrganizationReader>()
+
+/** Shares the actual-organization lookup of one Location's session scopes with other plugins in that Location. */
+export function registerSessionOrganization(directory: string, reader: SessionOrganizationReader): () => void {
+  sessionOrganizationReaders.set(directory, reader)
+  return () => {
+    if (sessionOrganizationReaders.get(directory) === reader) sessionOrganizationReaders.delete(directory)
+  }
+}
+
+/** The verified actual organization of a session root: `null` for personal, `undefined` when unknown or mixed. */
+export function readSessionOrganization(
+  directory: string,
+  sessionID: string,
+): Effect.Effect<SessionOrganization, unknown> {
+  const reader = sessionOrganizationReaders.get(directory)
+  return reader ? reader(sessionID) : Effect.succeed(undefined)
+}
 
 export const sessionScope = Effect.fnUntraced(function* (
   ctx: Context,
@@ -94,19 +116,65 @@ export const sessionScope = Effect.fnUntraced(function* (
     if (!(yield* lineageVerified(id))) return UNVERIFIED_SESSION
   })
 
+  const hasHistory = Effect.fnUntraced(function* (id: string) {
+    if (!(yield* find(id))) return false
+    const sessionID = Session.ID.make(id)
+    const messages = Option.isSome(store)
+      ? yield* store.value.messages({ sessionID, order: "desc", limit: 1 })
+      : yield* ctx.session.context({ sessionID })
+    return messages.length > 0
+  })
+
+  // Actual organization of a session family: a recorded organization, `personal`, or unknown/mixed (`undefined`).
+  const readScope = (root: string) =>
+    Effect.gen(function* () {
+      const stored = yield* ctx.storage.get(scopeKey(root))
+      if (stored === "personal") return null
+      if (typeof stored === "string" && stored !== "uncertain") return stored
+      return undefined
+    })
+
+  const rememberScope = Effect.fnUntraced(function* (id: string, organizationID: string | null) {
+    const root = yield* rootOf(id)
+    const existing = yield* ctx.storage.get(scopeKey(root))
+    const encoded = organizationID ?? "personal"
+    if (typeof existing === "string") {
+      if (existing === "uncertain" || existing === encoded) return
+      yield* ctx.storage.set(scopeKey(root), "uncertain")
+      return
+    }
+    if (existing !== undefined) {
+      yield* ctx.storage.set(scopeKey(root), "uncertain")
+      return
+    }
+    // An organization marker before these scope records can mean any organization; existing history has unknown scope.
+    const legacyOrganization = yield* ctx.storage.get(organizationKey(root))
+    const uncertain = legacyOrganization !== undefined || (yield* hasHistory(id))
+    yield* ctx.storage.set(scopeKey(root), uncertain ? "uncertain" : encoded)
+  })
+
   // A fork copies the history of its source, so it takes over the decision about it too.
   yield* ctx.session.hook("fork", (event) =>
     Effect.gen(function* () {
       const source = (yield* find(event.sessionID))?.fork?.sessionID
       if (!source) return
-      yield* ctx.storage.set(rootKey(event.sessionID), yield* rootOf(source))
+      const root = yield* rootOf(source)
+      yield* ctx.storage.set(rootKey(event.sessionID), root)
       yield* ctx.storage.set(historyKey(event.sessionID), (yield* lineageVerified(source)) ? "verified" : "unverified")
+      const scope = yield* ctx.storage.get(scopeKey(root))
+      if (typeof scope !== "string") yield* ctx.storage.set(scopeKey(root), "uncertain")
     }).pipe(Effect.orDie),
   )
 
   // An import can bring a deleted session back with another history.
   yield* ctx.event.subscribe({ types: ["session.deleted"] }).pipe(
-    Stream.runForEach((event) => ctx.storage.remove(historyKey(event.data.sessionID))),
+    Stream.runForEach((event) =>
+      Effect.gen(function* () {
+        yield* ctx.storage.remove(historyKey(event.data.sessionID))
+        const root = yield* rootOf(event.data.sessionID)
+        if (root === event.data.sessionID) yield* ctx.storage.remove(scopeKey(root))
+      }),
+    ),
     Effect.ignore,
     Effect.forkScoped({ startImmediately: true }),
   )
@@ -114,6 +182,7 @@ export const sessionScope = Effect.fnUntraced(function* (
   const record = Effect.fnUntraced(function* (id: string, organizationID: string | null) {
     // Parents too, before the report of this session reaches them.
     yield* lineageVerified(id)
+    yield* rememberScope(id, organizationID)
     if (organizationID !== null) yield* ctx.storage.set(organizationKey(yield* rootOf(id)), true)
   })
 
@@ -121,7 +190,9 @@ export const sessionScope = Effect.fnUntraced(function* (
   const recordSelected = Effect.fnUntraced(function* (id: string) {
     const selected = yield* organization.pipe(Effect.timeout("1 second"), Effect.option)
     if (Option.isSome(selected)) return yield* record(id, selected.value)
-    yield* ctx.storage.set(unresolvedKey(yield* rootOf(id)), true)
+    const root = yield* rootOf(id)
+    yield* ctx.storage.set(unresolvedKey(root), true)
+    yield* ctx.storage.set(scopeKey(root), "uncertain")
     yield* lineageVerified(id)
   })
 
@@ -153,5 +224,10 @@ export const sessionScope = Effect.fnUntraced(function* (
     if (current.identity !== ANONYMOUS && id !== null) yield* record(id, current.organizationID)
     return input.accountVersion
   })
-  return { admit }
+  const sessionOrganization: SessionOrganizationReader = (id) =>
+    Effect.gen(function* () {
+      return yield* readScope(yield* rootOf(id))
+    })
+
+  return { admit, organization: sessionOrganization }
 })
