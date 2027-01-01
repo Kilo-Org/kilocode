@@ -183,6 +183,7 @@ const layer = Layer.effect(
       // kilocode_change start - do not expose local server credentials to user terminals.
       // node-pty inherits parent values for omitted keys, so empty tombstones are required.
       env.KILO_SERVER_PASSWORD = ""
+      env.KILO_SERVER_PASSWORD_FILE = ""
       env.KILO_SERVER_USERNAME = ""
       env.KILO_CLI_TOKEN_ISSUER = ""
       env.KILO_CLI_MANAGED_ACCOUNT_WIRE = ""
