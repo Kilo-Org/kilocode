@@ -88,9 +88,14 @@ const layer = Layer.effect(
       .pipe(
         Effect.match({
           onSuccess: () => undefined,
-          // Format validated failure data, never a free-form RPC message that can contain private details.
+          // Format validated failure data, never a free-form RPC message that can contain private details. A failure
+          // caused by KILO_API_KEY carries the host's own message about the key (masked, reason sanitized).
           onFailure: (error) =>
-            "type" in error && error.type === "failed" ? KiloErrors.catalogMessage(error.data) : undefined,
+            "type" in error && error.type === "failed"
+              ? error.data.credential === "key"
+                ? error.message
+                : KiloErrors.catalogMessage(error.data)
+              : undefined,
         }),
       )
     return SessionRunnerModel.Service.of({

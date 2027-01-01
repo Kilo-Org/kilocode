@@ -280,6 +280,7 @@ export const dict = {
   "provider.failure.unauthorized": "凭据被拒绝（HTTP {{status}}）。请重新登录。",
   "provider.failure.unauthorizedNoStatus": "凭据被拒绝。请重新登录。",
   "provider.failure.unauthenticated": "尚未登录。",
+  "provider.failure.key": "KILO_API_KEY 未被接受。请检查或取消设置。",
   "provider.failure.network": "无法连接到提供方。请检查您的网络连接。",
   "provider.failure.http": "提供方错误（HTTP {{status}}）。",
   "provider.failure.httpNoStatus": "提供方错误。",

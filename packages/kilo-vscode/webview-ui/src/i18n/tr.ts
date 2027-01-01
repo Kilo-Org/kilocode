@@ -294,6 +294,7 @@ export const dict = {
   "provider.failure.unauthorized": "Kimlik bilgileri reddedildi (HTTP {{status}}). Tekrar giriş yapın.",
   "provider.failure.unauthorizedNoStatus": "Kimlik bilgileri reddedildi. Tekrar giriş yapın.",
   "provider.failure.unauthenticated": "Giriş yapılmadı.",
+  "provider.failure.key": "KILO_API_KEY kabul edilmedi. Kontrol edin veya kaldırın.",
   "provider.failure.network": "Sağlayıcıya ulaşılamadı. Bağlantınızı kontrol edin.",
   "provider.failure.http": "Sağlayıcı hatası (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Sağlayıcı hatası.",

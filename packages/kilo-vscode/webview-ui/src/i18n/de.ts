@@ -304,6 +304,7 @@ export const dict = {
   "provider.failure.unauthorized": "Anmeldedaten abgelehnt (HTTP {{status}}). Melden Sie sich erneut an.",
   "provider.failure.unauthorizedNoStatus": "Anmeldedaten abgelehnt. Melden Sie sich erneut an.",
   "provider.failure.unauthenticated": "Nicht angemeldet.",
+  "provider.failure.key": "KILO_API_KEY wurde nicht akzeptiert. Prüfen oder entfernen Sie ihn.",
   "provider.failure.network": "Anbieter nicht erreichbar. Überprüfen Sie Ihre Verbindung.",
   "provider.failure.http": "Anbieterfehler (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Anbieterfehler.",

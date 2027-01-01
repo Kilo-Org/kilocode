@@ -1,5 +1,7 @@
+import { KiloStaticKey } from "@kilocode/gateway-core"
 import { AccountError, type ClientContextResult, type Environment, type Grant } from "./uts"
 import { accountMetadata, withAccountStore } from "./store"
+import { resolveStaticKey } from "./static-key"
 
 const STATUS_CONTEXT_TIMEOUT = 10_000
 
@@ -108,6 +110,8 @@ export async function readAccountStatus<TGrant extends Grant>(input: {
   readonly checkActive: (grant: TGrant, signal: AbortSignal) => Promise<boolean>
   readonly readContext: (grant: TGrant, signal: AbortSignal) => Promise<ClientContextResult>
   readonly signal: AbortSignal
+  /** The active KILO_API_KEY: its line comes first and the login is reported as not in use. */
+  readonly key?: KiloStaticKey.Active
 }): Promise<string> {
   const { grant, selectedOrg, binary, checkActive, readContext, signal } = input
   const inactiveError = () =>
@@ -126,10 +130,26 @@ export async function readAccountStatus<TGrant extends Grant>(input: {
   if (context?.state.status === "unavailable" && context.state.reason === "credential_rejected") {
     if (!(await checkActive(grant, signal))) throw inactiveError()
   }
-  return formatAccountStatus({ binary, selectedOrg, context })
+  const status = formatAccountStatus({ binary, selectedOrg, context })
+  if (!input.key) return status
+  return formatKeyStatus(input.key, context?.profile?.email ?? null) + "\n" + status
 }
 
-export async function runAccountStatus(input: {
+/**
+ * The line `account status` prints first when KILO_API_KEY is the active credential, then the saved login it takes
+ * precedence over: `email` is undefined when there is none and null when its email is unknown. Same texts as v1.
+ */
+export function formatKeyStatus(key: KiloStaticKey.Active, email?: string | null) {
+  const using =
+    key.kind === "key"
+      ? `Using: Kilo API key from KILO_API_KEY (${KiloStaticKey.mask(key.value)}, ${key.type})`
+      : `Using: KILO_API_KEY with a custom Kilo endpoint (${URL.parse(key.base)?.host ?? "unknown"})`
+  if (email === undefined) return using
+  const account = email ? ` ${sanitizeDisplayText(email)}` : ""
+  return `${using}\nNot in use: signed-in account${account} (KILO_API_KEY takes precedence)`
+}
+
+type StatusInput = {
   readonly dir: string
   readonly env: Environment
   readonly oauth: {
@@ -138,7 +158,38 @@ export async function runAccountStatus(input: {
   }
   readonly binary: string
   readonly signal: AbortSignal
-}): Promise<number> {
+}
+
+export async function runAccountStatus(input: StatusInput): Promise<number> {
+  const key = resolveStaticKey()
+  // A refused key is the answer on its own: the saved login is never used while KILO_API_KEY is set.
+  if (key.kind === "legacy" || key.kind === "invalid") {
+    console.error(KiloStaticKey.messages[key.kind])
+    return 1
+  }
+  if (key.kind === "none") {
+    console.log(await managedStatus(input))
+    return 0
+  }
+  // The key is the credential in use, so it comes first; the saved login is only a note after it.
+  const using = formatKeyStatus(key)
+  // Never create an account store just to report that there is none.
+  if ((await accountMetadata(input.dir, input.env)).handle === null) {
+    console.log(using)
+    return 0
+  }
+  const output = await managedStatus(input, key).then(
+    (text) => text ?? using,
+    (error: unknown) => {
+      if (input.signal.aborted) throw error
+      return `${using}\nSaved login: ${sanitizeDisplayText(error instanceof Error ? error.message : String(error))}`
+    },
+  )
+  console.log(output)
+  return 0
+}
+
+async function managedStatus(input: StatusInput, key?: KiloStaticKey.Active): Promise<string | undefined> {
   const { dir, env, oauth, binary, signal } = input
   // Read the active snapshot under the store lock and release it before network calls so a slow
   // profile read never blocks concurrent logout or organization selection.
@@ -148,10 +199,15 @@ export async function runAccountStatus(input: {
       throw new AccountError("A Kilo sign-in is pending revocation; run " + binary + " account logout")
     if (record?.phase === "revoking" || (!record && (await store.metadata()).revoking))
       throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
-    if (record?.phase !== "active") throw new AccountError("Not signed in to the Kilo personal account")
+    if (record?.phase !== "active") {
+      if (key) return undefined
+      throw new AccountError("Not signed in to the Kilo personal account")
+    }
     const meta = await store.metadata()
     return { grant: record.grant, selectedOrg: record.policy?.org, handle: meta.handle, revoking: meta.revoking }
   })
+  // No saved login beside the key: the caller prints the key line alone.
+  if (!snapshot) return undefined
   const output = await readAccountStatus({
     grant: snapshot.grant,
     selectedOrg: snapshot.selectedOrg,
@@ -159,12 +215,12 @@ export async function runAccountStatus(input: {
     checkActive: oauth.status,
     readContext: oauth.clientContext,
     signal,
+    ...(key ? { key } : {}),
   })
   const current = await accountMetadata(dir, env)
   signal.throwIfAborted()
   if (current.handle !== snapshot.handle || current.revoking !== snapshot.revoking) {
     throw new AccountError("The Kilo account changed; run " + binary + " account status again")
   }
-  console.log(output)
-  return 0
+  return output
 }

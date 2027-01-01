@@ -18,7 +18,8 @@
     "./browser/png": "./src/browser/png.ts",
     "./indexing/root": "./src/indexing/root.ts",
     "./terminal-activity": "./src/terminal-activity/index.ts",
-    "./gateway/session-scope": "./src/gateway/session-scope.ts"
+    "./gateway/session-scope": "./src/gateway/session-scope.ts",
+    "./gateway/organization-policy": "./src/gateway/organization-policy.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

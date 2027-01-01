@@ -15,6 +15,8 @@ export function failureMessage(
   t: (key: string, vars?: { status: number }) => string,
   failure: CatalogFailure | undefined,
 ) {
+  // Signing in cannot help while KILO_API_KEY takes precedence.
+  if (failure?.credential === "key") return t("provider.failure.key")
   switch (failure?.kind) {
     case undefined:
       return undefined
@@ -43,6 +45,7 @@ export function failureMessage(
 
 /** Whether the reason offers the Kilo sign-in action: the credentials are missing or were rejected. */
 export function failureNeedsSignIn(failure: CatalogFailure) {
+  if (failure.credential === "key") return false
   return failure.kind === "unauthorized" || failure.kind === "unauthenticated"
 }
 

@@ -1,7 +1,7 @@
 // Shared types and pure helpers of the managed Gateway plugin (`managed.ts`): the controller contract the CLI
 // host injects, the catalog publication other plugins read, and the closed managed-failure mapping. Nothing
 // here holds a credential; bearers exist only inside one driver call.
-import { KiloCustomRouter, KiloModels } from "@kilocode/gateway-core"
+import { KiloCustomRouter, KiloModels, KiloStaticKey } from "@kilocode/gateway-core"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { Effect, Option, Schema } from "effect"
@@ -129,7 +129,21 @@ export type ManagedOrganizationStart =
   | KiloGatewayRpc.OrganizationChallenge
 
 /** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
+/**
+ * Set by the host when `KILO_API_KEY` replaces the managed login for the process: the key's kind and the messages
+ * that name it (masked), never its value. A key run is personal, has no organization context, and its refusals
+ * point at the key instead of sign-in.
+ */
+export interface StaticKeyInfo {
+  readonly kind: "key" | "proxy" | "legacy" | "invalid"
+  /** The local refusal of a legacy or invalid key. */
+  readonly refused?: string
+  /** The message for a Gateway refusal of the key, with the server's reason sanitized and the key redacted. */
+  readonly rejected: (reason?: string) => string
+}
+
 export interface ManagedAccountController {
+  readonly staticKey?: StaticKeyInfo
   /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
   readonly legacyAccountPresent?: Effect.Effect<boolean>
   /**
@@ -499,6 +513,13 @@ export async function loadManagedCatalog(
     const response = await fetch(request, { redirect: "error", verbose: false, tls: { rejectUnauthorized: true } })
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
+        const key = account.staticKey
+        // Signing in cannot help while KILO_API_KEY is set: the failure names the key, with the Gateway's reason.
+        if (key)
+          return {
+            failure: { kind: "unauthorized", status: response.status, credential: "key" },
+            remedy: key.rejected(KiloStaticKey.refusal(await response.text())),
+          }
         await refusal.refuse()
         return { failure: { kind: "unauthorized", status: response.status } }
       }

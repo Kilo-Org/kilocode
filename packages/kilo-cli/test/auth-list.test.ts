@@ -132,3 +132,40 @@ test("a store mid sign-out lists no managed account", async () => {
   )
   expect(await readManagedAccount(dir, "development", signal)).toBeUndefined()
 })
+
+const PAT = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+const key = { kind: "key", value: PAT, type: "personal access token", base: "https://ai-gateway.kilo.ai/api/v1" } as const
+
+test("an active KILO_API_KEY is listed on the Kilo row first, masked, with the login marked not in use", () => {
+  const kilo: IntegrationInfo = { id: "kilo", name: "Kilo", methods: [], connections: [{ type: "env", name: "KILO_API_KEY" }] }
+  const text = listText([openai, kilo], { organizationID: null }, key)
+  // One column width for all rows, from the longest source.
+  expect(text.split(EOL)).toEqual([
+    "OpenAI  " + "OPENAI_API_KEY".padEnd(40) + "environment",
+    "Kilo    " + "KILO_API_KEY".padEnd(40) + "environment",
+    "Kilo    " + "Using: kilo_pat_…KW4w".padEnd(40) + "key",
+    "Kilo    " + "Not in use: managed account (personal)".padEnd(40) + "managed",
+  ])
+  expect(text).not.toContain(PAT)
+  const json = listJson([openai], { organizationID: null }, key)
+  const entry = json.find((item) => item.id === "kilo")
+  expect(entry).toBeDefined()
+  expect(entry?.connections).toEqual([
+    { type: "key", label: "Using: kilo_pat_…KW4w", value: "kilo_pat_…KW4w", keyType: "personal access token" },
+    { type: "managed", label: "Not in use: managed account (personal)", organizationID: null },
+  ])
+  expect(JSON.stringify(json)).not.toContain(PAT)
+})
+
+test("a key with no managed login is the only Kilo entry", () => {
+  expect(listText([], undefined, key)).toBe("Kilo  " + "Using: kilo_pat_…KW4w".padEnd(28) + "key")
+  expect(listJson([], undefined, key)).toEqual([
+    {
+      id: "kilo",
+      name: "Kilo",
+      connections: [
+        { type: "key", label: "Using: kilo_pat_…KW4w", value: "kilo_pat_…KW4w", keyType: "personal access token" },
+      ],
+    },
+  ])
+})

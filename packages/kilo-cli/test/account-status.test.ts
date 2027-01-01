@@ -474,7 +474,8 @@ linux(
     const storeDir = join(home, "data", "kilo2-uts")
     const keys = (env: string, handle: string) => fileKeyring(storeDir, env, handle)
     const entry = join(import.meta.dir, "../src/index.ts")
-    const runAccountCmd = async (...args: string[]) => {
+    const runAccountCmd = async (...args: string[]) => runAccountCmdWith({}, ...args)
+    const runAccountCmdWith = async (extra: Record<string, string>, ...args: string[]) => {
       const child = Bun.spawn([process.execPath, entry, "account", ...args], {
         cwd: home,
         env: {
@@ -491,6 +492,7 @@ linux(
           KILO_CLI_UTS_DEV_PROFILE: profileUrl,
           KILO_API_URL: "http://127.0.0.1:" + profileServer.port,
           KILO_TELEMETRY_LEVEL: "off",
+          ...extra,
         },
         stdin: "ignore",
         stdout: "pipe",
@@ -533,6 +535,29 @@ linux(
       expect(selected.exit).toBe(0)
       expect(selected.stdout.trim()).toBe(`Signed in to Kilo\nSelected organization: Anaconda (${org})`)
       expect(selected.stdout).not.toContain("personal account")
+
+      // KILO_API_KEY takes precedence: it is reported first, and the saved login follows as the one not in use.
+      const PAT = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+      const keyed = await runAccountCmdWith({ KILO_API_KEY: PAT }, "status")
+      expect(keyed.exit).toBe(0)
+      expect(keyed.stdout.trim().split("\n")).toEqual([
+        "Using: Kilo API key from KILO_API_KEY (kilo_pat_…KW4w, personal access token)",
+        "Not in use: signed-in account fixture@example.invalid (KILO_API_KEY takes precedence)",
+        "Signed in to Kilo",
+        `Selected organization: Anaconda (${org})`,
+      ])
+      expect(keyed.stdout + keyed.stderr).not.toContain(PAT)
+      // A saved login that cannot be read is a note after the key, not a failure.
+      failProfile = true
+      active = false
+      const broken = await runAccountCmdWith({ KILO_API_KEY: PAT }, "status")
+      expect(broken.exit).toBe(0)
+      expect(broken.stdout.trim().split("\n")).toEqual([
+        "Using: Kilo API key from KILO_API_KEY (kilo_pat_…KW4w, personal access token)",
+        "Saved login: Kilo sign-in is inactive; run kilo2 account logout before signing in again",
+      ])
+      failProfile = false
+      active = true
 
       failProfile = true
       const fallback = await runAccountCmd("status")
