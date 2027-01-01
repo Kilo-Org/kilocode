@@ -123,6 +123,7 @@ const artifactsDir = join(outputDir, "artifacts")
 const screenshotsDir = join(artifactsDir, "screenshots")
 const home = join(tmp, "home")
 const projectDir = join(tmp, "project")
+const originDir = join(tmp, "origin.git")
 const runDir = join(tmp, "run")
 const ideDir = join(tmp, "ide")
 const ideConfig = join(ideDir, "config")
@@ -352,6 +353,7 @@ function git(args: string[]) {
 }
 
 async function prepareProject() {
+  must(["git", "init", "-q", "--bare", "-b", "main", originDir], { cwd: tmp })
   git(["init", "-q", "-b", "main"])
   git(["config", "user.email", "e2e@example.invalid"])
   git(["config", "user.name", "Kilo E2E"])
@@ -360,10 +362,26 @@ async function prepareProject() {
   await writeFile(join(projectDir, "src", "Other.kt"), "fun other() = Unit\n")
   git(["add", "README.md", "src/Other.kt"])
   git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture"])
+  const head = git(["rev-parse", "HEAD"])
+  git(["checkout", "-q", "-b", "v2"])
+  await writeFile(join(projectDir, "v2.txt"), "origin-only v2\n")
+  git(["add", "v2.txt"])
+  git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "v2 branch"])
+  git(["checkout", "-q", "-b", "base-only", "main"])
+  await writeFile(join(projectDir, "base-only.txt"), "origin-only base\n")
+  git(["add", "base-only.txt"])
+  git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base-only branch"])
+  git(["checkout", "-q", "main"])
+  git(["remote", "add", "origin", originDir])
+  git(["push", "-q", "-u", "origin", "main"])
+  git(["push", "-q", "origin", "v2", "base-only"])
+  git(["fetch", "-q", "origin"])
+  git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
+  git(["branch", "-D", "v2", "base-only"])
   const hook = join(projectDir, ".git", "hooks", "post-checkout")
   await writeFile(hook, `#!/bin/sh\nwhile [ ! -f "${gatePath}" ]; do sleep 0.05; done\n`)
   await chmod(hook, 0o755)
-  return git(["rev-parse", "HEAD"])
+  return head
 }
 
 function setLine(text: string, key: string, value: string) {
@@ -634,6 +652,38 @@ function openFiles(status: Status) {
     })
 }
 
+type WorktreeRow = { path: string; id: string; branch: string; main: boolean }
+
+function worktreeRows(status: Status): WorktreeRow[] {
+  return (status.rows ?? "")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [path = "", id = "", branch = "", main = ""] = line.split("|")
+      return { path, id, branch, main: main === "true" }
+    })
+}
+
+async function waitWorktreeRow(
+  before: Set<string>,
+  pick: (row: WorktreeRow) => boolean,
+  what: string,
+): Promise<WorktreeRow> {
+  let created: WorktreeRow | undefined
+  await waitLab(
+    async () => {
+      const rows = worktreeRows(await lab("worktreeStatus")).filter(
+        (row) => !row.main && !before.has(row.id) && row.path.includes("/.kilo/worktrees/") && pick(row),
+      )
+      created = rows.at(-1)
+      return created != null
+    },
+    90_000,
+    what,
+  )
+  return created!
+}
+
 async function submitDialogAndWaitPending(): Promise<Set<string>> {
   const before = new Set(keys(await lab("worktreeStatus")))
   await lab("worktreeDialogSubmit")
@@ -858,6 +908,121 @@ try {
     visible(status).some((row) => row.key === foreground.path) && !hidden(status).includes(foreground.path)
   const foregroundShot = join(screenshotsDir, "worktree-foreground-focused.png")
   await capture(foregroundShot)
+  const foregroundSelected = openFiles(status).some(
+    (file) => file.path === foreground.path && file.state === "selected",
+  )
+
+  const localBefore = git(["for-each-ref", "--format=%(refname:short)", "refs/heads"]).split("\n")
+  const originOnlyBefore = !localBefore.includes("v2") && !localBefore.includes("base-only")
+
+  await lab("worktreeNewDialog")
+  await waitLab(
+    async () => {
+      dialog = await lab("worktreeDialogStatus")
+      return dialog.dialog === "true" && (dialog.sections ?? "").includes("E2E Section")
+    },
+    30_000,
+    "origin branch import dialog",
+  )
+  await lab("worktreeDialogTab", "From Branch")
+  await waitLab(
+    async () => {
+      dialog = await lab("worktreeDialogStatus")
+      return dialog.tab === "From Branch" && (dialog.pickerOptions ?? "").split("|").includes("v2")
+    },
+    15_000,
+    "origin-only branch v2 in the From Branch picker",
+  )
+  const branchDialogOptions = (dialog.pickerOptions ?? "").split("|")
+  await lab("worktreeDialogPick", "v2")
+  await waitLab(
+    async () => {
+      dialog = await lab("worktreeDialogStatus")
+      return (
+        dialog.tab === "From Branch" &&
+        dialog.pickerValue === "v2" &&
+        dialog.enabled === "true" &&
+        dialog.submit === "Import Worktree"
+      )
+    },
+    15_000,
+    "From Branch dialog with v2 selected",
+  )
+  const originBranchShot = join(screenshotsDir, "worktree-origin-branch-dialog.png")
+  await capture(originBranchShot)
+  const beforeBranch = new Set(worktreeRows(await lab("worktreeStatus")).map((row) => row.id))
+  await lab("worktreeDialogSubmit")
+  const imported = await waitWorktreeRow(beforeBranch, (row) => row.branch === "v2", "imported origin branch worktree")
+  await waitLab(
+    async () => {
+      status = await lab("worktreeStatus")
+      return visible(status).some((row) => row.key === imported.path)
+    },
+    20_000,
+    "imported origin branch row in the Agent Manager tree",
+  )
+  const importedVisible = visible(status).some((row) => row.key === imported.path)
+  const v2Remote = git(["rev-parse", "origin/v2"])
+  const importedHead = run(["git", "rev-parse", "HEAD"], { cwd: imported.path }).out
+  const importedBranch = run(["git", "branch", "--show-current"], { cwd: imported.path }).out
+  const importedRemote = run(["git", "config", "--get", "branch.v2.remote"], { cwd: projectDir }).out
+  const importedMerge = run(["git", "config", "--get", "branch.v2.merge"], { cwd: projectDir }).out
+
+  await lab("worktreeNewDialog")
+  await waitLab(
+    async () => {
+      dialog = await lab("worktreeDialogStatus")
+      return dialog.dialog === "true" && (dialog.sections ?? "").includes("E2E Section")
+    },
+    30_000,
+    "origin base New Worktree dialog",
+  )
+  await lab("worktreeDialogTab", "New")
+  await waitLab(
+    async () => {
+      dialog = await lab("worktreeDialogStatus")
+      return dialog.tab === "New" && (dialog.pickerOptions ?? "").split("|").includes("base-only")
+    },
+    15_000,
+    "origin-only base branch base-only in the New picker",
+  )
+  const baseDialogOptions = (dialog.pickerOptions ?? "").split("|")
+  const beforeBase = new Set(worktreeRows(await lab("worktreeStatus")).map((row) => row.id))
+  await lab("worktreeDialogPick", "base-only")
+  await lab("worktreeDialogPrompt", "Branch from the origin-only base")
+  await waitLab(
+    async () => {
+      dialog = await lab("worktreeDialogStatus")
+      return (
+        dialog.tab === "New" &&
+        dialog.pickerValue === "base-only" &&
+        (dialog.prompt ?? "").includes("Branch from the origin-only base") &&
+        dialog.enabled === "true"
+      )
+    },
+    15_000,
+    "New Worktree dialog with origin-only base",
+  )
+  const originBaseShot = join(screenshotsDir, "worktree-origin-base-dialog.png")
+  await capture(originBaseShot)
+  await lab("worktreeDialogSubmit")
+  const fromBase = await waitWorktreeRow(
+    beforeBase,
+    (row) => row.branch !== "" && row.branch !== "v2",
+    "worktree created from origin base",
+  )
+  const baseMessages = await waitPrompt(fromBase.path, "Branch from the origin-only base")
+  await sleep(700)
+  status = await lab("worktreeStatus")
+  const fromBaseVisible = visible(status).some((row) => row.key === fromBase.path)
+  const baseRemote = git(["rev-parse", "origin/base-only"])
+  const fromBaseHead = run(["git", "rev-parse", "HEAD"], { cwd: fromBase.path }).out
+  const fromBaseBranch = run(["git", "branch", "--show-current"], { cwd: fromBase.path }).out
+  const baseHijack = run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/base-only"], {
+    cwd: projectDir,
+  }).out
+  const originBranchesShot = join(screenshotsDir, "worktree-origin-branches-created.png")
+  await capture(originBranchesShot)
 
   const summary = await fetch(`${origin}/__e2e/summary`).then((res) => res.json() as Promise<Record<string, unknown>>)
   const checks = {
@@ -870,19 +1035,40 @@ try {
       messages.includes("assistant|Worktree prompt handled."),
     backgroundSectionExpanded: expandedSection?.expanded === true,
     backgroundWorktreeVisible: backgroundVisible,
-    foregroundEditorSelected: openFiles(status).some(
-      (file) => file.path === foreground.path && file.state === "selected",
-    ),
+    foregroundEditorSelected: foregroundSelected,
     foregroundPromptStarted:
       foregroundMessages.includes("user|Build the foreground worktree task") &&
       foregroundMessages.includes("assistant|Worktree prompt handled."),
     foregroundSectionExpanded: foregroundSection?.expanded === true,
     foregroundWorktreeVisible: foregroundVisible,
     modelGatewayUsed: Number(summary.chatRequests ?? 0) >= 2,
+    originOnlyBranchesBeforeImport: originOnlyBefore,
+    originBranchListedInDialog: branchDialogOptions.includes("v2"),
+    originBranchImportTracking:
+      imported.branch === "v2" &&
+      importedBranch === "v2" &&
+      importedHead === v2Remote &&
+      importedRemote === "origin" &&
+      importedMerge === "refs/heads/v2",
+    importedOriginBranchVisible: importedVisible,
+    originBaseListedInDialog: baseDialogOptions.includes("base-only"),
+    originBaseBranchCreated:
+      fromBaseHead === baseRemote &&
+      fromBaseBranch === fromBase.branch &&
+      fromBaseBranch !== "base-only" &&
+      fromBaseBranch !== "v2" &&
+      fromBaseVisible,
+    originBaseBranchNotHijacked: baseHijack === "",
+    originBasePromptStarted:
+      baseMessages.includes("user|Branch from the origin-only base") &&
+      baseMessages.includes("assistant|Worktree prompt handled."),
     collapsedScreenshot: existsSync(collapsedShot),
     backgroundScreenshot: existsSync(backgroundShot),
     focusedScreenshot: existsSync(focusedShot),
     foregroundScreenshot: existsSync(foregroundShot),
+    originBranchScreenshot: existsSync(originBranchShot),
+    originBaseScreenshot: existsSync(originBaseShot),
+    originBranchesCreatedScreenshot: existsSync(originBranchesShot),
   }
   const failed = Object.entries(checks)
     .filter(([, ok]) => !ok)
@@ -901,12 +1087,32 @@ try {
     status,
     messages,
     foregroundMessages,
+    baseMessages,
     summary,
+    originBranches: {
+      localBefore,
+      branchDialogOptions,
+      baseDialogOptions,
+      imported,
+      importedHead,
+      importedBranch,
+      importedRemote,
+      importedMerge,
+      v2Remote,
+      fromBase,
+      fromBaseHead,
+      fromBaseBranch,
+      baseRemote,
+      baseHijack,
+    },
     screenshots: {
       collapsed: collapsedShot,
       background: backgroundShot,
       focused: focusedShot,
       foreground: foregroundShot,
+      originBranch: originBranchShot,
+      originBase: originBaseShot,
+      originBranchesCreated: originBranchesShot,
     },
   }
   await writeFile(join(outputDir, "child-result.json"), JSON.stringify(result, null, 2))

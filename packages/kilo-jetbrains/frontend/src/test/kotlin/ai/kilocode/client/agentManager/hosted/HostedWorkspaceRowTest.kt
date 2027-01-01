@@ -74,6 +74,49 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertNull(row(HostedWorkspaceRowData(dto.copy(branch = " \t"))).description)
     }
 
+    fun `test local worktree row shows branch and merge base`() {
+        fun local(dto: WorktreeDto, current: Boolean = false) = AgentManagerWorkspaceRow(
+            LocalWorkspaceRowData(dto, null, current, false, null),
+            FakeAgentManagerFacade(),
+        )
+
+        val main = local(
+            WorktreeDto("/repo", "repo", "main", "/repo", main = true),
+            current = true,
+        )
+        assertEquals("repo", main.description)
+
+        val worktree = local(WorktreeDto(
+            "/repo/.kilo/worktrees/feature-x",
+            "feature-x",
+            "feature/x",
+            "/repo/.kilo/worktrees/feature-x",
+            parentBranch = "main",
+        ))
+        assertEquals("feature/x → main", worktree.description)
+        assertTrue(worktree.search.contains("main"))
+
+        val origin = local(WorktreeDto(
+            "/repo/.kilo/worktrees/feature-y",
+            "feature-y",
+            "feature/y",
+            "/repo/.kilo/worktrees/feature-y",
+            parentBranch = "base-only",
+            remote = "origin",
+            parentBranchRecorded = true,
+        ))
+        assertEquals("feature/y → base-only", origin.description)
+
+        val detached = local(WorktreeDto(
+            "/repo/.kilo/worktrees/detached",
+            "detached",
+            "(detached)",
+            "/repo/.kilo/worktrees/detached",
+            parentBranch = "main",
+        ))
+        assertEquals("detached", detached.description)
+    }
+
     fun `test non-startup compute status stays discoverable in the tooltip without tree badges`() {
         val item = HostedWorkspaceDto(
             HostedWorkspaceRefDto("cloud", "wrk_1"),

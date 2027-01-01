@@ -192,6 +192,52 @@ class McpHandlerTest : BasePlatformTestCase() {
         )
     }
 
+    fun `test worktree creation supports origin-only and non-main branches`() {
+        val main = WorktreeDto(id = base, name = "repo", branch = "main", path = base, main = true)
+        worktreeRpc.listed += main
+        worktreeRpc.branchesList += listOf("main", "release/next", "origin-only", "origin-existing")
+        worktreeRpc.currentBranch = "main"
+        val created = WorktreeDto(
+            id = "/worktrees/mcp-origin",
+            name = "mcp-origin",
+            branch = "mcp-origin",
+            path = "/worktrees/mcp-origin",
+            parentBranch = "origin-only",
+            remote = "origin",
+            parentBranchRecorded = true,
+        )
+        worktreeRpc.createResult = { CreateWorktreeResultDto(worktree = created) }
+
+        val output = call(
+            AgentManagerMcpToolNames.WORKTREE_CREATE,
+            """{"mode":"new","branch":"mcp-origin","baseBranch":"origin-only","fetchBase":false}""",
+        )
+
+        assertContains(output, "\"parentBranch\":\"origin-only\"")
+        val fromOrigin = worktreeRpc.creates[0]
+        assertEquals("mcp-origin", fromOrigin.branch)
+        assertEquals("origin-only", fromOrigin.baseBranch)
+        assertEquals(false, fromOrigin.fetchBase)
+        assertFalse(fromOrigin.existingBranch)
+
+        call(
+            AgentManagerMcpToolNames.WORKTREE_CREATE,
+            """{"mode":"branch","branch":"origin-existing"}""",
+        )
+        val imported = worktreeRpc.creates[1]
+        assertEquals("origin-existing", imported.branch)
+        assertTrue(imported.existingBranch)
+
+        call(
+            AgentManagerMcpToolNames.WORKTREE_CREATE,
+            """{"mode":"new","branch":"mcp-release","baseBranch":"release/next","fetchBase":false}""",
+        )
+        val fromRelease = worktreeRpc.creates[2]
+        assertEquals("mcp-release", fromRelease.branch)
+        assertEquals("release/next", fromRelease.baseBranch)
+        assertFalse(fromRelease.existingBranch)
+    }
+
     fun `test worktree creation supports a starting workflow`() {
         val main = WorktreeDto(id = base, name = "repo", branch = "main", path = base, main = true)
         worktreeRpc.listed += main

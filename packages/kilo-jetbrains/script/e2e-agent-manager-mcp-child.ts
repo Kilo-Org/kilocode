@@ -41,6 +41,8 @@ const REPOSITORY_SCOPE = "kilo-api:cloud-agent.repositories.read"
 const ORGANIZATION_SESSIONS_SCOPE = "kilo-api:cloud-agent.sessions.read"
 const INTEGRATION_ID = "88888888-8888-4888-8888-888888888888"
 const EXTRA_REPOSITORY_ID = 42
+let originBaseCommit = ""
+let releaseCommit = ""
 
 function refreshToken() {
   const id = Buffer.from(SID.replaceAll("-", ""), "hex")
@@ -546,9 +548,25 @@ async function prepareProject() {
   )
   git(["add", "README.md", ".kilo/command/pr-address-reviews.md"])
   git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture"])
+  const main = git(["rev-parse", "HEAD"])
   git(["remote", "add", "origin", REMOTE])
+  git(["checkout", "-q", "-b", "origin-prep"])
+  await writeFile(join(projectDir, "origin-base.txt"), "origin base\n")
+  git(["add", "origin-base.txt"])
+  git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "origin base branch"])
+  originBaseCommit = git(["rev-parse", "HEAD"])
+  git(["checkout", "-q", "main"])
+  git(["branch", "-D", "origin-prep"])
+  git(["update-ref", "refs/remotes/origin/mcp-origin-base", originBaseCommit])
+  git(["update-ref", "refs/remotes/origin/mcp-origin-existing", originBaseCommit])
+  git(["checkout", "-q", "-b", "release/next", main])
+  await writeFile(join(projectDir, "release.txt"), "release next\n")
+  git(["add", "release.txt"])
+  git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "release next branch"])
+  releaseCommit = git(["rev-parse", "HEAD"])
+  git(["checkout", "-q", "main"])
   await prepareGh()
-  return git(["rev-parse", "HEAD"])
+  return main
 }
 
 async function prepareGh() {
@@ -1130,6 +1148,42 @@ try {
     includeCloud: false,
   })
 
+  const originBaseResult = await tool("agent_manager_worktree_create", {
+    directory: projectDir,
+    mode: "new",
+    branch: "mcp-from-origin",
+    baseBranch: "mcp-origin-base",
+    fetchBase: false,
+  })
+  const originBasePath = String(originBaseResult.worktree?.path ?? "")
+  const originExistingResult = await tool("agent_manager_worktree_create", {
+    directory: projectDir,
+    mode: "branch",
+    branch: "mcp-origin-existing",
+  })
+  const originExistingPath = String(originExistingResult.worktree?.path ?? "")
+  const localBaseResult = await tool("agent_manager_worktree_create", {
+    directory: projectDir,
+    mode: "new",
+    branch: "mcp-from-release",
+    baseBranch: "release/next",
+    fetchBase: false,
+  })
+  const localBasePath = String(localBaseResult.worktree?.path ?? "")
+  if (!originBasePath || !originExistingPath || !localBasePath) {
+    throw new Error(
+      `Unexpected branch worktree results: ${JSON.stringify({ originBaseResult, originExistingResult, localBaseResult })}`,
+    )
+  }
+  await waitLab(
+    async () => {
+      const rows = (await lab("worktreeStatus")).rows ?? ""
+      return [originBasePath, originExistingPath, localBasePath].every((path) => rows.includes(path))
+    },
+    30_000,
+    "MCP worktree rows created from origin-only and non-main branches",
+  )
+
   const cloudResult = await tool("agent_manager_cloud_workspace_create", {
     directory: projectDir,
     branch: "mcp-cloud",
@@ -1245,6 +1299,24 @@ try {
     worktreePromptStarted:
       worktreeMessages.includes("user|Handle the MCP worktree prompt") &&
       worktreeMessages.includes("assistant|MCP prompt handled."),
+    worktreeFromOriginBase:
+      originBaseResult.worktree?.branch === "mcp-from-origin" &&
+      originBaseResult.worktree?.parentBranch === "mcp-origin-base" &&
+      originBaseResult.worktree?.remote === "origin" &&
+      existsSync(join(originBasePath, "origin-base.txt")) &&
+      cmd(["git", "-C", originBasePath, "rev-parse", "HEAD"], projectDir).out.trim() === originBaseCommit,
+    worktreeFromOriginExistingBranch:
+      originExistingResult.worktree?.branch === "mcp-origin-existing" &&
+      existsSync(join(originExistingPath, "origin-base.txt")) &&
+      cmd(["git", "-C", originExistingPath, "config", "--get", "branch.mcp-origin-existing.remote"], projectDir).out.trim() ===
+        "origin" &&
+      cmd(["git", "-C", originExistingPath, "config", "--get", "branch.mcp-origin-existing.merge"], projectDir).out.trim() ===
+        "refs/heads/mcp-origin-existing",
+    worktreeFromNonMainLocalBase:
+      localBaseResult.worktree?.branch === "mcp-from-release" &&
+      localBaseResult.worktree?.parentBranch === "release/next" &&
+      existsSync(join(localBasePath, "release.txt")) &&
+      cmd(["git", "-C", localBasePath, "rev-parse", "HEAD"], projectDir).out.trim() === releaseCommit,
     workflowRunStarted:
       workflowRun.workflow === "pr-address-reviews" &&
       workflowRun.session?.id === sessionId &&
@@ -1311,6 +1383,9 @@ try {
     section: sectionKey,
     copiedConfig: copied,
     worktree: worktreeResult,
+    originBaseResult,
+    originExistingResult,
+    localBaseResult,
     workflowRun,
     prStatus,
     cloudResult,

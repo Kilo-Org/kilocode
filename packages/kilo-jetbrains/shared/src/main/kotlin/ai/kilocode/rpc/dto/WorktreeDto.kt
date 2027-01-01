@@ -238,6 +238,7 @@ data class MoveProgressDto(
 
 @Serializable
 data class WorktreeBranchesDto(
+    /** Local branches plus origin branches that have no local counterpart. */
     val branches: List<String> = emptyList(),
     val current: String? = null,
     // `owner/repo` for the checkout's origin remote; null when there is no GitHub origin.

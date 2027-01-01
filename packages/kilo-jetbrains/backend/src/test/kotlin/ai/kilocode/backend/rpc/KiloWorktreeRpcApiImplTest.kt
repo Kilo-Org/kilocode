@@ -1294,6 +1294,27 @@ class KiloWorktreeRpcApiImplTest {
     }
 
     @Test
+    fun `listBranches includes origin branches without local counterparts and skips origin HEAD`() = runBlocking {
+        initRepo()
+        originWith(1, "feature/remote")
+        git(repo, "fetch", "origin")
+        val base = output(remote, "branch", "--show-current").trim()
+        git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/$base")
+
+        val result = api.listBranches(repo.toString())
+
+        assertTrue("feature/remote" in result.branches, "should list origin's remote-only branch: ${result.branches}")
+        assertFalse("HEAD" in result.branches, "should skip origin HEAD: ${result.branches}")
+        assertFalse("origin" in result.branches, "should skip the origin HEAD symref: ${result.branches}")
+        assertEquals(1, result.branches.count { it == "feature/remote" })
+
+        git(repo, "branch", "feature/remote", "origin/feature/remote")
+
+        val local = api.listBranches(repo.toString())
+        assertEquals(1, local.branches.count { it == "feature/remote" }, "local and origin branches share one entry")
+    }
+
+    @Test
     fun `importPr rejects a pull request url from a different repository`() = runBlocking {
         initRepo()
         git(repo, "remote", "add", "origin", "git@github.com:Kilo-Org/kilocode.git")
@@ -1332,6 +1353,49 @@ class KiloWorktreeRpcApiImplTest {
         assertEquals(0, item.deletions)
         assertEquals(1, item.files, "untracked notes.txt must not count")
         assertEquals(1, item.ahead)
+        assertEquals(0, item.behind)
+    }
+
+    @Test
+    fun `stats compares a worktree against its recorded base branch`() = runBlocking {
+        initRepo()
+        val main = output(repo, "branch", "--show-current").trim()
+        git(repo, "checkout", "-b", "base")
+        Files.writeString(repo.resolve("base.txt"), "base\n")
+        git(repo, "add", "base.txt")
+        git(repo, "commit", "-m", "base commit")
+        git(repo, "checkout", main)
+        val created = assertNotNull(api.create(repo.toString(), CreateWorktreeRequestDto("feature/base", "base")).worktree)
+        val dir = Path.of(created.path)
+
+        val initial = api.stats(repo.toString()).items.single { it.path == created.path }
+        assertEquals("base", initial.base)
+        assertEquals(0, initial.files, "a fresh worktree based on a non-default branch has no diff against its base")
+        assertEquals(0, initial.ahead)
+
+        Files.writeString(dir.resolve("feature.txt"), "feature\n")
+        git(dir, "add", "feature.txt")
+        git(dir, "commit", "-m", "feature commit")
+        val item = api.stats(repo.toString()).items.single { it.path == created.path }
+
+        assertEquals(1, item.files)
+        assertEquals(1, item.additions)
+        assertEquals(1, item.ahead)
+        assertEquals("base", item.base)
+    }
+
+    @Test
+    fun `stats compares a worktree against its recorded origin-only base`() = runBlocking {
+        initRepo()
+        originWith(1, "base-only")
+        git(repo, "fetch", "origin")
+        val created = assertNotNull(api.create(repo.toString(), CreateWorktreeRequestDto("feature/fresh", "base-only")).worktree)
+
+        val item = api.stats(repo.toString()).items.single { it.path == created.path }
+
+        assertEquals("origin/base-only", item.base)
+        assertEquals(0, item.files)
+        assertEquals(0, item.ahead)
         assertEquals(0, item.behind)
     }
 
@@ -1517,6 +1581,114 @@ class KiloWorktreeRpcApiImplTest {
     }
 
     @Test
+    fun `create with existingBranch adopts an origin-only branch as a local tracking branch`() = runBlocking {
+        initRepo()
+        originWith(1, "feature/remote")
+        git(repo, "fetch", "origin")
+
+        val result = api.create(repo.toString(), CreateWorktreeRequestDto("feature/remote", existingBranch = true))
+        val created = assertNotNull(result.worktree, "remote branch import failed: ${result.error}")
+
+        assertEquals("feature/remote", created.branch)
+        assertEquals("feature/remote", output(Path.of(created.path), "branch", "--show-current").trim())
+        assertEquals(head(remote, "feature/remote"), head(Path.of(created.path), "HEAD"))
+        assertEquals("origin", config("branch.feature/remote.remote"))
+        assertEquals("refs/heads/feature/remote", config("branch.feature/remote.merge"))
+        assertEquals(output(repo, "branch", "--show-current").trim(), created.parentBranch)
+        assertFalse(created.parentBranchRecorded)
+        assertTrue(api.list(repo.toString()).worktrees.any { it.branch == "feature/remote" })
+    }
+
+    @Test
+    fun `create from an origin-only base branches from origin without taking over the branch name`() = runBlocking {
+        initRepo()
+        originWith(1, "feature/remote")
+        git(repo, "fetch", "origin")
+
+        val result = api.create(repo.toString(), CreateWorktreeRequestDto("feature/fresh", "feature/remote"))
+        val created = assertNotNull(result.worktree, result.error)
+
+        assertEquals("feature/fresh", output(Path.of(created.path), "branch", "--show-current").trim())
+        assertEquals(head(remote, "feature/remote"), head(Path.of(created.path), "HEAD"))
+        assertEquals("feature/remote", created.parentBranch)
+        assertEquals("origin", created.remote)
+        assertEquals(
+            "",
+            output(repo, "for-each-ref", "--format=%(refname)", "refs/heads/feature/remote").trim(),
+            "creating from a remote base must not create a local branch named after the base",
+        )
+        assertNull(configOrNull("branch.feature/fresh.remote"), "new branch should not inherit the base as upstream")
+        assertNull(configOrNull("branch.feature/fresh.merge"), "new branch should not inherit the base as upstream")
+    }
+
+    @Test
+    fun `create fetches the latest origin-only base when requested`() = runBlocking {
+        initRepo()
+        originWith(1, "feature/remote")
+        git(repo, "fetch", "origin")
+        git(remote, "checkout", "feature/remote")
+        Files.writeString(remote.resolve("latest.txt"), "latest\n")
+        git(remote, "add", "latest.txt")
+        git(remote, "commit", "-m", "latest base")
+        val latest = head(remote, "feature/remote")
+
+        val result = api.create(
+            repo.toString(),
+            CreateWorktreeRequestDto("feature/fresh", "feature/remote", fetchBase = true),
+        )
+        val created = assertNotNull(result.worktree, result.error)
+
+        assertEquals(latest, head(Path.of(created.path), "HEAD"))
+        assertEquals("latest\n", Files.readString(Path.of(created.path).resolve("latest.txt")))
+        assertEquals("feature/remote", created.parentBranch)
+        assertEquals("origin", created.remote)
+        assertNull(configOrNull("branch.feature/fresh.remote"), "new branch should not inherit the fetched base as upstream")
+        assertNull(configOrNull("branch.feature/fresh.merge"), "new branch should not inherit the fetched base as upstream")
+    }
+
+    @Test
+    fun `origin branches whose names start with a remote name resolve to the exact branch`() = runBlocking {
+        initRepo()
+        originWith(1, "foo")
+        git(repo, "fetch", "origin")
+        git(remote, "checkout", "-b", "origin/foo", "foo")
+        Files.writeString(remote.resolve("nested.txt"), "nested\n")
+        git(remote, "add", "nested.txt")
+        git(remote, "commit", "-m", "nested branch")
+        val nested = head(remote, "origin/foo")
+        val flat = head(remote, "foo")
+        assertTrue(nested != flat, "fixture branches must point at different commits")
+        git(repo, "fetch", "origin")
+
+        val branches = api.listBranches(repo.toString()).branches
+        assertTrue("foo" in branches && "origin/foo" in branches, "both origin branches should be listed: $branches")
+
+        val base = assertNotNull(
+            api.create(repo.toString(), CreateWorktreeRequestDto("feature/fresh", "origin/foo")).worktree,
+        )
+        assertEquals(nested, head(Path.of(base.path), "HEAD"))
+        assertEquals("origin/foo", base.parentBranch)
+        assertEquals("origin", base.remote)
+        assertNull(configOrNull("branch.feature/fresh.remote"), "new branch should not inherit the base as upstream")
+
+        val imported = assertNotNull(
+            api.create(repo.toString(), CreateWorktreeRequestDto("origin/foo", existingBranch = true)).worktree,
+        )
+        assertEquals("origin/foo", imported.branch)
+        assertEquals("origin/foo", output(Path.of(imported.path), "branch", "--show-current").trim())
+        assertEquals(nested, head(Path.of(imported.path), "HEAD"))
+        assertEquals("origin", config("branch.origin/foo.remote"))
+        assertEquals("refs/heads/origin/foo", config("branch.origin/foo.merge"))
+
+        val flatBase = assertNotNull(
+            api.create(repo.toString(), CreateWorktreeRequestDto("feature/flat", "foo")).worktree,
+        )
+        assertEquals(flat, head(Path.of(flatBase.path), "HEAD"))
+        assertEquals("foo", flatBase.parentBranch)
+        assertEquals("origin", flatBase.remote)
+    }
+
+    @Test
     fun `parsePrUrl reads owner repo and number and rejects non-PR urls`() {
         val ref = assertNotNull(parsePrUrl("https://github.com/Kilo-Org/kilocode/pull/12714"))
         assertEquals("Kilo-Org", ref.owner)
@@ -1617,6 +1789,22 @@ class KiloWorktreeRpcApiImplTest {
         assertEquals("release", listed.parentBranch)
         assertEquals("upstream", listed.remote)
         assertTrue(listed.parentBranchRecorded)
+    }
+
+    @Test
+    fun `list and stats tolerate malformed metadata field types`() = runBlocking {
+        initRepo()
+        val main = output(repo, "branch", "--show-current").trim()
+        val created = assertNotNull(api.create(repo.toString(), CreateWorktreeRequestDto("feature/base", main)).worktree)
+        val file = metadata(Path.of(created.path), "kilo-agent-manager-metadata.json")
+        Files.writeString(file, """{"parentBranch":{"bad":true},"remote":["origin"],"startRef":42}""")
+
+        val listed = api.list(repo.toString()).worktrees.first { it.path == created.path }
+        val item = api.stats(repo.toString()).items.first { it.path == created.path }
+
+        assertFalse(listed.parentBranchRecorded)
+        assertEquals(main, listed.parentBranch)
+        assertFalse(item.unavailable)
     }
 
     @Test
@@ -2823,6 +3011,9 @@ class KiloWorktreeRpcApiImplTest {
     }
 
     private fun config(key: String): String = output(repo, "config", "--get", key).trim()
+
+    private fun configOrNull(key: String): String? =
+        runner(repo)(listOf("config", "--get", key)).stdout.trim().takeIf { it.isNotEmpty() }
 
     private fun head(dir: Path, ref: String): String = output(dir, "rev-parse", ref).trim()
 

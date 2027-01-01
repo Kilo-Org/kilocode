@@ -62,7 +62,7 @@ interface NewWorktreeHandle {
  *   reasoning pickers as the chat prompt (center), and the branch name + base branch (bottom).
  *   Creating a worktree starts a session automatically with the prompt.
  * - **From PR** checks out a GitHub pull request by URL.
- * - **From Branch** checks out a local branch that no worktree holds yet.
+ * - **From Branch** checks out an existing branch, local or origin-only, that no worktree holds yet.
  *
  * Both import tabs carry no initial prompt, so the worktree opens with an empty session. The
  * selected tab alone decides which input the OK button acts on.

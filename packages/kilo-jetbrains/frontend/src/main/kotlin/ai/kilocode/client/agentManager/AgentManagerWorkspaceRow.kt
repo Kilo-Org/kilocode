@@ -34,11 +34,12 @@ internal data class LocalWorkspaceRowData(
     override val element = AgentManagerElement.Local(dto)
     override val identity: Any get() = if (current) "local:${dto.path}" else "worktree:${dto.path}"
     override fun title(pr: WorktreePrDto?): String = if (current) dto.branch else WorktreeTitle.text(dto.name, dto.path, pr)
-    override val description get() = WorktreeTitle.fallback(dto.path)
+    override val description get() = if (dto.main) WorktreeTitle.fallback(dto.path)
+        else WorktreeTitle.branchBase(dto.branch, dto.parentBranch) ?: WorktreeTitle.fallback(dto.path)
     override val tooltip: String? = null
     override val icon get() = WorktreeIcons.forRow(progress != null, kind, dto.locked, current, running)
     override val tinted get() = WorktreeIcons.neutral(icon)
-    override val search get() = listOfNotNull(dto.name, dto.branch, dto.path, dto.lockReason).joinToString(" ")
+    override val search get() = listOfNotNull(dto.name, dto.branch, dto.parentBranch, dto.path, dto.lockReason).joinToString(" ")
     override val section: String? = null
 }
 
