@@ -1533,4 +1533,12 @@ export const dict = {
   "browserTab.noSession":
     "Откройте браузер из сеанса, чтобы просмотреть локальное приложение или публичную HTTPS-страницу.",
   "browserTab.disabled": "Встроенный браузер отключён. Включите его в Настройках Kilo > Экспериментальные.",
+
+  "session.completion.finished": "Агент завершил работу",
+  "session.completion.error": "Агент остановился с ошибкой",
+  "session.completion.open": "Открыть чат",
+  "session.completion.more": "Ещё завершилось: {{count}}",
+  "settings.notifications.completionPrompt.title": "Показывать встроенное уведомление о завершении",
+  "settings.notifications.completionPrompt.description":
+    "Показывать предложение открыть фоновую вкладку чата, когда её агент завершил работу или остановился с ошибкой.",
 }

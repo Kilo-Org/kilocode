@@ -1491,4 +1491,12 @@ export const dict = {
   "chat.search.searchingHistory": "جارٍ البحث في الرسائل السابقة…",
   "browserTab.noSession": "افتح المتصفح من جلسة لمعاينة تطبيق محلي أو صفحة HTTPS عامة.",
   "browserTab.disabled": "المتصفح المدمج معطّل. فعّله من إعدادات Kilo > تجريبي.",
+
+  "session.completion.finished": "انتهى الوكيل",
+  "session.completion.error": "توقف الوكيل بسبب خطأ",
+  "session.completion.open": "فتح الدردشة",
+  "session.completion.more": "اكتمل {{count}} أخرى",
+  "settings.notifications.completionPrompt.title": "إظهار إشعار الاكتمال داخل اللوحة",
+  "settings.notifications.completionPrompt.description":
+    "إظهار اقتراح لفتح علامة تبويب دردشة في الخلفية عند انتهاء وكيلها أو توقفه بسبب خطأ.",
 }

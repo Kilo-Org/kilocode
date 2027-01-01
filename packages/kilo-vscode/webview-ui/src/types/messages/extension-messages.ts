@@ -941,6 +941,7 @@ export interface NotificationSettingsLoadedMessage {
   settings: {
     attentionEnabled: boolean
     attentionNotifications: boolean
+    attentionCompletionPrompt: boolean
     attentionOSNotifications: boolean
     attentionSound: string
     osNotificationsAvailable: boolean

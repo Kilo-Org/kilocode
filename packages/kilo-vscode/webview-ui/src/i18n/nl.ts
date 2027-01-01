@@ -1561,4 +1561,12 @@ export const dict = {
     "Open de browser vanuit een sessie om een lokale applicatie of een openbare HTTPS-pagina te bekijken.",
   "browserTab.disabled":
     "De geïntegreerde browser is uitgeschakeld. Schakel deze in via Kilo-instellingen > Experimenteel.",
+
+  "session.completion.finished": "Agent voltooid",
+  "session.completion.error": "Agent gestopt met een fout",
+  "session.completion.open": "Chat openen",
+  "session.completion.more": "Nog {{count}} voltooid",
+  "settings.notifications.completionPrompt.title": "In-paneel voltooiingsmelding tonen",
+  "settings.notifications.completionPrompt.description":
+    "Toon een melding om een achtergrond-chattabblad te openen wanneer de agent klaar is of met een fout is gestopt.",
 }

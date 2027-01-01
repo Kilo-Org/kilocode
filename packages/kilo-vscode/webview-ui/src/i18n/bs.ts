@@ -1536,4 +1536,12 @@ export const dict = {
   "chat.search.searchingHistory": "Pretraživanje ranijih poruka…",
   "browserTab.noSession": "Otvorite preglednik iz sesije da pregledate lokalnu aplikaciju ili javnu HTTPS stranicu.",
   "browserTab.disabled": "Integrirani preglednik je onemogućen. Omogućite ga u Kilo postavkama > Eksperimentalno.",
+
+  "session.completion.finished": "Agent je završio",
+  "session.completion.error": "Agent se zaustavio zbog greške",
+  "session.completion.open": "Otvori chat",
+  "session.completion.more": "Još {{count}} završeno",
+  "settings.notifications.completionPrompt.title": "Prikaži obavijest o završetku u panelu",
+  "settings.notifications.completionPrompt.description":
+    "Prikaži prijedlog za otvaranje pozadinske kartice chata kada njen agent završi ili se zaustavi zbog greške.",
 }

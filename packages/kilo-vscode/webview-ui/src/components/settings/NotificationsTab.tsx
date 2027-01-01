@@ -40,6 +40,7 @@ const NotificationsTab: Component = () => {
   const language = useLanguage()
   const [enabled, setEnabled] = createSignal(false)
   const [notifications, setNotifications] = createSignal(false)
+  const [completionPrompt, setCompletionPrompt] = createSignal(false)
   const [os, setOs] = createSignal(false)
   const [available, setAvailable] = createSignal(false)
   const [sound, setSound] = createSignal("default")
@@ -50,6 +51,7 @@ const NotificationsTab: Component = () => {
     if (message.type === "notificationSettingsLoaded") {
       setEnabled(message.settings.attentionEnabled)
       setNotifications(message.settings.attentionNotifications)
+      setCompletionPrompt(message.settings.attentionCompletionPrompt)
       setOs(message.settings.attentionOSNotifications)
       setAvailable(message.settings.osNotificationsAvailable)
       setSound(
@@ -173,7 +175,6 @@ const NotificationsTab: Component = () => {
       <SettingsRow
         title={language.t("settings.notifications.workbench.title")}
         description={language.t("settings.notifications.workbench.description")}
-        last
       >
         <Switch
           checked={notifications()}
@@ -184,6 +185,22 @@ const NotificationsTab: Component = () => {
           hideLabel
         >
           {language.t("settings.notifications.workbench.title")}
+        </Switch>
+      </SettingsRow>
+      <SettingsRow
+        title={language.t("settings.notifications.completionPrompt.title")}
+        description={language.t("settings.notifications.completionPrompt.description")}
+        last
+      >
+        <Switch
+          checked={completionPrompt()}
+          onChange={(checked) => {
+            setCompletionPrompt(checked)
+            vscode.postMessage({ type: "updateSetting", key: "attention.completionPrompt", value: checked })
+          }}
+          hideLabel
+        >
+          {language.t("settings.notifications.completionPrompt.title")}
         </Switch>
       </SettingsRow>
     </Card>

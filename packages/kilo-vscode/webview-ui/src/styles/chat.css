@@ -24,6 +24,7 @@
 @import "./dialogs.css";
 @import "./history.css";
 @import "./notifications.css";
+@import "./session-completion.css";
 @import "./tool-overrides.css";
 @import "./question-dock.css";
 @import "./plan-exit.css";

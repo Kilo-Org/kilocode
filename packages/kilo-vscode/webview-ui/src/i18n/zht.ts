@@ -1442,4 +1442,12 @@ export const dict = {
   "chat.search.searchingHistory": "正在搜尋較早的訊息…",
   "browserTab.noSession": "從工作階段開啟瀏覽器以預覽本機應用程式或公開 HTTPS 頁面。",
   "browserTab.disabled": "整合瀏覽器已停用。請在 Kilo 設定 > 實驗性中啟用。",
+
+  "session.completion.finished": "代理已完成",
+  "session.completion.error": "代理因錯誤而停止",
+  "session.completion.open": "開啟聊天",
+  "session.completion.more": "還有 {{count}} 個已完成",
+  "settings.notifications.completionPrompt.title": "顯示面板內完成提示",
+  "settings.notifications.completionPrompt.description":
+    "當背景聊天分頁的代理完成或因錯誤停止時，顯示開啟該聊天分頁的提示。",
 } satisfies Partial<Record<Keys, string>>

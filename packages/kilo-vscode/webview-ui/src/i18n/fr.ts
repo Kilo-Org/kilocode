@@ -1576,4 +1576,12 @@ export const dict = {
   "browserTab.noSession":
     "Ouvrez le navigateur depuis une session pour prévisualiser une application locale ou une page HTTPS publique.",
   "browserTab.disabled": "Le navigateur intégré est désactivé. Activez-le dans Paramètres Kilo > Expérimental.",
+
+  "session.completion.finished": "L'agent a terminé",
+  "session.completion.error": "L'agent s'est arrêté sur une erreur",
+  "session.completion.open": "Ouvrir le chat",
+  "session.completion.more": "{{count}} autres terminés",
+  "settings.notifications.completionPrompt.title": "Afficher l'invite de fin dans le panneau",
+  "settings.notifications.completionPrompt.description":
+    "Afficher une invite pour ouvrir un onglet de chat en arrière-plan lorsque son agent a terminé ou s'est arrêté sur une erreur.",
 }
