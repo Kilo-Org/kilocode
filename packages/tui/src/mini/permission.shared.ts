@@ -86,6 +86,7 @@ function permissionReply(
     sessionID,
     requestID,
     decision,
+    interactive: true, // kilocode_change - human prompt reply
     ...(message && message.trim() ? { message: message.trim() } : {}),
   }
 }

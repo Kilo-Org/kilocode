@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Effect, Layer, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -118,54 +118,72 @@ const toolLayer = (directory: string) => {
   )
 }
 
-function installManagedPolicy(layers: readonly PolicyLayer[], directory: string, configuration?: PolicyConfiguration) {
-  return Effect.acquireUseRelease(
-    Effect.sync(() =>
-      Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        fetch: () => Response.json(policyDocument(layers, configuration), { headers: { etag: '"policy-1"' } }),
-      }),
-    ),
-    (server) =>
-      Effect.gen(function* () {
-        const hooks = yield* PluginHooks.Service
-        const unexpected = () => {
-          throw new Error("Unexpected managed account operation")
-        }
-        const account: ManagedAccountController = {
-          gatewayBase: () => `${server.url.origin}/api/v1`,
-          status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
-          authorize: unexpected,
-          reconnect: unexpected,
-          profile: unexpected,
-          balance: unexpected,
-          logout: unexpected,
-          authorizeGateway: unexpected,
-          organization: async () => orgID,
-          policyToken: async () => ({
-            access: "policy-read-token",
-            expiresAt: Date.now() + 60_000,
-            origin: server.url.origin,
-            organization: orgID,
-            accountVersion: "v-org",
-          }),
-        }
-        const ctx = {
-          location: { directory },
-          provider: { transform: () => Effect.void, reload: () => Effect.void },
-          permission: {
-            hook: (_name: "evaluate", fn: (event: never) => Effect.Effect<void>) =>
-              hooks.register("permission", "evaluate", fn as never),
+interface ManagedPolicyState {
+  revision: number
+  layers: readonly PolicyLayer[]
+  configuration?: PolicyConfiguration
+  etag: string
+  fetches: number
+  lastIfNoneMatch: string | null
+}
+
+function installManagedPolicyState(state: ManagedPolicyState, directory: string) {
+  return Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: (request) => {
+            state.fetches++
+            state.lastIfNoneMatch = request.headers.get("if-none-match")
+            const document = { ...policyDocument(state.layers, state.configuration), revision: state.revision }
+            return Response.json(document, { headers: { etag: state.etag } })
           },
-          session: { hook: () => Effect.void },
-          event: { subscribe: () => Stream.never },
-        }
-        yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
-          Effect.provideService(ManagedAccount, account),
-        )
+        }),
+      ),
+      (server) => Effect.sync(() => server.stop(true)),
+    )
+    const hooks = yield* PluginHooks.Service
+    const unexpected = () => {
+      throw new Error("Unexpected managed account operation")
+    }
+    const account: ManagedAccountController = {
+      gatewayBase: () => `${server.url.origin}/api/v1`,
+      status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+      authorize: unexpected,
+      reconnect: unexpected,
+      profile: unexpected,
+      balance: unexpected,
+      logout: unexpected,
+      authorizeGateway: unexpected,
+      organization: async () => orgID,
+      policyToken: async () => ({
+        access: "policy-read-token",
+        expiresAt: Date.now() + 60_000,
+        origin: server.url.origin,
+        organization: orgID,
+        accountVersion: "v-org",
       }),
-    (server) => Effect.sync(() => server.stop(true)),
+    }
+    const ctx = {
+      location: { directory },
+      provider: { transform: () => Effect.void, reload: () => Effect.void },
+      permission: {
+        hook: (_name: "evaluate", fn: (event: never) => Effect.Effect<void>) =>
+          hooks.register("permission", "evaluate", fn as never),
+      },
+      session: { hook: () => Effect.void },
+      event: { subscribe: () => Stream.never },
+    }
+    yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(Effect.provideService(ManagedAccount, account))
+  })
+}
+
+function installManagedPolicy(layers: readonly PolicyLayer[], directory: string, configuration?: PolicyConfiguration) {
+  return installManagedPolicyState(
+    { revision: 1, layers, configuration, etag: '"policy-1"', fetches: 0, lastIfNoneMatch: null },
+    directory,
   )
 }
 
@@ -553,7 +571,10 @@ describe("organization policy built-in tool enforcement", () => {
           .assert({ sessionID, agent, action: "grep", resources: ["src/file.ts"] })
           .pipe(Effect.provideService(Permission.Unattended, [affect("grep", "*", "allow")]), Effect.flip)
         expect(unattended).toBeInstanceOf(Permission.BlockedError)
-        expect(unattended).toMatchObject({ reason: "Blocked by your organization's policy" })
+        expect(unattended).toMatchObject({
+          reason: "Permission grep needs approval, and nobody is present to give it",
+          code: "approval-required",
+        })
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )
@@ -599,6 +620,283 @@ describe("organization policy built-in tool enforcement", () => {
         expect(
           yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] }),
         ).toMatchObject({ effect: "allow" })
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+})
+
+describe("organization policy approval provenance and revalidation", () => {
+  it.live("exposes coarse approval provenance and one-time capabilities on live, listed, and replayed requests", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path)
+        const state: ManagedPolicyState = {
+          revision: 4,
+          layers: [
+            {
+              schema_version: 2,
+              tools: {
+                grep: {
+                  rules: [
+                    { pattern: "public/*", action: "allow" },
+                    { pattern: "src/secret-match.ts", action: "ask" },
+                  ],
+                  fallback: "ask",
+                },
+              },
+            },
+          ],
+          etag: '"policy-r4"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const permission = yield* Permission.Service
+        const bus = yield* Bus.Service
+        const asked = yield* Deferred.make<Permission.Request>()
+        const unsubscribe = yield* bus.listen((event) =>
+          event.type === Permission.Event.Asked.type
+            ? Deferred.succeed(asked, event.data as Permission.Request).pipe(Effect.asVoid)
+            : Effect.void,
+        )
+        yield* Effect.addFinalizer(() => unsubscribe)
+        const fiber = yield* permission
+          .assert({
+            id: Permission.ID.create("per_org_ask"),
+            sessionID,
+            agent,
+            action: "grep",
+            resources: ["src/secret-match.ts"],
+            save: ["src/*"],
+          })
+          .pipe(Effect.forkScoped)
+        const live = yield* Deferred.await(asked)
+        const expectedApproval = {
+          cause: "organization-policy" as const,
+          revision: 4,
+          capabilities: { human: true, once: true, always: false, revalidate: true },
+        }
+        expect(live.approval).toEqual(expectedApproval)
+        expect(live.message).toBe("Your organization requires a one-time approval for this action.")
+        expect(live.save).toBeUndefined()
+        expect(live.metadata).toBeUndefined()
+        // Replay/refetch returns the same coarse provenance and never exposes policy contents or allowed patterns.
+        const listed = yield* permission.list()
+        expect(listed).toHaveLength(1)
+        expect(listed[0]).toMatchObject({ id: live.id, approval: expectedApproval, message: live.message })
+        expect(yield* permission.get(live.id)).toMatchObject({ approval: expectedApproval, message: live.message })
+        const serialized = JSON.stringify(listed[0])
+        expect(serialized).not.toContain(orgID)
+        expect(serialized).not.toContain("scope")
+        expect(serialized).not.toContain("public/*")
+        expect(serialized).not.toContain("agent_permissions")
+        // Automation cannot settle a human-only ask, and the request stays actionable.
+        const automated = yield* permission.reply({ requestID: live.id, reply: "once" }).pipe(Effect.flip)
+        expect(automated).toMatchObject({ _tag: "Permission.ReplyRefusedError", reason: "interactive-required" })
+        expect(yield* permission.get(live.id)).toBeDefined()
+        // A one-time ask also refuses "always" without resolving or saving a rule.
+        const always = yield* permission
+          .reply({ requestID: live.id, reply: "always", interactive: true })
+          .pipe(Effect.flip)
+        expect(always).toMatchObject({ _tag: "Permission.ReplyRefusedError", reason: "one-time-only" })
+        expect(yield* permission.get(live.id)).toBeDefined()
+        const saved = yield* PermissionSaved.Service
+        expect(yield* saved.list({ projectID: Project.ID.global })).toEqual([])
+        const fetchesBeforeReply = state.fetches
+        yield* permission.reply({ requestID: live.id, reply: "once", interactive: true })
+        yield* Fiber.join(fiber)
+        expect(state.fetches).toBeGreaterThan(fetchesBeforeReply)
+        expect(yield* permission.list()).toEqual([])
+        // A reused approval cannot execute again.
+        const reused = yield* permission
+          .reply({ requestID: live.id, reply: "once", interactive: true })
+          .pipe(Effect.flip)
+        expect(reused).toMatchObject({ _tag: "Permission.NotFoundError" })
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("refuses a stale approval after a revision change and does not execute the tool", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path, allowReadEdit)
+        const state: ManagedPolicyState = {
+          revision: 1,
+          layers: [{ schema_version: 2, tools: { edit: "ask" } }],
+          etag: '"policy-r1"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const registry = yield* registerFileTools()
+        const request = yield* Deferred.make<Permission.Request>()
+        const bus = yield* Bus.Service
+        const unsubscribe = yield* bus.listen((event) =>
+          event.type === Permission.Event.Asked.type
+            ? Deferred.succeed(request, event.data as Permission.Request).pipe(Effect.asVoid)
+            : Effect.void,
+        )
+        yield* Effect.addFinalizer(() => unsubscribe)
+        const fiber = yield* executeTool(
+          registry,
+          call("write", { path: "never.txt", content: "should not exist\n" }),
+        ).pipe(Effect.forkScoped)
+        const pending = yield* Deferred.await(request)
+        expect(pending.approval).toMatchObject({ cause: "organization-policy", revision: 1 })
+        const fetchesBefore = state.fetches
+        // Publish a new revision that allows the action: the old approval is still stale and cannot execute.
+        state.revision = 2
+        state.etag = '"policy-r2"'
+        state.layers = [{ schema_version: 2, tools: { edit: "allow" } }]
+        const permission = yield* Permission.Service
+        yield* permission.reply({ requestID: pending.id, reply: "once", interactive: true })
+        expect(yield* Fiber.join(fiber)).toMatchObject({
+          status: "error",
+          error: {
+            message:
+              "Organization permission policy changed before execution. Retry the operation for a new authorization.",
+          },
+        })
+        expect(state.fetches).toBeGreaterThan(fetchesBefore)
+        expect(state.lastIfNoneMatch).toBe('"policy-r1"')
+        expect(yield* fileExists(path.join(tmp.path, "never.txt"))).toBe(false)
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("denies a pending request when the refreshed policy now denies it, without disclosing patterns", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path)
+        const state: ManagedPolicyState = {
+          revision: 1,
+          layers: [{ schema_version: 2, tools: { webfetch: "ask" } }],
+          etag: '"policy-r1"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const permission = yield* Permission.Service
+        const id = Permission.ID.create("per_org_deny")
+        const fiber = yield* permission
+          .assert({
+            id,
+            sessionID,
+            agent,
+            action: "webfetch",
+            resources: ["example.test"],
+          })
+          .pipe(Effect.forkScoped)
+        for (let attempt = 0; attempt < 100 && !(yield* permission.get(id)); attempt++) yield* Effect.sleep(5)
+        state.revision = 2
+        state.etag = '"policy-r2"'
+        state.layers = [{ schema_version: 2, tools: { webfetch: "deny" } }]
+        yield* permission.reply({ requestID: id, reply: "once", interactive: true })
+        const exit = yield* Fiber.await(fiber)
+        expect(Exit.isFailure(exit)).toBe(true)
+        const error = Option.getOrUndefined(Exit.findErrorOption(exit))
+        expect(error).toMatchObject({
+          _tag: "Permission.BlockedError",
+          reason: "Blocked by your organization's policy",
+          code: "organization-policy",
+        })
+        expect(JSON.stringify(error)).not.toContain(orgID)
+        expect(JSON.stringify(error)).not.toContain('"*"')
+        expect(yield* permission.list()).toEqual([])
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("requires a person for disable_auto_approve manual asks and keeps local asks under an allow", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path, [affect("read", "*", "ask")])
+        const state: ManagedPolicyState = {
+          revision: 6,
+          layers: [{ schema_version: 2, tools: { read: "allow" } }],
+          configuration: { disable_auto_approve: true },
+          etag: '"policy-r6"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const permission = yield* Permission.Service
+        const manual = yield* permission.ask({
+          sessionID,
+          agent,
+          action: "read",
+          resources: ["src/file.ts"],
+          save: ["src/*"],
+        })
+        expect(manual).toMatchObject({
+          effect: "ask",
+          message: "Your organization has disabled automatic approval, so this action needs your approval.",
+          approval: {
+            cause: "organization-manual",
+            revision: 6,
+            capabilities: { human: true, once: true, always: true, revalidate: true },
+          },
+        })
+        const refused = yield* permission.reply({ requestID: manual.id, reply: "once" }).pipe(Effect.flip)
+        expect(refused).toMatchObject({ _tag: "Permission.ReplyRefusedError", reason: "interactive-required" })
+        expect(yield* permission.get(manual.id)).toBeDefined()
+        yield* permission.reply({ requestID: manual.id, reply: "once", interactive: true })
+        expect(yield* permission.list()).toEqual([])
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("keeps a local ask under an organization allow local, with revision revalidation and local choices", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path, [affect("read", "*", "ask")])
+        const state: ManagedPolicyState = {
+          revision: 3,
+          layers: [{ schema_version: 2, tools: { read: "allow" } }],
+          etag: '"policy-r3"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const permission = yield* Permission.Service
+        const local = yield* permission.ask({
+          sessionID,
+          agent,
+          action: "read",
+          resources: ["src/file.ts"],
+          save: ["src/*"],
+        })
+        expect(local.effect).toBe("ask")
+        expect(local.message).toBeUndefined()
+        expect(local.approval).toEqual({
+          cause: "local",
+          revision: 3,
+          capabilities: { human: false, once: true, always: true, revalidate: true },
+        })
+        // Local choices stay usable without an interactive human capability.
+        yield* permission.reply({ requestID: local.id, reply: "once" })
+        expect(yield* permission.list()).toEqual([])
+        // A new managed revision still invalidates a pending local approval before it executes.
+        const id = Permission.ID.create("per_local_revision")
+        const fiber = yield* permission
+          .assert({
+            id,
+            sessionID,
+            agent,
+            action: "read",
+            resources: ["src/file.ts"],
+          })
+          .pipe(Effect.forkScoped)
+        for (let attempt = 0; attempt < 100 && !(yield* permission.get(id)); attempt++) yield* Effect.sleep(5)
+        state.revision = 4
+        state.etag = '"policy-r4"'
+        yield* permission.reply({ requestID: id, reply: "once" })
+        const exit = yield* Fiber.await(fiber)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({
+          _tag: "Permission.BlockedError",
+          code: "policy-changed",
+        })
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )

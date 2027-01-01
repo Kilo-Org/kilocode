@@ -71,7 +71,7 @@ export function PermissionDock(props: {
       requestID: string
       decision: "once" | "always" | "reject"
       message?: string
-    }) => v2.data.session.permission.reply(input)
+    }) => v2.data.session.permission.reply({ ...input, interactive: true })
     if (!broader)
       return reply({
         sessionID: request.sessionID,

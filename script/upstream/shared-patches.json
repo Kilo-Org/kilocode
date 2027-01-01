@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 217,
-    "markedLines": 5394,
-    "unmarkedLines": 1242,
+    "files": 224,
+    "markedLines": 5735,
+    "unmarkedLines": 1319,
     "deletedFiles": 1
   },
   "files": {
@@ -210,7 +210,7 @@
     },
     "packages/client/src/promise/generated/types.ts": {
       "rung": 3,
-      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regeneration against v2.4.0 adds four counted lines to the existing delta.",
+      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regeneration against v2.4.0 adds four counted lines to the existing delta. Regenerated for the additive permission approval provenance/capabilities, refusal reason, interactive reply capability, and PermissionRefusedError contract.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/protocol/openapi.json": {
@@ -641,11 +641,11 @@
     },
     "packages/core/src/permission.ts": {
       "rung": 3,
-      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules), whether the configured rules alone allow the call using Core's matching options, and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one or an independently configured allow from auto-approval. Replacing Permission.node would mirror the whole service for this read-only evidence. Upstream behavior does not change. A second addition re-evaluates the permission once an approval settles, so a policy that changed or expired while the prompt was pending denies the call instead of executing under a stale approval. A third re-evaluates a pending prompt before an `always` reply persists its project rule, so a policy switch, expiry, or live denial blocks the request with BlockedError, saves no rule, and leaves sibling prompts pending."
+      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules), whether the configured rules alone allow the call using Core's matching options, and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one or an independently configured allow from auto-approval. Replacing Permission.node would mirror the whole service for this read-only evidence. Upstream behavior does not change. A second addition re-evaluates the permission once an approval settles, so a policy that changed or expired while the prompt was pending denies the call instead of executing under a stale approval. A third re-evaluates a pending prompt before an `always` reply persists its project rule, so a policy switch, expiry, or live denial blocks the request with BlockedError, saves no rule, and leaves sibling prompts pending. The approval extension carries coarse provenance/capabilities on requests, refuses noninteractive or one-time-violating replies while leaving the request pending, and revalidates scope/resources/revision (including a forced policy refresh) immediately before committing an approval; stale or reused approvals cannot execute and failures carry a coarse refusal code."
     },
     "packages/plugin/src/effect/permission.ts": {
       "rung": 3,
-      "seam": "Optional read-only `rules`, `configuredAllowed` and `unattended` fields on PermissionEvaluation, the permission evaluate hook event that core fills. Hooks that ignore them see no change."
+      "seam": "Optional read-only `rules`, `configuredAllowed` and `unattended` fields on PermissionEvaluation, the permission evaluate hook event that core fills. Hooks that ignore them see no change. Optional `revalidate` asks hooks to force a policy refresh before committing an approval, and hooks return a coarse `approval` plan (cause/human/oneTime/revision/internal scope) and `refusal` reason without exposing policy patterns or contents."
     },
     "packages/schema/src/config/flag.ts": {
       "rung": 4,
@@ -705,17 +705,17 @@
     },
     "packages/client/src/effect/api/api.ts": {
       "rung": 3,
-      "seam": "Generated Effect client types for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
+      "seam": "Generated Effect client types for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regenerated for the additive permission approval provenance/capabilities, refusal reason, interactive reply capability, and PermissionRefusedError contract.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/client/src/effect/generated/client.ts": {
       "rung": 3,
-      "seam": "Generated Effect client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
+      "seam": "Generated Effect client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regenerated for the additive permission approval provenance/capabilities, refusal reason, interactive reply capability, and PermissionRefusedError contract.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/client/src/promise/generated/client.ts": {
       "rung": 3,
-      "seam": "Generated promise client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
+      "seam": "Generated promise client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regenerated for the additive permission approval provenance/capabilities, refusal reason, interactive reply capability, and PermissionRefusedError contract.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/core/src/tool/read-filesystem.ts": {
@@ -895,6 +895,34 @@
     "packages/protocol/src/groups/rpc.ts": {
       "rung": 4,
       "seam": "`rpc.call` declares ForbiddenError so the generated SDK surfaces the managed account dispatch's local-peer refusal as a typed error instead of an unexpected status. The refusal decision lives in the server handler; a plugin cannot extend the shared endpoint error schema."
+    },
+    "packages/cli/src/acp/permission.ts": {
+      "rung": 3,
+      "seam": "ACP permission replies identify the answer as an interactive human reply so Core can accept approvals that require a person; noninteractive automation stays refused. The ACP client has no other way to carry the human capability."
+    },
+    "packages/protocol/src/errors.ts": {
+      "rung": 3,
+      "seam": "Adds PermissionRefusedError (HTTP 409) carrying a coarse refusal reason for invalid, automated, or one-time-violating permission replies. The generated client needs the error contract to surface actionable refusal without policy details."
+    },
+    "packages/protocol/src/groups/permission.ts": {
+      "rung": 3,
+      "seam": "Adds optional approval/refusal fields to the permission create result, an optional interactive capability on the reply payload, and PermissionRefusedError on reply. Clients need coarse provenance and refusal results without receiving policy contents or allowed patterns."
+    },
+    "packages/schema/src/permission.ts": {
+      "rung": 3,
+      "seam": "Adds additive coarse Permission.Approval provenance/capabilities and Permission.RefusalReason literals plus the server-assigned optional Request.approval field. Core fills them for live and replayed requests so clients and automation can distinguish organization-policy, manual-only, and local revalidation asks without seeing policy patterns or layer identities. Requests without the field remain valid upstream input."
+    },
+    "packages/server/src/handlers/permission.ts": {
+      "rung": 3,
+      "seam": "Passes the permission reply interactive capability into Core and maps Permission.ReplyRefusedError to the protocol PermissionRefusedError while leaving refused replies pending. Upstream reply behavior is unchanged when no refusal occurs."
+    },
+    "packages/tui/src/mini/permission.shared.ts": {
+      "rung": 3,
+      "seam": "Marks human mini-TUI permission replies as interactive so human-only organization asks can be answered; automation replies remain noninteractive and no UI behavior changes."
+    },
+    "packages/tui/src/routes/session/permission.tsx": {
+      "rung": 3,
+      "seam": "Marks human session permission replies as interactive so human-only organization asks can be answered; no visual or keybinding behavior changes."
     }
   }
 }

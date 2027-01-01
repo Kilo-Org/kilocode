@@ -23,6 +23,42 @@ export const Source = Schema.Union([
 ]).annotate({ identifier: "Permission.Source" })
 export type Source = typeof Source.Type
 
+// kilocode_change start - coarse approval provenance, capabilities, and refusal reasons for managed policy
+export const ApprovalCause = Schema.Literals(["organization-policy", "organization-manual", "local"]).annotate({
+  identifier: "Permission.ApprovalCause",
+})
+export type ApprovalCause = typeof ApprovalCause.Type
+
+export const ApprovalCapabilities = Schema.Struct({
+  /** The approval must be answered by a person through an interactive reply. */
+  human: Schema.Boolean,
+  /** A one-time approval is available. */
+  once: Schema.Boolean,
+  /** A persistent "always" approval is available. */
+  always: Schema.Boolean,
+  /** The approval carries a managed revision and is revalidated before execution. */
+  revalidate: Schema.Boolean,
+}).annotate({ identifier: "Permission.ApprovalCapabilities" })
+export interface ApprovalCapabilities extends Schema.Schema.Type<typeof ApprovalCapabilities> {}
+
+export const Approval = Schema.Struct({
+  cause: ApprovalCause,
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(optional),
+  capabilities: ApprovalCapabilities,
+}).annotate({ identifier: "Permission.Approval" })
+export interface Approval extends Schema.Schema.Type<typeof Approval> {}
+
+export const RefusalReason = Schema.Literals([
+  "organization-policy",
+  "organization-unavailable",
+  "policy-changed",
+  "interactive-required",
+  "approval-required",
+  "one-time-only",
+]).annotate({ identifier: "Permission.RefusalReason" })
+export type RefusalReason = typeof RefusalReason.Type
+// kilocode_change end
+
 const RequestFields = {
   sessionID: SessionID,
   action: Schema.String,
@@ -36,6 +72,7 @@ const RequestFields = {
 export const Request = Schema.Struct({
   id: ID,
   ...RequestFields,
+  approval: Approval.pipe(optional), // kilocode_change - server-assigned, never ask input
 }).annotate({ identifier: "Permission.Request" })
 export interface Request extends Schema.Schema.Type<typeof Request> {}
 

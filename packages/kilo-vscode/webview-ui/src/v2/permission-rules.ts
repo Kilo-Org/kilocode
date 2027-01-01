@@ -39,7 +39,7 @@ export function widerRule(request: PermissionRequest) {
  */
 export async function allowBroader(
   client: {
-    reply: (input: { sessionID: string; requestID: string; decision: "always" }) => Promise<void>
+    reply: (input: { sessionID: string; requestID: string; decision: "always"; interactive?: boolean }) => Promise<void>
     project: (sessionID: string) => string | undefined
     session: Pick<OpenCodeClient["session"], "get">
     saved: Pick<OpenCodeClient["permission"]["saved"], "list" | "update">
@@ -48,7 +48,7 @@ export async function allowBroader(
   rule: string,
 ) {
   const origin = request.save?.[0]
-  await client.reply({ sessionID: request.sessionID, requestID: request.id, decision: "always" })
+  await client.reply({ sessionID: request.sessionID, requestID: request.id, decision: "always", interactive: true })
   if (!origin) return
   const projectID =
     client.project(request.sessionID) ?? (await client.session.get({ sessionID: request.sessionID })).projectID

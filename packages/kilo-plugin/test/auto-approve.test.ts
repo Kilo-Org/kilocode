@@ -287,6 +287,25 @@ describe("KiloAutoApprovePlugin", () => {
     }),
   )
 
+  it.effect("never auto-approves a one-time organization ask", () =>
+    Effect.gen(function* () {
+      yield* setup([document(true, "/global/kilo2.json")])
+      yield* installManagedPolicy(readAllowPolicy({ tools: { read: "ask" } }))
+      const permission = yield* Permission.Service
+      expect(yield* permission.ask(assertion())).toMatchObject({
+        effect: "ask",
+        approval: {
+          cause: "organization-policy",
+          capabilities: { human: true, once: true, always: false, revalidate: true },
+        },
+      })
+      expect(yield* permission.list()).toHaveLength(1)
+      const [request] = yield* permission.list()
+      expect(request?.approval?.capabilities.human).toBe(true)
+      expect(request?.metadata).toBeUndefined()
+    }),
+  )
+
   it.effect("blocks global auto-approve when the organization prohibits unrestricted mode, even for an allowed action", () =>
     Effect.gen(function* () {
       yield* setup([document(true, "/global/kilo2.json")])

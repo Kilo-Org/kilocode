@@ -1996,7 +1996,13 @@ export type PermissionCreateInput = {
   readonly source?: Permission.Source | undefined
   readonly agent?: Agent.ID | undefined
 }
-export type PermissionCreateOutput = { readonly id: Permission.ID; readonly effect: Permission.Effect }
+export type PermissionCreateOutput = {
+  readonly id: Permission.ID
+  readonly effect: Permission.Effect
+  readonly message?: string | undefined
+  readonly reason?: Permission.RefusalReason | undefined
+  readonly approval?: Permission.Approval | undefined
+}
 export type PermissionCreateOperation<E = never> = (
   input: PermissionCreateInput,
 ) => Effect.Effect<PermissionCreateOutput, E>
@@ -2014,6 +2020,7 @@ export type PermissionReplyInput = {
   readonly requestID: Permission.ID
   readonly decision: Permission.Reply
   readonly message?: string | undefined
+  readonly interactive?: boolean | undefined
 }
 export type PermissionReplyOutput = void
 export type PermissionReplyOperation<E = never> = (

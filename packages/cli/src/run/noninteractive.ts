@@ -100,7 +100,10 @@ export async function runNonInteractivePrompt(input: Input) {
 
   let autoRejected = false // kilocode_change(autoreject) - a plain run that rejects an ask must fail
   const replyPermission = async (request: PermissionRequest) => {
-    const approve = input.auto && !KiloPermission.requiresPerson(request.metadata) // kilocode_change(sandbox)
+    // kilocode_change start(sandbox) - human-only approval cannot be auto-approved
+    const approve =
+      input.auto && !KiloPermission.requiresPerson(request.metadata) && request.approval?.capabilities.human !== true
+    // kilocode_change end(sandbox)
     if (!approve)
       UI.println(
         UI.Style.TEXT_WARNING_BOLD + "!",

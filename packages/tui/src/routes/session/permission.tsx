@@ -134,9 +134,17 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   const theme = useTheme()
 
   function reply(value: PermissionReply, message?: string) {
+    // kilocode_change start - human prompt reply carries interactive capability
     void data.session.permission
-      .reply({ sessionID: props.request.sessionID, requestID: props.request.id, decision: value, message })
+      .reply({
+        sessionID: props.request.sessionID,
+        requestID: props.request.id,
+        decision: value,
+        message,
+        interactive: true,
+      })
       .catch((error: unknown) => toast.error(error))
+    // kilocode_change end
   }
 
   return (

@@ -74,10 +74,14 @@ export const ask = Effect.fnUntraced(function* (input: Input) {
 })
 
 export function respond(input: Input, decision: Permission.Reply) {
-  return input.client.permission.reply({ sessionID: input.sessionID, requestID: input.event.data.id, decision }).pipe(
-    Effect.catchTag("PermissionNotFoundError", () => Effect.void),
-    Effect.catch(ACPClient.classify),
-  )
+  // kilocode_change start - interactive human reply capability
+  return input.client.permission
+    .reply({ sessionID: input.sessionID, requestID: input.event.data.id, decision, interactive: true })
+    .pipe(
+      Effect.catchTag("PermissionNotFoundError", () => Effect.void),
+      Effect.catch(ACPClient.classify),
+    )
+  // kilocode_change end
 }
 
 export const withCompletedDiffs = Effect.fnUntraced(function* (

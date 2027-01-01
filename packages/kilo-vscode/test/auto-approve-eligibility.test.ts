@@ -17,6 +17,31 @@ describe("canAutoApprove", () => {
     expect(canAutoApprove(request({ metadata: { command: "git add a.txt", interactive: true } }))).toBeFalse()
   })
 
+  test("never approves a request whose approval provenance requires a person", () => {
+    expect(
+      canAutoApprove(
+        request({
+          approval: {
+            cause: "organization-policy",
+            revision: 4,
+            capabilities: { human: true, once: true, always: false, revalidate: true },
+          },
+        }),
+      ),
+    ).toBeFalse()
+    expect(
+      canAutoApprove(
+        request({
+          approval: {
+            cause: "local",
+            revision: 4,
+            capabilities: { human: false, once: true, always: true, revalidate: true },
+          },
+        }),
+      ),
+    ).toBeTrue()
+  })
+
   test("keeps the other interactive spellings as ordinary requests", () => {
     expect(canAutoApprove(request({ metadata: { interactive: "true" } }))).toBeTrue()
     expect(canAutoApprove(request({ metadata: { interactive: 1 } }))).toBeTrue()

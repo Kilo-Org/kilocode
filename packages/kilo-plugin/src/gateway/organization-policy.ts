@@ -3,6 +3,7 @@ import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-sen
 import { Wildcard } from "@opencode/core/util/wildcard"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
+import type { Permission } from "@opencode/schema/permission"
 import type { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Effect, Option, Scope, Semaphore, Stream } from "effect"
 import { KiloGatewayAccounts } from "./accounts"
@@ -40,6 +41,8 @@ export type OrganizationPolicySnapshot =
       readonly state: "active" | "disabled"
       readonly organizationID: string
       readonly accountVersion: string
+      /** Published policy revision, used to invalidate pending approvals on change. */
+      readonly revision?: number
       readonly policy: KiloPermissionPolicy.MemberPolicy
       readonly flags: OrganizationPolicyFlags
       /** Whether unattended/auto-approve style work stays allowed (`unrestricted_mode` and `disable_auto_approve`). */
@@ -192,6 +195,12 @@ export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPol
 
 const deniedMessage = "Blocked by your organization's policy"
 const unavailableMessage = "Your organization's policy could not be verified, so this action is blocked."
+const oneTimeMessage = "Your organization requires a one-time approval for this action."
+const manualMessage = "Your organization has disabled automatic approval, so this action needs your approval."
+
+function approvalScope(snapshot: Extract<OrganizationPolicySnapshot, { readonly state: "active" | "disabled" }>) {
+  return [snapshot.organizationID, snapshot.accountVersion, snapshot.policy.organization_id, policyOs].join(":")
+}
 
 /** Apply one settled snapshot to a permission evaluation. Only ever restricts: a policy `allow` never widens a deny decided elsewhere. */
 export function evaluate(snapshot: OrganizationPolicySnapshot, event: PermissionEvaluation, now = Date.now()) {
@@ -199,6 +208,7 @@ export function evaluate(snapshot: OrganizationPolicySnapshot, event: Permission
   if (snapshot.state === "unavailable" || (snapshot.expiresAt !== undefined && now >= snapshot.expiresAt)) {
     event.effect = "deny"
     event.message = unavailableMessage
+    event.refusal = "organization-unavailable"
     return
   }
   if (snapshot.state === "disabled") return
@@ -218,23 +228,57 @@ export function evaluate(snapshot: OrganizationPolicySnapshot, event: Permission
   if (decision === "deny") {
     event.effect = "deny"
     event.message = deniedMessage
+    event.refusal = "organization-policy"
     return
   }
   // Nobody is present to answer an `ask`: left as `ask`, the unattended rules could promote it back to `allow`,
   // so an approval-requiring policy denies outright instead of asking no one.
   if (event.unattended !== undefined && (decision === "ask" || (!snapshot.unrestricted && decision !== "allow"))) {
     event.effect = "deny"
-    event.message = deniedMessage
+    event.message = `Permission ${event.action} needs approval, and nobody is present to give it`
+    event.refusal = "approval-required"
     return
   }
   if (decision === "ask") event.effect = "ask"
-  restrictAutoApproval(event, !snapshot.unrestricted, decision === undefined)
+  const converted = restrictAutoApproval(event, !snapshot.unrestricted, decision === undefined)
+  const cause = approvalCause(snapshot, event.effect, decision, converted)
+  event.approval = {
+    cause,
+    human: cause !== "local",
+    oneTime: cause === "organization-policy",
+    revision: snapshot.revision ?? snapshot.policy.revision,
+    scope: approvalScope(snapshot),
+  }
+  const message = approvalMessage(cause)
+  if (event.effect === "ask" && message) event.message = message
+}
+
+function approvalCause(
+  snapshot: Extract<OrganizationPolicySnapshot, { readonly state: "active" | "disabled" }>,
+  effect: PermissionEvaluation["effect"],
+  decision: "allow" | "deny" | "ask" | undefined,
+  converted: boolean,
+): Permission.ApprovalCause {
+  if (effect !== "ask") return "local"
+  if (decision === "ask") return "organization-policy"
+  if (snapshot.flags.disableAutoApprove || converted) return "organization-manual"
+  return "local"
+}
+
+function approvalMessage(cause: Permission.ApprovalCause) {
+  if (cause === "organization-policy") return oneTimeMessage
+  if (cause === "organization-manual") return manualMessage
+  return undefined
 }
 
 function restrictAutoApproval(event: PermissionEvaluation, prohibited: boolean, absent: boolean) {
-  if (!prohibited || event.effect !== "allow") return
-  if (event.configuredAllowed === true) return
-  if (event.configuredAllowed === false || absent) event.effect = "ask"
+  if (!prohibited || event.effect !== "allow") return false
+  if (event.configuredAllowed === true) return false
+  if (event.configuredAllowed === false || absent) {
+    event.effect = "ask"
+    return true
+  }
+  return false
 }
 
 const policyOs =
@@ -539,6 +583,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           state: policy.managed ? "active" : "disabled",
           organizationID,
           accountVersion,
+          revision: policy.revision,
           policy,
           flags,
           unrestricted: KiloPermissionPolicy.unrestricted(policy) && !flags.disableAutoApprove,
@@ -685,7 +730,12 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       Effect.gen(function* () {
         // Refresh a stale generation before deciding, so a switch that settled without a config event still
         // binds this evaluation to the organization now selected.
+        const prior = current
         yield* load
+        // Revalidation before committing an approval must observe a policy revision published since the prompt
+        // opened, even while the cached snapshot is still within its freshness window.
+        if (event.revalidate && current === prior && (current.state === "active" || current.state === "disabled"))
+          yield* refreshBeforeExpiry(current)
         evaluate(current, event)
       }),
     )

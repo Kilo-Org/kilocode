@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { Skill } from "@opencode/schema/skill"
+import { Permission } from "@opencode/schema/permission" // kilocode_change - permission refusal reason
 import { Location } from "@opencode/schema/location"
 
 export class LocationNotFoundError extends Schema.TaggedError<LocationNotFoundError>()(
@@ -231,6 +232,18 @@ export class PermissionNotFoundError extends Schema.TaggedError<PermissionNotFou
   },
   { httpApiStatus: 404 },
 ) {}
+
+// kilocode_change start - coarse refusal for an invalid, automated, or one-time-violating permission reply
+export class PermissionRefusedError extends Schema.TaggedError<PermissionRefusedError>()(
+  "PermissionRefusedError",
+  {
+    requestID: Schema.String,
+    reason: Permission.RefusalReason,
+    message: Schema.String,
+  },
+  { httpApiStatus: 409 },
+) {}
+// kilocode_change end
 
 export class PermissionSavedNotFoundError extends Schema.TaggedError<PermissionSavedNotFoundError>()(
   "PermissionSavedNotFoundError",

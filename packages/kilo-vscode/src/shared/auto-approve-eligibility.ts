@@ -5,6 +5,7 @@ import { KiloPermission } from "@opencode/schema/kilocode/permission"
 export function canAutoApprove(request: PermissionRequest): boolean {
   return (
     !KiloPermission.requiresPerson(request.metadata) &&
+    request.approval?.capabilities.human !== true &&
     request.action !== "sandbox_escalation" &&
     request.action !== "browser_sensitive" &&
     request.metadata?.["sandboxEscalation"] !== true &&
