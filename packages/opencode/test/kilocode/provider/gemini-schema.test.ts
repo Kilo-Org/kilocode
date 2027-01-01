@@ -63,3 +63,51 @@ describe("gemini schema - typed nodes beside combiners", () => {
     expect(run(models.gateway, structuredClone(arg)).properties.arg).toEqual(arg)
   })
 })
+
+describe("gemini schema - empty enum values", () => {
+  for (const [name, model] of Object.entries(models)) {
+    test(`${name}: widens a string branch that contains an empty enum value`, () => {
+      const out = run(model, {
+        anyOf: [{ type: "number" }, { type: "string", enum: ["", "eq"], description: "operator" }],
+      })
+
+      expect(offenders(out)).toEqual([])
+      const branch = out.properties.arg.anyOf[1]
+      expect(branch.type).toBe("string")
+      expect(branch.enum).toBeUndefined()
+      expect(branch.description).toContain("operator")
+      expect(branch.description).toContain('""')
+      expect(branch.description).toContain('"eq"')
+      expect(JSON.stringify(out)).not.toContain('"enum":[""')
+    })
+
+    test(`${name}: widens an enum whose only value is the empty string`, () => {
+      const out = run(model, { type: "string", enum: [""] })
+
+      expect(offenders(out)).toEqual([])
+      expect(out.properties.arg).toEqual({ type: "string", description: 'Allowed values: "".' })
+    })
+  }
+
+  test("widens enums under schema-map entries named like data keywords", () => {
+    const out = run(models.google, {
+      type: "object",
+      properties: {
+        default: { type: "string", enum: ["", "x"] },
+      },
+      $defs: {
+        const: { type: "string", enum: [""] },
+      },
+    })
+
+    expect(out.properties.arg.properties.default.enum).toBeUndefined()
+    expect(out.properties.arg.properties.default.description).toContain('""')
+    expect(out.properties.arg.$defs.const.enum).toBeUndefined()
+  })
+
+  test("keeps enums that have no empty string", () => {
+    const out = run(models.google, { type: "string", enum: ["eq", "ne"] })
+
+    expect(out.properties.arg).toEqual({ type: "string", enum: ["eq", "ne"] })
+  })
+})
