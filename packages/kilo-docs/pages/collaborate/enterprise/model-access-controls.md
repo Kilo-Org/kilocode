@@ -110,6 +110,7 @@ The **Data collection** card sets the organization data collection policy. Choos
 The **Request routing** card controls where requests are routed and how OpenRouter is used.
 
 - **Inference region** selects where inference requests are routed: **Global**, **United States**, **European Union**, **Australia**, or **Japan**.
+- Requests for a model that is unavailable in the selected inference region fail with an error.
 - **Allow OpenRouter** controls whether requests can be routed through OpenRouter using Kilo credits. Selecting a specific inference region automatically disables **Allow OpenRouter**.
 - To route through OpenRouter with your organization's own OpenRouter key, add that key as a BYOK provider. Requests that use your organization's own provider keys (BYOK) are exempt from these routing rules, including OpenRouter and Vercel AI Gateway keys.
 - Kilo Auto and custom routers send prompt prefixes to a classifier through Kilo's OpenRouter connection, or through the Vercel AI Gateway when an inference region is selected, to select a model. The classifier obeys the **Inference region**, **Allow OpenRouter**, model and provider access, and **Data collection** policies. When those policies block the classifier request, routers skip classification and may use a fallback model. Selecting a specific model instead of a router avoids this classifier request.
@@ -158,10 +159,14 @@ Provider controls also decide how a router is routed:
 
 The model and provider detail dialogs show the list price for each model in the **In** and **Out** columns, per million tokens. No struck-through discount is displayed.
 
+When your organization selects an inference region (**United States**, **European Union**, **Australia**, or **Japan**), the dialogs show regional prices and a legend naming the selected region.
+
 - Transcription models show a per-unit rate, such as per hour (`/hour`) or per second (`/second`), with **Out** shown as a dash.
 - Some models show **Free** instead of a numeric price.
 - Routers and other models with variable pricing show **Varies**.
 - Offerings available only through your own provider key show **Billed by provider**.
+- When a region costs more than the global list price, a **+N%** surcharge label appears next to its region flag. Hovering over or focusing the label shows a tooltip with that region's **In** and **Out** prices.
+- When an offering is unavailable in the selected inference region, **Not available in <Region>** appears in place of its price.
 
 ## Filtering Options
 
