@@ -60,11 +60,21 @@ export const layer = Layer.effect(
                 output: (tool.outputSchema ?? {}) as JsonSchema.JsonSchema,
                 execute: (input, context) =>
                   Effect.gen(function* () {
+                    const origin = yield* mcp.origin(tool.server) // kilocode_change - managed MCP policy provenance
                     yield* permission.assert({
                       action: name(tool.server, tool.name),
                       resources: ["*"],
                       save: ["*"],
-                      metadata: { input: input ?? {} },
+                      metadata: {
+                        input: input ?? {},
+                        origins: [
+                          {
+                            kind: "mcp",
+                            key: name(tool.server, tool.name),
+                            ...(origin.url === undefined ? {} : { url: origin.url }),
+                          },
+                        ], // kilocode_change - trusted provenance
+                      },
                       ...Permission.invocation(context),
                     })
                     const result = yield* mcp

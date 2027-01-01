@@ -132,6 +132,10 @@ export interface PolicyShell {
   readonly commands: readonly string[]
   readonly uncertain: boolean
 }
+/** Private call-site identity. Resource tools supply one server-scoped key per target. */
+export type PolicyTool =
+  | { readonly kind: "mcp"; readonly key: string; readonly url?: string }
+  | { readonly kind: "custom"; readonly key: string; readonly source?: "plugin" | "project" }
 
 const strict = { onExcessProperty: "error" } as const
 const decodePolicy = Schema.decodeUnknownOption(MemberPolicySchema, strict)
@@ -162,33 +166,89 @@ function resource(tool: string, input: string) {
   return url ? `${url.host}${url.pathname}${url.search}` : input
 }
 
-function enforceable(policy: MemberPolicy) {
-  // The wire reader ships ahead of the shell and tool-category evaluator: a valid policy with one of those
-  // sections must not authorize work by treating the section as absent.
-  return (
-    !policy.managed ||
-    !policy.policy.agent_permissions?.layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)
-  )
-}
-
 function toolDecision(
   layer: PolicyLayer,
   tool: string,
   resources: readonly string[],
   match: PolicyMatch,
-  decision: PolicyAction | undefined,
-) {
+): PolicyAction | undefined {
   const value = layer.tools && Object.hasOwn(layer.tools, tool) ? layer.tools[tool] : undefined
-  if (typeof value === "string") return restrict(decision, value)
-  if (typeof value !== "object") return decision
-  if (!resources.length) decision = restrict(decision, value.fallback)
+  if (typeof value === "string") return value
+  if (typeof value !== "object") return undefined
+  if (!resources.length) return value.fallback
+  let decision: PolicyAction | undefined
   for (const path of resources) decision = restrict(decision, evaluate(value.rules, path, match, value.fallback))
   return decision
 }
 
+function endpoint(value?: string) {
+  // URL parsing alone can discard empty credentials, malformed separators or whitespace.
+  if (!value || /[\\\s?#\p{Cc}]|%(?![\da-f]{2})/iu.test(value)) return null
+  const authority = /^https?:\/\/([^/@*]+)(?:\/|$)/i.exec(value)?.at(1)
+  if (!authority || authority.endsWith(":")) return null
+  const parsed = URL.parse(value)
+  if (!parsed || parsed.protocol !== "http:" && parsed.protocol !== "https:") return null
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return null
+  return parsed
+}
+
+// Tool names and URL paths are case-sensitive even on Windows, so they do not use the caller's resource matcher.
+function glob(input: string, pattern: string) {
+  let pos = 0
+  let star = -1
+  let retry = 0
+  for (let i = 0; i < input.length; ) {
+    const token = pattern.charAt(pos)
+    if (token === "*") {
+      star = pos++
+      retry = i
+      continue
+    }
+    const char = input.charAt(i)
+    if (token === "?" || token === char) {
+      pos++
+      i++
+      continue
+    }
+    if (star < 0) return false
+    pos = star + 1
+    i = ++retry
+  }
+  return /^\**$/.test(pattern.slice(pos))
+}
+
+function categoryDecision(layer: PolicyLayer, origin: PolicyTool): PolicyAction | undefined {
+  if (origin.kind === "custom") {
+    const block = layer.custom_tools
+    if (!block) return undefined
+    const rule = block.rules.findLast(
+      (rule) => (!rule.source || rule.source === origin.source) && glob(origin.key, rule.pattern),
+    )
+    return rule?.action ?? block.fallback
+  }
+  const block = layer.mcp_tools
+  if (!block) return undefined
+  const url = endpoint(origin.url)
+  const rule = block.rules.findLast((rule) => {
+    if (!glob(origin.key, rule.pattern)) return false
+    if (!rule.server) return true
+    if (!url) return false
+    const pattern = endpoint(rule.server.url)
+    if (!pattern) return false
+    return url.origin === pattern.origin && glob(url.pathname, pattern.pathname)
+  })
+  return rule?.action ?? block.fallback
+}
+
+
+function enforceable(policy: MemberPolicy) {
+  // Shell rules are enforced in their own change; a valid shell section still fails closed here.
+  return !policy.managed || !policy.policy.agent_permissions?.layers.some((layer) => layer.shell)
+}
+
 export function decide(
   policy: MemberPolicy,
-  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
+  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell; origins?: readonly PolicyTool[] },
   match: PolicyMatch,
 ): PolicyAction | undefined {
   if (!policy.managed) return undefined
@@ -196,7 +256,15 @@ export function decide(
   const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
   let decision: PolicyAction | undefined
   for (const layer of policy.policy.agent_permissions?.layers ?? []) {
-    decision = toolDecision(layer, input.tool, resources, match, decision)
+    // `tools` is exact-key only; MCP and custom origins are never inferred from the tool name.
+    decision = restrict(decision, toolDecision(layer, input.tool, resources, match))
+    for (const origin of input.origins ?? []) {
+      decision = restrict(decision, categoryDecision(layer, origin))
+      // A custom registration can also have a grouped permission (e.g. write -> edit).
+      if (origin.kind === "custom" && origin.key !== input.tool) {
+        decision = restrict(decision, toolDecision(layer, origin.key, resources, match))
+      }
+    }
     if (decision === "deny") return decision
   }
   return decision

@@ -323,6 +323,8 @@ export interface Interface extends State.Transformable<Editor> {
    * window ends. Servers past their window never wait.
    */
   readonly awaitStartup: () => Effect.Effect<void>
+  /** Trusted call-site origin for a server: its normalized name pattern and configured remote URL, if any. */
+  readonly origin: (server: ServerName | string) => Effect.Effect<{ readonly pattern: string; readonly url?: string }, never> // kilocode_change - managed MCP policy provenance
   readonly callTool: (input: {
     readonly server: ServerName | string
     readonly name: string
@@ -1407,6 +1409,16 @@ export const layer = (options?: Options) =>
             ...clients,
           ].toSorted((a, b) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name))
         }),
+        // kilocode_change start - managed MCP policy provenance
+        origin: Effect.fn("MCP.origin")(function* (server) {
+          const name = ServerName.make(server)
+          const pattern = `${name.replace(/[^a-zA-Z0-9_-]/gu, "_")}_*`
+          const entry = entries.get(name)
+          const target = entry && remoteTarget(entry)
+          const url = target?.type === "remote" && typeof target.url === "string" ? target.url : undefined
+          return { pattern, ...(url === undefined ? {} : { url }) }
+        }),
+        // kilocode_change end
         awaitStartup: Effect.fn("MCP.awaitStartup")(function* () {
           const now = yield* Clock.currentTimeMillis
           yield* Effect.all(

@@ -34,11 +34,16 @@ export const Plugin = {
               // Listing every server checks each server name so per-server rules still apply.
               const servers =
                 input.server === undefined ? (yield* mcp.servers()).map((server) => server.name) : [input.server]
+              const origins = yield* Effect.forEach(servers, (server) =>
+                mcp.origin(server).pipe(
+                  Effect.map((origin) => ({ kind: "mcp" as const, key: origin.pattern, ...(origin.url ? { url: origin.url } : {}) })),
+                ),
+              ) // kilocode_change - trusted MCP provenance
               yield* permission.assert({
                 action: "opencode_list_mcp_resources",
                 resources: servers,
                 save: servers,
-                metadata: {},
+                metadata: { origins }, // kilocode_change
                 ...Permission.invocation(context),
               })
               if (input.server === undefined) return { output: yield* mcp.resourceCatalog() }
@@ -61,11 +66,16 @@ export const Plugin = {
           output: Mcp.ResourceContent,
           execute: (input, context) =>
             Effect.gen(function* () {
+              const origin = yield* mcp.origin(input.server) // kilocode_change - trusted MCP provenance
               yield* permission.assert({
                 action: "opencode_read_mcp_resource",
                 resources: [`${input.server}:${input.uri}`],
                 save: [`${input.server}:*`],
-                metadata: { server: input.server, uri: input.uri },
+                metadata: {
+                  server: input.server,
+                  uri: input.uri,
+                  origins: [{ kind: "mcp", key: origin.pattern, ...(origin.url ? { url: origin.url } : {}) }],
+                }, // kilocode_change
                 ...Permission.invocation(context),
               })
               const resource = yield* mcp.readResource(input)

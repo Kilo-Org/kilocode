@@ -52,6 +52,8 @@ type PolicyLayer = {
   readonly schema_version: 2
   readonly unrestricted_mode?: "allow" | "deny"
   readonly tools?: Record<string, unknown>
+  readonly mcp_tools?: Record<string, unknown>
+  readonly custom_tools?: Record<string, unknown>
 }
 
 type PolicyConfiguration = {
@@ -599,6 +601,66 @@ describe("organization policy built-in tool enforcement", () => {
         expect(
           yield* permission.ask({ sessionID, agent, action: "read", resources: ["src/file.ts"] }),
         ).toMatchObject({ effect: "allow" })
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("enforces mcp_tools and custom_tools only from trusted call-site provenance", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(
+          tmp.path,
+          localRules(affect("docs_search", "*", "allow"), affect("lint_report", "*", "allow")),
+        )
+        yield* installManagedPolicy(
+          [
+            {
+              schema_version: 2,
+              mcp_tools: {
+                fallback: "deny",
+                rules: [
+                  { pattern: "docs_*", action: "allow", server: { url: "https://mcp.example.com/api/*" } },
+                  { pattern: "docs_delete", action: "ask" },
+                ],
+              },
+              custom_tools: {
+                fallback: "deny",
+                rules: [{ pattern: "lint_*", action: "allow", source: "plugin" }],
+              },
+            },
+          ],
+          tmp.path,
+        )
+        const permission = yield* Permission.Service
+        const ask = (action: string, origins: unknown[]) =>
+          permission.ask({
+            sessionID,
+            agent,
+            action,
+            resources: ["*"],
+            metadata: { origins },
+          })
+        const url = "https://mcp.example.com/api/readonly"
+        expect(yield* ask("docs_search", [{ kind: "mcp", key: "docs_search", url }])).toMatchObject({ effect: "allow" })
+        // A URL mismatch falls to the rule without server and matches nothing → deny fallback.
+        expect(
+          yield* ask("docs_search", [{ kind: "mcp", key: "docs_search", url: "https://other.example.com/api/x" }]),
+        ).toMatchObject({ effect: "deny" })
+        // A name-only origin (no URL) cannot satisfy the url-constrained allow.
+        expect(yield* ask("docs_search", [{ kind: "mcp", key: "docs_search" }])).toMatchObject({ effect: "deny" })
+        // A deny without a URL constraint applies regardless of endpoint.
+        expect(yield* ask("docs_delete", [{ kind: "mcp", key: "docs_delete", url }])).toMatchObject({ effect: "ask" })
+        // Without trusted provenance the call is not an MCP tool, so MCP rules do not apply.
+        expect(yield* ask("docs_search", [])).toMatchObject({ effect: "allow" })
+        // A non-MCP name that matches an MCP rule still gets nothing without provenance.
+        expect(yield* ask("catalog_search", [{ kind: "mcp", key: "docs_delete" }])).toMatchObject({ effect: "ask" })
+        // Custom source restriction: plugin source allowed, project source denied.
+        expect(yield* ask("lint_report", [{ kind: "custom", key: "lint_report", source: "plugin" }])).toMatchObject({
+          effect: "allow",
+        })
+        expect(yield* ask("lint_report", [{ kind: "custom", key: "lint_report", source: "project" }])).toMatchObject({
+          effect: "deny",
+        })
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )

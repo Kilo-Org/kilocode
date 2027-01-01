@@ -76,3 +76,71 @@ it.live("marks the tools of an MCP server named opencode as MCP", () =>
     expect(entry.options).toMatchObject({ namespace: "opencode", mcp: true })
   }),
 )
+
+const recorded: Permission.AssertInput[] = []
+let deny = false
+const recordingIt = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Tool.node, McpTool.node, Mcp.node, Bus.node]), [
+    Config.node.replace(Config.testLayer()),
+    Location.node.replace(tempLocationLayer),
+    Environment.node.replace(hostEnvironmentLayer),
+    Integration.node.replace(
+      Layer.mock(Integration.Service, {
+        revision: () => 0,
+        connection: { active: unused, resolve: unused, key: unused, external: unused, activate: unused, remove: unused, status: unused },
+        oauth: { connect: unused, status: unused, complete: unused, cancel: unused },
+        command: { connect: unused, status: unused, cancel: unused },
+      }),
+    ),
+    Credential.node.replace(Layer.mock(Credential.Service, {})),
+    Permission.node.replace(
+      Layer.mock(Permission.Service, {
+        assert: (input: Permission.AssertInput) => {
+          recorded.push(input)
+          return deny ? Effect.fail(new Permission.BlockedError({ rules: [], permission: input.action, resources: input.resources })) : Effect.void
+        },
+      }),
+    ),
+    Image.node.replace(imagePassthrough),
+  ]),
+)
+
+recordingIt.live("carries trusted MCP provenance and never calls the server when denied", () =>
+  Effect.gen(function* () {
+    recorded.length = 0
+    deny = true
+    const server = new McpServer({ name: "docs", version: "1.0.0" })
+    let calls = 0
+    server.registerTool("get", { description: "get" }, () => {
+      calls++
+      return { content: [{ type: "text", text: "ok" }] }
+    })
+    const [client, transport] = InMemoryTransport.createLinkedPair()
+    yield* Effect.acquireRelease(
+      Effect.promise(() => server.connect(transport)),
+      () => Effect.promise(() => server.close()),
+    )
+    const mcp = yield* Mcp.Service
+    const registry = yield* Tool.Service
+    const registration = yield* McpTool.Service
+    yield* mcp.attach("docs", client)
+    yield* registration.flush
+    const entry = (yield* registry.list()).find((tool) => tool.id === "docs_get")
+    expect(entry).toBeDefined()
+    const context = {
+      sessionID: "ses_provenance" as never,
+      agent: "build" as never,
+      messageID: "msg_provenance" as never,
+      toolCallID: "call_1",
+      codemode: false,
+      cancel: undefined,
+      abort: undefined,
+      progress: () => Effect.void,
+      tool: { call: () => Effect.die(new Error("unexpected tool.call")) },
+    } as never
+    yield* entry!.execute({}, context).pipe(Effect.exit)
+    expect(recorded.length).toBeGreaterThan(0)
+    expect(recorded[0]?.metadata?.origins).toEqual([{ kind: "mcp", key: "docs_get" }])
+    expect(calls).toBe(0)
+  }),
+)

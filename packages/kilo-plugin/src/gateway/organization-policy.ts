@@ -163,13 +163,14 @@ export function shellKind(event: Pick<PermissionEvaluation, "metadata">): KiloPe
  * seam. `ask` has no statement form, so only denies project here; the permission hook below applies the full
  * allow/ask/deny decision through `KiloPermissionPolicy.decide`. A cloud `bash`/`task` deny projects onto both
  * the v2 action (`shell`/`subagent`) and the cloud name, so no consumer spelling slips past it. A layer with a
- * valid section `decide` does not enforce yet (`shell`, `mcp_tools`, `custom_tools`) projects a wildcard deny,
- * so this seam stays as restrictive as the evaluator.
+ * valid section `decide` does not enforce yet (`shell`) projects a wildcard deny, so this seam stays as
+ * restrictive as the evaluator. `mcp_tools` and `custom_tools` are enforced by `decide` from trusted call-site
+ * provenance and are not projected here.
  */
 export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPolicy.Info[] {
   if (!policy.managed) return []
   const layers = policy.policy.agent_permissions?.layers ?? []
-  if (layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)) {
+  if (layers.some((layer) => layer.shell)) {
     return [{ action: "tool.use", resource: "*", effect: "deny" }]
   }
   const deny = (tool: string, resource: string): ConfigPolicy.Info => ({
@@ -194,6 +195,25 @@ const deniedMessage = "Blocked by your organization's policy"
 const unavailableMessage = "Your organization's policy could not be verified, so this action is blocked."
 
 /** Apply one settled snapshot to a permission evaluation. Only ever restricts: a policy `allow` never widens a deny decided elsewhere. */
+/** Trusted call-site provenance Core places on a permission request, never from model input. */
+const originsOf = (event: Pick<PermissionEvaluation, "metadata">): KiloPermissionPolicy.PolicyTool[] => {
+  const raw = event.metadata?.origins
+  if (!Array.isArray(raw)) return []
+  const origins: KiloPermissionPolicy.PolicyTool[] = []
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue
+    const origin = item as Record<string, unknown>
+    if (typeof origin.key !== "string") continue
+    if (origin.kind === "mcp") {
+      origins.push({ kind: "mcp", key: origin.key, ...(typeof origin.url === "string" ? { url: origin.url } : {}) })
+    } else if (origin.kind === "custom") {
+      if (origin.source !== "plugin" && origin.source !== "project") continue
+      origins.push({ kind: "custom", key: origin.key, source: origin.source })
+    }
+  }
+  return origins
+}
+
 export function evaluate(snapshot: OrganizationPolicySnapshot, event: PermissionEvaluation, now = Date.now()) {
   if (snapshot.state === "personal") return
   if (snapshot.state === "unavailable" || (snapshot.expiresAt !== undefined && now >= snapshot.expiresAt)) {
@@ -212,6 +232,7 @@ export function evaluate(snapshot: OrganizationPolicySnapshot, event: Permission
       ...(tool === "bash"
         ? { shell: { kind: shellKind(event), commands: event.resources, uncertain: event.resources.length === 0 } }
         : {}),
+      origins: originsOf(event),
     },
     Wildcard.match,
   )
