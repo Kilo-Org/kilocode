@@ -771,6 +771,35 @@ describe("session compaction cap", () => {
   }
 
   it.live(
+    "does not replay a stale user prompt after failed auto-compaction",
+    () =>
+      provideTmpdirServer(
+        Effect.fnUntraced(function* ({ llm }) {
+          const prompt = yield* SessionPrompt.Service
+          const sessions = yield* Session.Service
+          const chat = yield* sessions.create({ title: "Compaction recovery" })
+          const send = (text: string) =>
+            prompt.prompt({ sessionID: chat.id, agent: "code", model: ref, parts: [{ type: "text", text }] })
+
+          yield* llm.push(reply().text("done").stop().usage({ input: 95_000, output: 20 }))
+          yield* send("original prompt")
+          yield* llm.push(reply().tool("bash", {}))
+          yield* send("stale prompt")
+          yield* llm.text("recovered summary")
+          yield* llm.text("current reply")
+          yield* send("current prompt")
+
+          const requests = yield* llm.inputs
+          expect(JSON.stringify(requests.at(-2))).toContain("stale prompt")
+          expect(JSON.stringify(requests.at(-1))).toContain("current prompt")
+          expect(JSON.stringify(requests.at(-1))).not.toContain("stale prompt")
+        }),
+        { git: true, config: providerCfg },
+      ),
+    30_000,
+  )
+
+  it.live(
     "closes the turn with reason=error after MAX_COMPACTION_ATTEMPTS compactions",
     () =>
       provideTmpdirServer(

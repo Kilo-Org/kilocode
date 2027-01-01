@@ -384,6 +384,12 @@ const layer = Layer.effect(
       }
       const userMessage = parent.info
       const compactionPart = parent.parts.find((part): part is SessionV1.CompactionPart => part.type === "compaction")
+      // kilocode_change start - discard failed automatic requests without removing their diagnostics
+      const discard = () =>
+        input.auto && compactionPart
+          ? session.removePart({ sessionID: input.sessionID, messageID: input.parentID, partID: compactionPart.id })
+          : Effect.void
+      // kilocode_change end
 
       let messages = input.messages
       let replay:
@@ -564,6 +570,7 @@ const layer = Layer.effect(
         processor.message.time.completed = Date.now() // kilocode_change
         yield* session.updateMessage(processor.message)
         // kilocode_change start - publish the terminal failure after all compaction recovery paths
+        yield* discard()
         yield* Effect.logError("compaction failed", { "session.id": input.sessionID, error: processor.message.error })
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: processor.message.error })
         // kilocode_change end
@@ -715,6 +722,11 @@ const layer = Layer.effect(
 
       // kilocode_change start - compaction already invalidates cache, so collapse stale tool outputs too
       if (processor.message.error) {
+        if (!processor.message.finish) {
+          processor.message.finish = "error"
+          yield* session.updateMessage(processor.message)
+        }
+        yield* discard()
         // Empty or truncated summaries need a visible retryable failure:
         // a retryable failure with no rendered part is dropped by clients, so
         // surface it as a real text part before stopping. Other provider
