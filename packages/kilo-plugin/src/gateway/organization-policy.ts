@@ -240,15 +240,15 @@ function attempt<A>(run: (signal: AbortSignal) => Promise<A>) {
   )
 }
 
-const TRANSIENT_MINT: Readonly<Record<string, true>> = {
+const TRANSIENT_ACCOUNT: Readonly<Record<string, true>> = {
   rate_limited: true,
   account_busy: true,
 }
 
-function isTransientMint(error: unknown): boolean {
+function isTransientAccountError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
   if ("transient" in error && error.transient === true) return true
-  return "reason" in error && typeof error.reason === "string" && TRANSIENT_MINT[error.reason] === true
+  return "reason" in error && typeof error.reason === "string" && TRANSIENT_ACCOUNT[error.reason] === true
 }
 
 /**
@@ -478,7 +478,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           account.policyToken!(signal, fresh ? { fresh: true } : undefined),
         )
         if (gen !== generation) return { kind: "stale" as const }
-        if (!minted.ok) return { kind: "fail" as const, reason: "mint_failed", transient: isTransientMint(minted.error) }
+        if (!minted.ok) return { kind: "fail" as const, reason: "mint_failed", transient: isTransientAccountError(minted.error) }
         const token = minted.value
         if (token.organization !== organizationID || token.accountVersion !== accountVersion)
           return { kind: "fail" as const, reason: "mint_failed", transient: false }
@@ -507,11 +507,17 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         const found = yield* attempt((signal) => account.organizations!(true, signal))
         if (gen !== generation) return { kind: "stale" as const }
         if (!found.ok)
-          return { kind: "fail" as const, detail: "org_read_failed", reason: "unavailable" as const }
+          return {
+            kind: "fail" as const,
+            detail: "org_read_failed",
+            reason: "unavailable" as const,
+            transient: isTransientAccountError(found.error),
+          }
         const member = verifyOrganizationMember(found.value, organizationID, accountVersion)
-        if (!member.ok) return { kind: "fail" as const, detail: member.detail, reason: member.reason }
+        if (!member.ok)
+          return { kind: "fail" as const, detail: member.detail, reason: member.reason, transient: false }
         if (!(yield* stillLive(organizationID, accountVersion)))
-          return { kind: "fail" as const, detail: "still_live_failed", reason: "unavailable" as const }
+          return { kind: "fail" as const, detail: "still_live_failed", reason: "unavailable" as const, transient: false }
         return { kind: "ok" as const, enrolled: member.enrolled, expiresAt: member.expiresAt }
       })
 
@@ -603,7 +609,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           })
         const member = yield* readMember(gen, organizationID, accountVersion)
         if (member.kind === "stale") return { snapshot: blocked, transient: false } satisfies FetchOutcome
-        if (member.kind === "fail") return yield* fail(member.detail, false, member.reason)
+        if (member.kind === "fail") return yield* fail(member.detail, member.transient, member.reason)
         if (member.kind === "ok" && !member.enrolled) {
           if (member.expiresAt !== undefined && Date.now() >= member.expiresAt)
             return yield* fail("context_expired", false, "unavailable")

@@ -10,7 +10,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { KiloOrganizationPolicyRpc } from "@opencode/schema/kilocode/organization-policy"
 import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
-import { Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
+import { Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -2273,12 +2273,112 @@ describe("organization permission policy", () => {
       expect(telemetryAllowed(disabled, 2_000)).toBeTrue()
       expect(visibilityFor(disabled, orgA, 2_000)).toEqual({ status: "visible", expiresAt: 301_000 })
       expect(visibilityFor(disabled, orgB, 2_000)).toEqual({ status: "unavailable" })
+      expect(telemetryAllowed(disabled, 301_000)).toBeFalse()
+      expect(telemetryAllowed(disabled, 301_000, orgA)).toBeFalse()
+      expect(telemetryAllowed(disabled, 300_999)).toBeTrue()
+      expect(visibilityFor(disabled, orgA, 301_000)).toEqual({ status: "unavailable" })
+      expect(publicPolicyState(disabled, 301_000)).toEqual({
+        status: "unavailable",
+        organizationID: orgA,
+        reason: "unavailable",
+      })
       const personal: OrganizationPolicySnapshot = { state: "personal" }
       expect(publicPolicyState(personal)).toEqual({ status: "personal" })
       expect(telemetryAllowed(personal)).toBeTrue()
       expect(visibilityFor(personal, null)).toEqual({ status: "visible" })
       expect(visibilityFor(personal, orgA)).toEqual({ status: "unavailable" })
     }),
+  )
+
+  it.live("keeps a valid policy and rearms retry when a pre-expiry renewal member read fails transiently", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        using timers = captureRenewalTimers()
+        const directory = `/tmp/kilo-org-policy-member-renewal-${crypto.randomUUID()}`
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: () => Response.json(policyDocument(orgA), { headers: { etag: '"policy-member-renewal"' } }),
+        })
+        let memberState: "ok" | "transient" | "lost" = "ok"
+        let reloads = 0
+        const transientHit = Promise.withResolvers<void>()
+        const member = (lost: boolean) => ({
+          accountVersion: "v-org",
+          profile: { email: "fixture@example.invalid", name: "Fixture", accountVersion: "v-org" },
+          organizations: lost
+            ? [{ id: orgB, name: "Beta", role: "member" }]
+            : [{ id: orgA, name: "Acme", role: "admin", managed: true }],
+          selectedOrganizationId: orgA,
+          hasPersonalAccount: true,
+          lockedOrganizationId: null,
+          context: {
+            state: { status: "available", lockedOrganizationId: null, hasPersonalAccount: true },
+            profile: {
+              organizations: lost
+                ? [{ id: orgB, name: "Beta", role: "member" }]
+                : [{ id: orgA, name: "Acme", role: "admin" }],
+            },
+            expiresAt: Date.now() + 30_000,
+          },
+        })
+        try {
+          const ctx = {
+            location: { directory },
+            provider: { transform: () => Effect.void, reload: () => Effect.sync(() => reloads++) },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 600_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+            organizations: async () => {
+              if (memberState === "transient") {
+                transientHit.resolve()
+                throw Object.assign(new Error("rate limited"), { reason: "rate_limited", transient: true })
+              }
+              return member(memberState === "lost") as never
+            },
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(timers.pending.length).toBe(1)
+          const baseline = reloads
+
+          // A transient member read before expiry preserves the still-valid snapshot and rearms retry.
+          memberState = "transient"
+          timers.fireNext()
+          yield* Effect.promise(() => transientHit.promise)
+          for (let attempt = 0; attempt < 100 && timers.pending.length !== 1; attempt++)
+            yield* Effect.sleep(5)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(reloads).toBe(baseline)
+          expect(timers.pending.length).toBe(1)
+
+          // A definitive member loss on the rearmed retry fails closed immediately.
+          memberState = "lost"
+          const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsub = subscribeOrganizationPolicy(directory, (snapshot) => denied.resolve(snapshot))
+          timers.fireNext()
+          const blocked = yield* Effect.promise(() => denied.promise)
+          unsub()
+          expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
   )
 
   it.live("binds selected organization reloads and renewals to the verified member snapshot", () =>
@@ -2626,6 +2726,7 @@ describe("organization permission policy", () => {
             values.delete(key)
           }),
       }
+      const deletionQueue = yield* Queue.unbounded<{ type: string; data: { sessionID: string } }>()
       const ctx = {
         session: {
           get: (input: { sessionID: string }) => Effect.sync(() => sessions.get(String(input.sessionID))),
@@ -2636,10 +2737,18 @@ describe("organization permission policy", () => {
           },
         },
         storage,
-        event: { subscribe: () => Stream.never },
+        event: {
+          subscribe: (options: { types: readonly string[] }) =>
+            options.types.includes("session.deleted") ? Stream.fromQueue(deletionQueue) : Stream.never,
+        },
       }
       let selected: string | null = null
-      const scope = yield* sessionScope(ctx as never, Effect.sync(() => selected))
+      let hang = false
+      const organization = Effect.gen(function* () {
+        if (hang) return yield* Effect.never
+        return selected
+      })
+      const scope = yield* sessionScope(ctx as never, organization)
       const unregister = registerSessionOrganization(directory, scope.organization)
       try {
         const prompt = (sessionID: string, organizationID: string | null) => {
@@ -2663,6 +2772,26 @@ describe("organization permission policy", () => {
         yield* hooks.fork!({ sessionID: "ses_fork" } as never)
         expect(yield* readSessionOrganization(directory, "ses_fork")).toBe(orgA)
         expect(yield* readSessionOrganization(directory, "ses_unknown")).toBeUndefined()
+        // Deleting a fork leaves the source family's scope; deleting the root clears it.
+        yield* prompt("ses_delete_root", orgA)
+        sessions.set("ses_delete_fork", { id: "ses_delete_fork", fork: { sessionID: "ses_delete_root" } })
+        selected = orgA
+        yield* hooks.fork!({ sessionID: "ses_delete_fork" } as never)
+        yield* Queue.offer(deletionQueue, { type: "session.deleted", data: { sessionID: "ses_delete_fork" } })
+        yield* Effect.sleep(20)
+        expect(yield* readSessionOrganization(directory, "ses_delete_root")).toBe(orgA)
+        expect(yield* readSessionOrganization(directory, "ses_delete_fork")).toBe(orgA)
+        yield* Queue.offer(deletionQueue, { type: "session.deleted", data: { sessionID: "ses_delete_root" } })
+        for (let attempt = 0; attempt < 100 && values.has("scope/ses_delete_root"); attempt++) yield* Effect.sleep(5)
+        expect(yield* readSessionOrganization(directory, "ses_delete_root")).toBeUndefined()
+        expect(values.has("scope/ses_delete_root")).toBeFalse()
+        // A prompt whose organization read times out marks the scope uncertain and unresolved.
+        hang = true
+        yield* hooks.prompt!({ sessionID: "ses_timeout" } as never)
+        expect(values.get("scope/ses_timeout")).toBe("uncertain")
+        expect(values.get("unresolved/ses_timeout")).toBe(true)
+        expect(yield* readSessionOrganization(directory, "ses_timeout")).toBeUndefined()
+        hang = false
       } finally {
         unregister()
       }

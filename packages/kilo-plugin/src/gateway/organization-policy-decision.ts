@@ -74,9 +74,10 @@ export function telemetryAllowed(
 ): boolean {
   if (organization === null) return true
   if (organization === undefined) {
-    if (snapshot.state === "personal" || snapshot.state === "disabled") return true
+    if (snapshot.state === "personal") return true
     if (snapshot.state === "unavailable") return false
     if (snapshot.expiresAt !== undefined && now >= snapshot.expiresAt) return false
+    if (snapshot.state === "disabled") return true
     return !snapshot.flags.disableTelemetry
   }
   if (snapshot.state === "personal" || snapshot.state === "unavailable") return false
