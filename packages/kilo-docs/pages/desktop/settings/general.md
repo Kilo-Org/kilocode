@@ -1,6 +1,6 @@
 ---
 title: "General settings"
-description: "Manage the app version, your accounts, appearance, notifications, conda environments, notebooks, privacy, and keyboard shortcuts in Kilo Desktop."
+description: "Manage the app version, your accounts, appearance, notifications, conda environments, notebooks, cleanup, privacy, and keyboard shortcuts in Kilo Desktop."
 ---
 
 # General settings
@@ -9,7 +9,7 @@ Open Settings with the {% svgIcon src="/docs/img/desktop/settings.svg" /%} gear 
 
 Sections are listed on the left, with the AI settings grouped under **AI**. Type in **Search settings** (or press `/` or ⌘F / Ctrl+F) to find a section or an individual setting, such as **Theme** or a keyboard shortcut, and choose a result to jump straight to it. The header shows the section you're in, for example **Appearance**.
 
-The **General** settings cover the app version and logs, your accounts, appearance, notifications, conda environments, notebooks, privacy, and keyboard shortcuts.
+The **General** settings cover the app version and logs, your accounts, appearance, notifications, conda environments, notebooks, cleanup, privacy, and keyboard shortcuts.
 
 ## About
 
@@ -85,6 +85,26 @@ The **Notebooks** section has two settings:
 - **Trust new notebooks** — skip the dependency approval prompt for new notebooks.
 
 See [Notebooks](/docs/desktop/features/notebooks) for working with notebooks in a chat. Requires a Kilo account; if you're signed out, the section shows a **Sign in to Kilo** prompt, the same as Conda Environments.
+
+## Cleanup
+
+The **Cleanup** section sets automatic cleanup rules for sessions and worktrees. Every rule is off by default. Edits are staged behind a shared **Discard** and **Apply** bar; selecting **Apply** immediately runs cleanup on matching sessions and worktrees. When a rule would delete items, a deletion preview prompts you to confirm before they are permanently deleted. Worktrees with uncommitted changes are skipped, and deleting a worktree never removes branches or session history.
+
+### Sessions
+
+- **Inactive sessions** — choose **Off** (the default), **Archive**, or **Delete**.
+- **Archive after** / **Delete after** — the number of inactive days before a session is archived or deleted. Defaults to **7** days and accepts **1–365** days.
+- **Keep sessions with an open pull request** — keep sessions whose pull request is still open and skip them during cleanup.
+- **When pull request is merged** and **When pull request is closed** — each rule chooses **Off** (the default), **Archive**, or **Delete** for sessions whose pull request was merged or closed.
+
+### Worktrees
+
+All worktree rules default to **Off**:
+
+- **Delete merged worktrees** — delete worktrees whose pull request has been merged.
+- **Delete worktrees for deleted sessions** — delete worktrees whose session was deleted.
+- **Delete worktrees for archived sessions** — delete worktrees for archived sessions. **Delete after** defaults to **7** days and accepts **0–365** days; **0** deletes immediately.
+- **Delete inactive worktrees** — delete inactive worktrees. **Delete after** defaults to **7** days and accepts **1–365** days, and worktrees with open pull requests are skipped.
 
 ## Privacy
 
