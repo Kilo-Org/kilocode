@@ -461,6 +461,9 @@ export const ProvidersLoginCommand = effectCmd({
     // kilocode_change start
     // Kilo sign-in is the managed account protocol only; never run a legacy provider OAuth flow for it.
     if (provider === "kilo") return yield* fail("Kilo sign-in uses the managed account. Run `kilo account login`.")
+    if (provider === "neurorouters") {
+      yield* Prompt.log.info("You can create an API key at https://neurorouters.com/billing?activeTab=api_keys")
+    }
     // kilocode_change end
     const plugin = hooks.findLast((x) => x.auth?.provider === provider)
     if (plugin && plugin.auth) {
