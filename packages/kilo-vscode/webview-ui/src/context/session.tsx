@@ -25,6 +25,7 @@ import { useProvider } from "./provider"
 import { useConfig } from "./config"
 import { useLanguage } from "./language"
 import { createCostAlertHandler } from "./cost-alert"
+import { createQuestionDraft, createQuestionDrafts } from "./question-drafts"
 import { createMcpAuth } from "./mcp-auth"
 import { showToast } from "@kilocode/kilo-ui/toast"
 import { touch } from "@kilocode/kilo-ui/tool-motion"
@@ -401,6 +402,12 @@ export const SessionProvider: ParentComponent = (props) => {
     return !!route && route === alert.route && alert.sessionID === currentSessionID()
   })
   const questions = createMemo(() => [...pendingQuestions(), ...cah.questions()])
+  const drafts = createQuestionDrafts()
+  createEffect(() => drafts.prune(questions()))
+  const questionDraft = (request: QuestionRequest) =>
+    questions().some((q) => q.id === request.id && q.sessionID === request.sessionID)
+      ? drafts.get(request)
+      : createQuestionDraft(request)
   let modelUsageQueued = false
 
   function refreshModelUsage() {
@@ -2988,6 +2995,7 @@ export const SessionProvider: ParentComponent = (props) => {
     permissions,
     respondingPermissions,
     questions,
+    questionDraft,
     questionErrors,
     suggestions,
     suggestionErrors,

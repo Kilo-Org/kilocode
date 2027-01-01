@@ -6,7 +6,6 @@
 
 import { For, Show, createMemo, createEffect } from "solid-js"
 import type { Component } from "solid-js"
-import { createStore } from "solid-js/store"
 import { Button } from "@kilocode/kilo-ui/button"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { useSession } from "../../context/session"
@@ -22,36 +21,31 @@ import {
 import { isEnterKeyCommitNotIme } from "../../utils/ime-enter"
 import { isTextControl } from "../../utils/focus"
 
-export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => {
+export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => (
+  <Show when={props.request.id} keyed>
+    <QuestionDockContent request={props.request} />
+  </Show>
+)
+
+const QuestionDockContent: Component<{ request: QuestionRequest }> = (props) => {
   const session = useSession()
   const language = useLanguage()
 
   const questions = createMemo(() => props.request.questions)
   const single = createMemo(() => questions().length === 1 && questions()[0]?.multiple !== true)
 
-  const [store, setStore] = createStore({
-    tab: 0,
-    answers: questions().map((q) => {
-      const option = !q.multiple && q.options.find((opt) => opt.label === q.default)
-      return option ? [option.label] : []
-    }),
-    custom: [] as string[],
-    kinds: [] as Record<string, "option" | "custom">[],
-    editing: false,
-    sending: false,
-    collapsed: false,
-  })
+  const draft = session.questionDraft(props.request)
+  const [store, setStore] = draft.state
 
   let root!: HTMLDivElement
-  let prevAgent: string | undefined
 
   // Reset sending state and roll back the optimistic agent change on error
   createEffect(() => {
     if (session.questionErrors().has(props.request.id)) {
       setStore("sending", false)
-      if (prevAgent !== undefined) {
-        session.selectAgent(prevAgent)
-        prevAgent = undefined
+      if (draft.prevAgent !== undefined) {
+        session.selectAgent(draft.prevAgent)
+        draft.prevAgent = undefined
       }
     }
   })
@@ -105,15 +99,14 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
     // the sending state so a held card stays usable instead of staying latched.
     if (!session.replyToQuestion(props.request.id, answers)) setStore("sending", false)
     focusPrompt()
-    // prevAgent is intentionally left set until either questionError (rollback)
-    // or the question is dismissed (success — the question unmounts, so no cleanup needed)
+    // Keep the previous agent until questionError (rollback) or the pending request is resolved.
   }
 
   const reject = () => {
     if (store.sending) return
-    if (prevAgent !== undefined) {
-      session.selectAgent(prevAgent)
-      prevAgent = undefined
+    if (draft.prevAgent !== undefined) {
+      session.selectAgent(draft.prevAgent)
+      draft.prevAgent = undefined
     }
     setStore("sending", true)
     if (!session.rejectQuestion(props.request.id)) setStore("sending", false)
@@ -136,9 +129,9 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
 
   const syncAgent = (answers: string[][], kinds: Record<string, "option" | "custom">[] = store.kinds) => {
     const mode = resolveSelectedQuestionMode(questions(), answers, kinds)
-    const next = resolveOptimisticQuestionAgent(prevAgent, session.selectedAgent(), mode)
+    const next = resolveOptimisticQuestionAgent(draft.prevAgent, session.selectedAgent(), mode)
 
-    prevAgent = next.base
+    draft.prevAgent = next.base
     if (!next.agent) return
     if (next.agent === session.selectedAgent()) return
     session.selectAgent(next.agent)

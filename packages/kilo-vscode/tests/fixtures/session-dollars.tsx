@@ -29,6 +29,7 @@ const { TranscriptSearchProvider } = await import("../../webview-ui/src/context/
 const { TaskHeader } = await import("../../webview-ui/src/components/chat/TaskHeader")
 const { TaskUsage } = await import("../../webview-ui/src/components/chat/TaskUsage")
 const { QuestionDock } = await import("../../webview-ui/src/components/chat/QuestionDock")
+const { createQuestionDraft } = await import("../../webview-ui/src/context/question-drafts")
 
 const [session, select] = createSignal<string | undefined>("ses-a")
 const [cloud, setCloud] = createSignal<string | null>(null)
@@ -106,6 +107,7 @@ function Fixture() {
       sessions: {},
       label: () => "This session",
     }),
+    questionDraft: createQuestionDraft,
     questionErrors: () => new Set<string>(),
     selectedAgent: () => "code",
   }
