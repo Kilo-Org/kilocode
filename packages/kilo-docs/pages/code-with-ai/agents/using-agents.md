@@ -48,7 +48,7 @@ There are several ways to switch agents:
 | Aspect | Details |
 |---|---|
 | **Description** | A skilled software engineer with expertise in programming languages, design patterns, and best practices |
-| **Tool Access** | Full access to all tools: `read`, `edit`, `glob`, `grep`, `bash`, `task`, `webfetch`, plus tools from MCP servers |
+| **Tool Access** | Full access to all tools: `read`, `edit`, `write`, `glob`, `grep`, `bash`, `task`, `webfetch`, `websearch`, `semantic_search`, `todowrite`, `skill`, `question`, `board_read`, `board_post`, plus tools from MCP servers |
 | **Ideal For** | Writing code, implementing features, debugging, and general development |
 | **Special Features** | No tool restrictions — full flexibility for all coding tasks |
 
@@ -57,7 +57,7 @@ There are several ways to switch agents:
 | Aspect | Details |
 |---|---|
 | **Description** | A knowledgeable technical assistant focused on answering questions without changing your codebase |
-| **Tool Access** | Read-only tools (`read`, `glob`, `grep`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked. |
+| **Tool Access** | Read-only tools (`read`, `glob`, `grep`, `semantic_search`), web tools (`webfetch`, `websearch`), workflow tools (`skill`, `question`), board tools (`board_read`, `board_post`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked. |
 | **Ideal For** | Code explanation, concept exploration, technical learning, and project investigation |
 | **Special Features** | Can run read-only commands and inspect your project without modifying it. MCP tools require approval for each call. |
 
@@ -104,7 +104,7 @@ The VSCode extension and CLI do not include a built-in Review agent. Both provid
 | Aspect | Details |
 |---|---|
 | **Description** | A skilled software engineer with expertise in programming languages, design patterns, and best practices |
-| **Tool Access** | Full access to all tools: `read`, `edit`, `glob`, `grep`, `bash`, `task`, `webfetch`, plus tools from MCP servers |
+| **Tool Access** | Full access to all tools: `read`, `edit`, `write`, `glob`, `grep`, `bash`, `task`, `webfetch`, `websearch`, `semantic_search`, `todowrite`, `skill`, `question`, `board_read`, `board_post`, plus tools from MCP servers |
 | **Ideal For** | Writing code, implementing features, debugging, and general development |
 | **Special Features** | No tool restrictions — full flexibility for all coding tasks |
 
@@ -113,7 +113,7 @@ The VSCode extension and CLI do not include a built-in Review agent. Both provid
 | Aspect | Details |
 |---|---|
 | **Description** | A knowledgeable technical assistant focused on answering questions without changing your codebase |
-| **Tool Access** | Read-only tools (`read`, `glob`, `grep`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked. |
+| **Tool Access** | Read-only tools (`read`, `glob`, `grep`, `semantic_search`), web tools (`webfetch`, `websearch`), workflow tools (`skill`, `question`), board tools (`board_read`, `board_post`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked. |
 | **Ideal For** | Code explanation, concept exploration, technical learning, and project investigation |
 | **Special Features** | Can run read-only commands and inspect your project without modifying it. MCP tools require approval for each call. |
 
