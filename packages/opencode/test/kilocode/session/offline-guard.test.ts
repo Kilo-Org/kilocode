@@ -156,14 +156,42 @@ describe("kilocode.session.probeProvider", () => {
     expect(asked).toBe(0)
   })
 
-  test("a dead endpoint falls back to the public probe", async () => {
+  test("a dead local endpoint does not fall back to the public probe", async () => {
     const dead = Bun.serve({ port: 0, fetch: () => new Response("ok") })
     const deadURL = `http://localhost:${dead.port}`
     dead.stop(true)
     expect(await SessionNetwork.probeProvider(deadURL, () => Promise.resolve(false))).toBe(false)
-    expect(await SessionNetwork.probeProvider(deadURL, () => Promise.resolve(true))).toBe(true)
+    expect(await SessionNetwork.probeProvider(deadURL, () => Promise.resolve(true))).toBe(false)
     expect(await SessionNetwork.probeProvider(undefined, () => Promise.resolve(true))).toBe(true)
   })
+
+  test("a dead public endpoint falls back to the public probe", async () => {
+    const deadURL = "http://192.0.2.1:1"
+    expect(await SessionNetwork.probeProvider(deadURL, () => Promise.resolve(false))).toBe(false)
+    expect(await SessionNetwork.probeProvider(deadURL, () => Promise.resolve(true))).toBe(true)
+  }, 20_000)
+
+  test("a dead local or private endpoint does not invoke the public fallback probe", async () => {
+    const dead = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") })
+    const port = dead.port
+    dead.stop(true)
+
+    for (const base of [
+      `http://127.0.0.1:${port}`,
+      `http://localhost:${port}`,
+      `http://192.168.1.10:${port}`,
+      `http://10.0.0.5:${port}`,
+    ]) {
+      let asked = 0
+      expect(
+        await SessionNetwork.probeProvider(base, () => {
+          asked++
+          return Promise.resolve(true)
+        }),
+      ).toBe(false)
+      expect(asked).toBe(0)
+    }
+  }, 30_000)
 
   test("a busy endpoint that never answers HTTP still passes", async () => {
     const busy = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) })

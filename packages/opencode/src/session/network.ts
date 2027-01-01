@@ -245,6 +245,58 @@ export namespace SessionNetwork {
     ).catch(() => false)
   }
 
+  function host(url: string) {
+    const target = URL.parse(url)
+    if (!target) return
+    return target.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase()
+  }
+
+  function ipv4(name: string) {
+    const parts = name.split(".")
+    if (parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part))) return
+    const octet = parts.map(Number)
+    if (octet.some((part) => part > 255)) return
+    return octet
+  }
+
+  function mapped(name: string) {
+    if (!name.startsWith("::ffff:")) return
+    const rest = name.slice("::ffff:".length)
+    if (rest.includes(".")) return rest
+    const part = rest.split(":")
+    if (part.length !== 2) return
+    const hi = Number.parseInt(part[0] ?? "", 16)
+    const lo = Number.parseInt(part[1] ?? "", 16)
+    if (!Number.isInteger(hi) || !Number.isInteger(lo) || hi < 0 || lo < 0 || hi > 0xffff || lo > 0xffff) return
+    return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`
+  }
+
+  export function local(url: string) {
+    const name = host(url)
+    if (!name) return false
+    if (name === "localhost" || name.endsWith(".localhost")) return true
+    if (name.endsWith(".local") || name.endsWith(".internal")) return true
+    if (name === "::1" || name === "::" || name === "0.0.0.0") return true
+    if (!name.includes(".") && !name.includes(":")) return true
+    const octet = ipv4(name)
+    if (octet) {
+      const a = octet[0] ?? 0
+      const b = octet[1] ?? 0
+      if (a === 10 || a === 127) return true
+      if (a === 192 && b === 168) return true
+      if (a === 169 && b === 254) return true
+      if (a === 172 && b >= 16 && b <= 31) return true
+      return false
+    }
+    const addr = mapped(name)
+    if (addr) return local(`http://${addr}`)
+    if (!name.includes(":")) return false
+    const head = Number.parseInt(name.split(":").at(0) || "0", 16)
+    if ((head & 0xfe00) === 0xfc00) return true
+    if ((head & 0xffc0) === 0xfe80) return true
+    return false
+  }
+
   // A TCP connect tests path liveness without asking the server to answer HTTP,
   // so a busy or slow provider is never mistaken for a dead network.
   function dial(url: string) {
@@ -252,7 +304,7 @@ export namespace SessionNetwork {
       const target = URL.parse(url)
       if (!target) return resolve(false)
       const socket = connect({
-        host: target.hostname,
+        host: target.hostname.replace(/^\[|\]$/g, ""),
         port: Number(target.port) || (target.protocol === "https:" ? 443 : 80),
       })
       const timer = setTimeout(() => {
@@ -275,10 +327,13 @@ export namespace SessionNetwork {
    * Probe for the offline guard's connectivity check. The provider's own endpoint
    * is probed at the TCP level — an open socket proves the path is alive however
    * its host resolves. When the socket does not open, the public probe
-   * distinguishes a dead network from a provider-specific outage.
+   * distinguishes a dead network from a provider-specific outage. Local and
+   * private endpoints skip that public fallback so air-gapped providers are
+   * judged only by their own socket.
    */
   export async function probeProvider(baseURL: string | undefined, fallback: () => Promise<boolean> = probe) {
     if (baseURL && (await dial(baseURL))) return true
+    if (baseURL && local(baseURL)) return false
     return fallback()
   }
 
@@ -305,21 +360,21 @@ export namespace SessionNetwork {
     await reply({ requestID: input.requestID })
   }
 
-  async function watch(input: { requestID: QuestionID; abort: AbortSignal }) {
+  async function watch(input: { requestID: QuestionID; abort: AbortSignal; baseURL?: string }) {
     while (!input.abort.aborted) {
       await Bun.sleep(POLL_MS)
       if (input.abort.aborted) return
       const s = await state()
       const req = s.pending.get(input.requestID)
       if (!req || req.info.restored) return
-      const ok = await probe().catch(() => false)
+      const ok = await probeProvider(input.baseURL).catch(() => false)
       if (!ok) continue
       await restore({ requestID: input.requestID })
       return
     }
   }
 
-  export async function ask(input: { sessionID: SessionID; message: string; abort: AbortSignal }) {
+  export async function ask(input: { sessionID: SessionID; message: string; abort: AbortSignal; baseURL?: string }) {
     const s = await state()
     const id = QuestionID.ascending()
     const info: Wait = {
@@ -362,7 +417,7 @@ export namespace SessionNetwork {
       }
       log.warn("waiting for network", { sessionID: input.sessionID, requestID: id, message: input.message })
       void Bus.publish(s.context, Event.Asked, info)
-      void watch({ requestID: id, abort: input.abort }).catch((err) => {
+      void watch({ requestID: id, abort: input.abort, baseURL: input.baseURL }).catch((err) => {
         log.error("restore watch failed", { err, requestID: id })
       })
     })
