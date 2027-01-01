@@ -31,6 +31,7 @@ Major AI companies offering powerful models via API:
 - **[Mistral](/docs/ai-providers/mistral)** - Mistral Large, Mistral Small
 - **[Nebius Token Factory](/docs/ai-providers/nebius)** - Model inference on Nebius infrastructure
 - **[Poolside](/docs/ai-providers/poolside)** - Laguna models
+- **[UncensoredLabs](/docs/ai-providers/uncensoredlabs)** - Privacy-first OpenAI- and Anthropic-compatible API for abliterated and standard DeepSeek, GLM, Kimi, and MiniMax models
 
 ### Local & Self-Hosted
 
