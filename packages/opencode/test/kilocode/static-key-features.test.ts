@@ -1,5 +1,5 @@
 // Every Kilo Gateway feature that the server accepts a PAT or bot key for uses KILO_API_KEY, never the saved login (D14).
-import { afterEach, expect, spyOn } from "bun:test"
+import { afterEach, beforeEach, expect, spyOn } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Database } from "@opencode-ai/core/database/database"
 import { FSUtil } from "@opencode-ai/core/fs-util"
@@ -35,7 +35,11 @@ const it = testEffectShared(
 const PAT = "kilo_pat_SECRETsecretSECRETsecretKW4w"
 // Account routes answer only on a password-protected server, as the TUI and VS Code servers always are.
 const SERVER_PASSWORD = "static-key-features"
-process.env.KILO_SERVER_PASSWORD = SERVER_PASSWORD
+const priorPassword = process.env.KILO_SERVER_PASSWORD
+
+beforeEach(() => {
+  process.env.KILO_SERVER_PASSWORD = SERVER_PASSWORD
+})
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
 
 type Hit = { path: string; auth: string | null }
@@ -120,6 +124,8 @@ function request(path: string, dir: string, init?: RequestInit) {
 }
 
 afterEach(async () => {
+  if (priorPassword === undefined) delete process.env.KILO_SERVER_PASSWORD
+  else process.env.KILO_SERVER_PASSWORD = priorPassword
   invalidateCatalog()
   await disposeAllInstances()
   await resetDatabase()
@@ -215,6 +221,20 @@ it.instance(
       const res = yield* request("/kilo/models/images", dir)
       expect(res.status).toBe(401)
       expect(hits).toEqual([])
+    }),
+  cfg,
+)
+
+it.instance(
+  "a rejected key on the model lists reports 401, not a bad request",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const hits: Hit[] = []
+      const server = yield* gateway(hits, () => Response.json({ error: "invalid_token" }, { status: 401 }))
+      yield* keyed(server.url.href)
+      expect((yield* request("/kilo/models/images", dir)).status).toBe(401)
+      expect((yield* request("/kilo/models/transcriptions", dir)).status).toBe(401)
     }),
   cfg,
 )

@@ -83,7 +83,6 @@ describe("resolveKey", () => {
   test("a Kilo host with a non-standard URL keeps the key check", () => {
     for (const url of [
       "https://ai-gateway.kilo.ai/api/v1?x=1",
-      "https://u@ai-gateway.kilo.ai/api/v1",
       "https://ai-gateway.kilo.ai/api/v1x",
       "https://ai-gateway.kilo.ai/other",
       "https://staging-ai-gateway.kilo.ai/whatever",
@@ -146,9 +145,23 @@ describe("malformed values", () => {
     }
   })
 
-  test("a gateway override that is not an http(s) URL is refused as invalid, not a proxy", () => {
-    for (const url of ["ai-gateway.kilo.ai/api/v1", "ftp://proxy.example.com/api/v1", "not a url"]) {
-      expect(resolveKey({ KILO_AI_GATEWAY_URL: url, KILO_API_KEY: PAT }).kind).toBe("invalid")
+  test("a gateway override that is not a usable https URL is refused with a URL message", () => {
+    for (const url of [
+      "ai-gateway.kilo.ai/api/v1",
+      "ftp://proxy.example.com/api/v1",
+      "not a url",
+      "http://ai-gateway.kilo.ai/api/v1",
+      "http://proxy.example.com/api/v1",
+      "https://user:pass@proxy.example.com/api/v1",
+    ]) {
+      expect(resolveKey({ KILO_AI_GATEWAY_URL: url, KILO_API_KEY: PAT })).toEqual({ kind: "url", value: PAT })
+    }
+    expect(messages.url).toContain("KILO_AI_GATEWAY_URL or KILO_API_URL")
+  })
+
+  test("http stays allowed for a loopback proxy", () => {
+    for (const url of ["http://127.0.0.1:8787/api/v1", "http://localhost:8787/api/v1", "http://[::1]:8787/api/v1"]) {
+      expect(resolveKey({ KILO_AI_GATEWAY_URL: url, KILO_API_KEY: "placeholder-123" }).kind).toBe("proxy")
     }
   })
 

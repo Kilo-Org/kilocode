@@ -592,16 +592,57 @@ it.instance(
 )
 
 it.instance(
-  "the managed-only catalog read used by Cloud Agents ignores KILO_API_KEY",
+  "a 401 whose body cannot be read is still a refusal, never the last valid catalog",
+  () =>
+    Effect.gen(function* () {
+      const hits: Hit[] = []
+      const mode = { broken: false }
+      const server = yield* gateway(hits, (path) =>
+        path.endsWith("/models") && mode.broken
+          ? // The 401 headers arrive, then the connection resets mid-body.
+            new Response(
+              new ReadableStream({
+                async pull(controller) {
+                  controller.enqueue(new TextEncoder().encode("{"))
+                  await Bun.sleep(20)
+                  controller.error(new Error("connection reset"))
+                },
+              }),
+              { status: 401 },
+            )
+          : undefined,
+      )
+      yield* official(server.url.href, PAT)
+      expect((yield* Effect.promise(() => readCatalog()))?.status).toBe("managed")
+      const start = Date.now()
+      yield* Effect.acquireRelease(
+        Effect.sync(() => setSystemTime(new Date(start + 61_000))),
+        () => Effect.sync(() => setSystemTime()),
+      )
+      mode.broken = true
+      const refused = yield* Effect.promise(() => readCatalog())
+      expect(refused?.status).toBe("unavailable")
+      expect(refused?.status === "unavailable" ? refused.message : "").toContain("was rejected")
+    }),
+  cfg,
+)
+
+it.instance(
+  "reading the signed-in catalog for Cloud Agents leaves the key run's catalog intact",
   () =>
     Effect.gen(function* () {
       const hits: Hit[] = []
       const server = yield* gateway(hits)
-      yield* official(server.url.href, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl")
+      yield* official(server.url.href, PAT)
+      expect((yield* Effect.promise(() => readCatalog()))?.status).toBe("managed")
+      hits.length = 0
       const managed = yield* Effect.promise(() => readManagedCatalog())
-      // Signed out with no key involvement: the managed path's own answer, never the key's refusal.
-      expect(managed?.status === "unavailable" ? managed.message : "").not.toContain("KILO_API_KEY")
-      expect(hits.every((hit) => hit.auth !== "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl")).toBe(true)
+      // Signed out: the account's own answer, built without the key.
+      expect(managed?.status === "managed" && managed.stamp.startsWith("static:")).toBe(false)
+      expect(hits.some((hit) => hit.auth === `Bearer ${PAT}`)).toBe(false)
+      // The key catalog is still cached: no new request with the key.
+      expect((yield* Effect.promise(() => readCatalog()))?.status).toBe("managed")
+      expect(hits.filter((hit) => hit.auth === `Bearer ${PAT}`)).toEqual([])
     }),
   cfg,
 )

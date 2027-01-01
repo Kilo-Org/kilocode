@@ -195,7 +195,7 @@ export async function runAccountStatus(input: {
 }): Promise<number> {
   const resolved = resolveKey()
   // A refused key is the answer on its own: the saved login is never used while KILO_API_KEY is set.
-  if (resolved.kind === "legacy" || resolved.kind === "invalid") {
+  if (resolved.kind === "legacy" || resolved.kind === "invalid" || resolved.kind === "url") {
     console.error(messages[resolved.kind])
     return 1
   }

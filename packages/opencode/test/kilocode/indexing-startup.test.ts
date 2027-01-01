@@ -832,8 +832,13 @@ describe("indexing startup degradation", () => {
       return {
         sid,
         sub,
-        refresh: "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url"),
-        key: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url"),
+        refresh:
+          "kilo_rt_" +
+          Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+          randomBytes(32).toString("base64url"),
+        key: generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+          .privateKey.export({ type: "pkcs8", format: "der" })
+          .toString("base64url"),
       }
     })
     const minted: number[] = []
@@ -865,88 +870,114 @@ describe("indexing startup degradation", () => {
     const firstThrottle = Promise.withResolvers<void>()
     const scanDeadlines: number[] = []
     const second = Promise.withResolvers<void>()
-    using peer = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
-      const url = new URL(request.url)
-      if (url.pathname === "/token") {
-        minted.push(performance.now())
-        const fields = new URLSearchParams(await request.text())
-        const grant = grants.find((item) => item.refresh === fields.get("refresh_token"))
-        if (!grant) return new Response(null, { status: 400 })
-        if (fields.get("scope") !== scope || fields.get("resource") !== "urn:kilo:service:kilo-gateway") return new Response(null, { status: 400 })
-        if (minted.length === 1) return Response.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "1" } })
-        const subject = grant.sub
-        const claims = { iss: url.origin, aud: audience, scope, env: "development", client_id: "kilo-cli", sub: grant.sub, sid: grant.sid, exp: Math.floor(Date.now() / 1_000) + 60, jti: randomUUID() }
-        const access = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture"
-        bearers.set(subject, "Bearer " + access)
-        const token = { access_token: access, expires_in: 60, token_type: "Bearer", scope }
-        return Response.json({ ...token, issued_tokens: [{ ...token, audience }] })
-      }
-      if (url.pathname === "/api/v1/embedding-models") {
-        if (firstCatalog) {
-          firstCatalog = false
-          await catalogExpired.promise
-        }
-        return Response.json({ defaultModel: model, models: [{ id: model, name: "Mistral", dimension: 2, scoreThreshold: 0 }], aliases: {} })
-      }
-      if (request.method === "POST" && url.pathname === "/api/v1/embeddings") {
-        const body: { model: string; input: string[] } = await request.json()
-        const input = body.input.join(" ")
-        const bearer = version && bearers.get(version)
-        const authorized = !!bearer && request.headers.get("Authorization") === bearer
-        delivered.push({
-          version: version ?? "none",
-          authorized,
-          organization: request.headers.has("X-KiloCode-OrganizationId"),
-          model: body.model,
-          input,
-          at: performance.now(),
-        })
-        if (!authorized) return new Response(null, { status: 401 })
-        if (version === "second") second.resolve()
-        if (input.includes("function sample") && ++scanRequests <= 2) {
-          const first = scanRequests === 1
-          if (first) {
-            await concurrentScan.promise
-          } else {
-            concurrentScan.resolve()
-            await firstThrottle.promise
-            // Stagger the real responses by more than the one-second account poll, without letting the first deadline pass.
-            await Bun.sleep(2_500)
+    using peer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url)
+        if (url.pathname === "/token") {
+          minted.push(performance.now())
+          const fields = new URLSearchParams(await request.text())
+          const grant = grants.find((item) => item.refresh === fields.get("refresh_token"))
+          if (!grant) return new Response(null, { status: 400 })
+          if (fields.get("scope") !== scope || fields.get("resource") !== "urn:kilo:service:kilo-gateway")
+            return new Response(null, { status: 400 })
+          if (minted.length === 1)
+            return Response.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "1" } })
+          const subject = grant.sub
+          const claims = {
+            iss: url.origin,
+            aud: audience,
+            scope,
+            env: "development",
+            client_id: "kilo-cli",
+            sub: grant.sub,
+            sid: grant.sid,
+            exp: Math.floor(Date.now() / 1_000) + 60,
+            jti: randomUUID(),
           }
-          const seconds = first ? 5 : 4
-          scanDeadlines.push(performance.now() + seconds * 1_000)
-          return new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } })
+          const access = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture"
+          bearers.set(subject, "Bearer " + access)
+          const token = { access_token: access, expires_in: 60, token_type: "Bearer", scope }
+          return Response.json({ ...token, issued_tokens: [{ ...token, audience }] })
         }
-        if (input.includes("throttled search")) return new Response(null, { status: 429, headers: { "Retry-After": "2" } })
-        if (input.includes("refused search")) return new Response(null, { status: 403 })
-        const data = {
-          data: body.input.map((text) => ({
-            embedding: text.includes("function ") ? [0.25, 0.25] : [0.25, 0.2],
-          })),
+        if (url.pathname === "/api/v1/embedding-models") {
+          if (firstCatalog) {
+            firstCatalog = false
+            await catalogExpired.promise
+          }
+          return Response.json({
+            defaultModel: model,
+            models: [{ id: model, name: "Mistral", dimension: 2, scoreThreshold: 0 }],
+            aliases: {},
+          })
         }
-        if (input.includes("slow receiver")) await preparationExpired.promise
-        if (input.includes("held body")) {
-          const bytes = new TextEncoder()
-          return new Response(new ReadableStream({
-            start(controller) {
-              controller.enqueue(bytes.encode(" "))
-            },
-            async pull(controller) {
-              await releaseBody.promise
-              controller.enqueue(bytes.encode(JSON.stringify(data)))
-              controller.close()
-            },
-          }))
+        if (request.method === "POST" && url.pathname === "/api/v1/embeddings") {
+          const body: { model: string; input: string[] } = await request.json()
+          const input = body.input.join(" ")
+          const bearer = version && bearers.get(version)
+          const authorized = !!bearer && request.headers.get("Authorization") === bearer
+          delivered.push({
+            version: version ?? "none",
+            authorized,
+            organization: request.headers.has("X-KiloCode-OrganizationId"),
+            model: body.model,
+            input,
+            at: performance.now(),
+          })
+          if (!authorized) return new Response(null, { status: 401 })
+          if (version === "second") second.resolve()
+          if (input.includes("function sample") && ++scanRequests <= 2) {
+            const first = scanRequests === 1
+            if (first) {
+              await concurrentScan.promise
+            } else {
+              concurrentScan.resolve()
+              await firstThrottle.promise
+              // Stagger the real responses by more than the one-second account poll, without letting the first deadline pass.
+              await Bun.sleep(2_500)
+            }
+            const seconds = first ? 5 : 4
+            scanDeadlines.push(performance.now() + seconds * 1_000)
+            return new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } })
+          }
+          if (input.includes("throttled search"))
+            return new Response(null, { status: 429, headers: { "Retry-After": "2" } })
+          if (input.includes("refused search")) return new Response(null, { status: 403 })
+          const data = {
+            data: body.input.map((text) => ({
+              embedding: text.includes("function ") ? [0.25, 0.25] : [0.25, 0.2],
+            })),
+          }
+          if (input.includes("slow receiver")) await preparationExpired.promise
+          if (input.includes("held body")) {
+            const bytes = new TextEncoder()
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(bytes.encode(" "))
+                },
+                async pull(controller) {
+                  await releaseBody.promise
+                  controller.enqueue(bytes.encode(JSON.stringify(data)))
+                  controller.close()
+                },
+              }),
+            )
+          }
+          return Response.json(data)
         }
-        return Response.json(data)
-      }
-      return new Response(null, { status: 404 })
-    } })
+        return new Response(null, { status: 404 })
+      },
+    })
     const env = {
       KILO_CLI_UTS_ENVIRONMENT: "development",
       KILO_CLI_UTS_DEV_ISSUER: peer.url.origin,
       KILO_CLI_UTS_DEV_GATEWAY: peer.url.origin + "/api/v1",
-      KILO_LANCEDB_PATH: Bun.resolveSync("@lancedb/lancedb", fileURLToPath(new URL("../../../kilo-indexing/package.json", import.meta.url))),
+      KILO_LANCEDB_PATH: Bun.resolveSync(
+        "@lancedb/lancedb",
+        fileURLToPath(new URL("../../../kilo-indexing/package.json", import.meta.url)),
+      ),
     }
     const previous = Object.entries(env).map(([key]) => [key, process.env[key]] as const)
     Object.assign(process.env, env)
@@ -960,9 +991,14 @@ describe("indexing startup degradation", () => {
     })
     const oauth = client("development")
     const revision = spyOn(serveAccount, "revision").mockImplementation(() => version ?? "signed-out")
-    const read = spyOn(serveAccount, "read").mockImplementation(async () => version === undefined
-      ? { state: { state: "signed_out" } }
-      : { state: { state: "signed_in", version, displayName: "Fixture" }, profile: { email: "fixture@example.invalid", name: null } })
+    const read = spyOn(serveAccount, "read").mockImplementation(async () =>
+      version === undefined
+        ? { state: { state: "signed_out" } }
+        : {
+            state: { state: "signed_in", version, displayName: "Fixture" },
+            profile: { email: "fixture@example.invalid", name: null },
+          },
+    )
     const send = spyOn(serveAccount, "gateway").mockImplementation(async (owner, endpoint, init, dispatchSignal) => {
       const grant = grants.find((item) => item.sub === owner)
       if (!grant) throw new Error("test worker used an unknown account")
@@ -985,62 +1021,80 @@ describe("indexing startup degradation", () => {
     })
     IndexingWorker.override()
     try {
-      await using tmp = await tmpdir({ git: true, config: { ...kilo, indexing: {
-        ...kilo.indexing,
-        vectorStore: "lancedb",
-        embeddingBatchSize: 1,
-        kilo: { baseUrl: "http://127.0.0.1:1/api/gateway", organizationId: "retired-org" },
-      } } })
+      await using tmp = await tmpdir({
+        git: true,
+        config: {
+          ...kilo,
+          indexing: {
+            ...kilo.indexing,
+            vectorStore: "lancedb",
+            embeddingBatchSize: 1,
+            kilo: { baseUrl: "http://127.0.0.1:1/api/gateway", organizationId: "retired-org" },
+          },
+        },
+      })
       await Bun.write(path.join(tmp.path, "sample.ts"), sample)
       await Bun.write(path.join(tmp.path, "another.ts"), sample.replace("function sample(", "function sampleOther("))
       process.env.KILO_CONFIG_DIR = tmp.path
-      await provideTestInstance({ directory: tmp.path, fn: async () => {
-        expect(await KiloIndexing.current()).toMatchObject({ state: "Disabled", message: expect.stringContaining("kilo account login") })
-        expect(delivered).toEqual([])
-        version = "first"
-        const deadline = await wait(() => KiloIndexing.current(), "Error", 4_000)
-        expect(deadline.message).toContain("timed out")
-        await wait(() => KiloIndexing.current(), "Error", 4_000, "temporarily limiting requests")
-        await wait(() => KiloIndexing.current(), "Complete", 12_000)
-        expect(minted[1] - minted[0]).toBeGreaterThanOrEqual(950)
-        expect(delivered.filter(({ input }) => input.includes("function sample"))).toHaveLength(4)
-        const validations = delivered.filter(({ input }) => input === "test")
-        expect(validations).toHaveLength(2)
-        expect(scanDeadlines).toHaveLength(2)
-        expect(scanDeadlines[1]).toBeGreaterThan(scanDeadlines[0])
-        expect(validations[1].at).toBeGreaterThanOrEqual(scanDeadlines[1])
-        expect(delivered[0]).toMatchObject({ input: "test", version: "first", authorized: true, organization: false, model })
-        scalePreparation = true
-        const matches = await KiloIndexing.search("slow receiver")
-        expect(matches.some((item) => item.payload?.filePath?.endsWith("sample.ts"))).toBe(true)
-        scalePreparation = false
-        const throttled = await KiloIndexing.search("throttled search").catch((err: unknown) => err)
-        expect(throttled).toBeInstanceOf(EmbeddingProblem)
-        expect(throttled).toMatchObject({ retryAfterSeconds: 2 })
-        await wait(() => KiloIndexing.current(), "Complete", 5_000)
-        await expect(KiloIndexing.search("refused search")).rejects.toThrow("kilo account logout")
-        expect((await KiloIndexing.current()).message).toContain("kilo account logout")
-        expect(delivered.filter(({ input }) => input.includes("refused search"))).toHaveLength(1)
-        const count = delivered.length
-        await expect(KiloIndexing.search("blocked after refusal")).rejects.toThrow("kilo account logout")
-        expect(delivered).toHaveLength(count)
+      await provideTestInstance({
+        directory: tmp.path,
+        fn: async () => {
+          expect(await KiloIndexing.current()).toMatchObject({
+            state: "Disabled",
+            message: expect.stringContaining("kilo account login"),
+          })
+          expect(delivered).toEqual([])
+          version = "first"
+          const deadline = await wait(() => KiloIndexing.current(), "Error", 4_000)
+          expect(deadline.message).toContain("timed out")
+          await wait(() => KiloIndexing.current(), "Error", 4_000, "temporarily limiting requests")
+          await wait(() => KiloIndexing.current(), "Complete", 12_000)
+          expect(minted[1] - minted[0]).toBeGreaterThanOrEqual(950)
+          expect(delivered.filter(({ input }) => input.includes("function sample"))).toHaveLength(4)
+          const validations = delivered.filter(({ input }) => input === "test")
+          expect(validations).toHaveLength(2)
+          expect(scanDeadlines).toHaveLength(2)
+          expect(scanDeadlines[1]).toBeGreaterThan(scanDeadlines[0])
+          expect(validations[1].at).toBeGreaterThanOrEqual(scanDeadlines[1])
+          expect(delivered[0]).toMatchObject({
+            input: "test",
+            version: "first",
+            authorized: true,
+            organization: false,
+            model,
+          })
+          scalePreparation = true
+          const matches = await KiloIndexing.search("slow receiver")
+          expect(matches.some((item) => item.payload?.filePath?.endsWith("sample.ts"))).toBe(true)
+          scalePreparation = false
+          const throttled = await KiloIndexing.search("throttled search").catch((err: unknown) => err)
+          expect(throttled).toBeInstanceOf(EmbeddingProblem)
+          expect(throttled).toMatchObject({ retryAfterSeconds: 2 })
+          await wait(() => KiloIndexing.current(), "Complete", 5_000)
+          await expect(KiloIndexing.search("refused search")).rejects.toThrow("kilo account logout")
+          expect((await KiloIndexing.current()).message).toContain("kilo account logout")
+          expect(delivered.filter(({ input }) => input.includes("refused search"))).toHaveLength(1)
+          const count = delivered.length
+          await expect(KiloIndexing.search("blocked after refusal")).rejects.toThrow("kilo account logout")
+          expect(delivered).toHaveLength(count)
 
-        version = "second"
-        await second.promise
-        await wait(() => KiloIndexing.current(), "Complete", 4_000)
-        expect(delivered).toContainEqual(
-          expect.objectContaining({ version: "second", authorized: true, organization: false, model }),
-        )
-        const held = KiloIndexing.search("held body").catch((err: unknown) => err)
-        await headersReceived.promise
-        version = undefined
-        releaseBody.resolve()
-        const retired = await held
-        expect(retired).toBeInstanceOf(EmbeddingProblem)
-        expect(retired).toMatchObject({ message: expect.stringContaining("kilo account logout") })
-        expect((await wait(() => KiloIndexing.current(), "Disabled", 4_000)).message).toContain("kilo account login")
-        expect(await KiloIndexing.search("after logout")).toEqual([])
-      } })
+          version = "second"
+          await second.promise
+          await wait(() => KiloIndexing.current(), "Complete", 4_000)
+          expect(delivered).toContainEqual(
+            expect.objectContaining({ version: "second", authorized: true, organization: false, model }),
+          )
+          const held = KiloIndexing.search("held body").catch((err: unknown) => err)
+          await headersReceived.promise
+          version = undefined
+          releaseBody.resolve()
+          const retired = await held
+          expect(retired).toBeInstanceOf(EmbeddingProblem)
+          expect(retired).toMatchObject({ message: expect.stringContaining("kilo account logout") })
+          expect((await wait(() => KiloIndexing.current(), "Disabled", 4_000)).message).toContain("kilo account login")
+          expect(await KiloIndexing.search("after logout")).toEqual([])
+        },
+      })
     } finally {
       concurrentScan.resolve()
       firstThrottle.resolve()
@@ -1141,7 +1195,9 @@ describe("indexing startup degradation", () => {
           expect(await KiloIndexing.search("test query")).toEqual([])
           expect(await KiloIndexing.current()).toMatchObject({
             state: "Error",
-            message: expect.stringContaining("This organization does not allow locally supplied inference credentials."),
+            message: expect.stringContaining(
+              "This organization does not allow locally supplied inference credentials.",
+            ),
           })
           expect(requests).toEqual([{ path: policy, authorization: `Bearer ${token}` }])
         },
@@ -1166,7 +1222,11 @@ describe("indexing startup degradation", () => {
         // A credential proxy enforces the bearer on every route, including the model list.
         if (request.headers.get("Authorization") !== `Bearer ${key}`) return new Response(null, { status: 401 })
         if (url.pathname === "/api/v1/embedding-models")
-          return Response.json({ defaultModel: model, models: [{ id: model, name: "Mistral", dimension: 2, scoreThreshold: 0 }], aliases: {} })
+          return Response.json({
+            defaultModel: model,
+            models: [{ id: model, name: "Mistral", dimension: 2, scoreThreshold: 0 }],
+            aliases: {},
+          })
         if (request.method === "POST" && url.pathname === "/api/v1/embeddings") {
           // Longer than the 25 s preparation deadline: the request timeout, not the preparation one, must apply.
           if (slow) await Bun.sleep(slow)
@@ -1180,7 +1240,10 @@ describe("indexing startup degradation", () => {
       KILO_API_KEY: key,
       KILO_CLI_UTS_ENVIRONMENT: "development",
       KILO_CLI_UTS_DEV_GATEWAY: peer.url.origin + "/api/v1",
-      KILO_LANCEDB_PATH: Bun.resolveSync("@lancedb/lancedb", fileURLToPath(new URL("../../../kilo-indexing/package.json", import.meta.url))),
+      KILO_LANCEDB_PATH: Bun.resolveSync(
+        "@lancedb/lancedb",
+        fileURLToPath(new URL("../../../kilo-indexing/package.json", import.meta.url)),
+      ),
     }
     const previous = Object.entries(env).map(([name]) => [name, process.env[name]] as const)
     Object.assign(process.env, env)
@@ -1192,7 +1255,10 @@ describe("indexing startup degradation", () => {
     const gateway = spyOn(serveAccount, "gateway")
     IndexingWorker.override()
     try {
-      await using tmp = await tmpdir({ git: true, config: { ...kilo, indexing: { ...kilo.indexing, vectorStore: "lancedb", embeddingBatchSize: 1 } } })
+      await using tmp = await tmpdir({
+        git: true,
+        config: { ...kilo, indexing: { ...kilo.indexing, vectorStore: "lancedb", embeddingBatchSize: 1 } },
+      })
       await Bun.write(path.join(tmp.path, "sample.ts"), "export function sample() {\n  return 'hello'\n}\n")
       process.env.KILO_CONFIG_DIR = tmp.path
       await provideTestInstance({
@@ -1224,7 +1290,10 @@ describe("indexing startup degradation", () => {
     await using tmp = await tmpdir({ git: true, config: kilo })
     process.env.KILO_CONFIG_DIR = tmp.path
     const published: KiloIndexing.Status[] = []
-    const on = (data: { directory?: string; payload?: { type?: string; properties?: { status?: KiloIndexing.Status } } }) => {
+    const on = (data: {
+      directory?: string
+      payload?: { type?: string; properties?: { status?: KiloIndexing.Status } }
+    }) => {
       if (data.directory !== tmp.path || data.payload?.type !== KiloIndexing.Event.type) return
       if (data.payload.properties?.status) published.push(data.payload.properties.status)
     }
@@ -1423,10 +1492,13 @@ describe("indexing startup degradation", () => {
     process.env.KILO_CONFIG_DIR = tmp.path
 
     try {
-      await provideTestInstance({ directory: tmp.path, fn: async () => {
-        expect((await KiloIndexing.current()).message).toContain("HTTP 500")
-        expect(init).not.toHaveBeenCalled()
-      } })
+      await provideTestInstance({
+        directory: tmp.path,
+        fn: async () => {
+          expect((await KiloIndexing.current()).message).toContain("HTTP 500")
+          expect(init).not.toHaveBeenCalled()
+        },
+      })
     } finally {
       restore()
       init.mockRestore()

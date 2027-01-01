@@ -193,9 +193,12 @@ KILO_API_KEY=kilo_pat_... kilo run -m kilo/kilo-auto/free "say hello"
 
 When `KILO_API_KEY` is set, it is the only credential the CLI uses for Kilo Gateway requests, even if you are also signed in: the model catalog, chat, image generation, audio transcription, and codebase indexing embeddings. If the key is rejected, the run fails with the reason; it does not fall back to your signed-in account. Unset `KILO_API_KEY` to use your account again.
 
-A key run does not use your signed-in account for anything else. Organization policy is not applied, and sessions are not added to your account's session history. Custom auto routers, Cloud Agents, and session sync need a signed-in account with `KILO_API_KEY` unset.
+A key run applies no organization policy and never adds sessions to your signed-in account's session history. Some features accept only a signed-in session, never a key:
 
-On Kilo's own hosts the CLI accepts only personal access tokens (`kilo_pat_...`), bot keys (`kilo_bot_...`), and workload access tokens from the OIDC exchange, and refuses a legacy API key before sending any request. When `KILO_AI_GATEWAY_URL` or `KILO_API_URL` points to another host, such as a credential proxy, the CLI does not check the value of `KILO_API_KEY`; it sends it as the bearer token and the proxy decides whether to accept it.
+- Custom auto routers and Kilo web search are refused while `KILO_API_KEY` is set. Unset it and sign in to use them. To search through MCP instead, set `KILO_WEBSEARCH_PROVIDER=exa`.
+- Cloud Agents always run as your signed-in account, even when `KILO_API_KEY` is set, and are unavailable without one.
+
+On Kilo's own hosts the CLI accepts only personal access tokens (`kilo_pat_...`), bot keys (`kilo_bot_...`), and workload access tokens from the OIDC exchange, and refuses a legacy API key before sending any request. When `KILO_AI_GATEWAY_URL` or `KILO_API_URL` points to another host, such as a credential proxy, the CLI does not check the value of `KILO_API_KEY`; it sends it as the bearer token and the proxy decides whether to accept it. The URL must use `https`, except for a proxy on localhost, and must not contain a username or password.
 
 Run `kilo account status` to see which credential is active. The key is always shown masked:
 

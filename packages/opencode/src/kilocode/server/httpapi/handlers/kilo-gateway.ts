@@ -216,14 +216,18 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       const key = keyGateway()
       if (key?.kind === "refused") return yield* Effect.fail(new HttpApiError.Unauthorized({}))
       if (key) {
-        const managed = { baseURL: key.base, fetch: (url: string, init: RequestInit) => key.fetch(String(url), init) }
+        // The list helpers classify a 401/403 response themselves; hand them the response, not a thrown rejection.
+        const managed = {
+          baseURL: key.base,
+          fetch: (url: string, init: RequestInit) =>
+            key
+              .fetch(String(url), init)
+              .catch((error: unknown) =>
+                error instanceof KeyRejected ? new Response(null, { status: 401 }) : Promise.reject(error),
+              ),
+        }
         const result = yield* Effect.promise(() =>
-          (kind === "image" ? fetchKiloImageModels({ managed }) : fetchKiloTranscriptionModels({ managed })).catch(
-            (error: unknown) => ({
-              models: [],
-              error: { kind: error instanceof KeyRejected ? "unauthorized" : "network" } as const,
-            }),
-          ),
+          kind === "image" ? fetchKiloImageModels({ managed }) : fetchKiloTranscriptionModels({ managed }),
         )
         if (!result.error) return result.models
         return yield* Effect.fail(

@@ -8,7 +8,7 @@ import { environment, managedApiBase, managedGatewayBase, managedProfileBase } f
  *
  * - `key`: a personal access token, bot key or UTS access token (`at+jwt`), sent to an official Kilo gateway.
  * - `proxy`: any value, sent unchanged to a gateway URL that is not Kilo's (a credential proxy decides).
- * - `legacy`, `invalid`: refused locally before any request.
+ * - `legacy`, `invalid`, `url`: refused locally before any request (`url`: the gateway override is unusable).
  */
 export type Resolved =
   | { kind: "none" }
@@ -16,6 +16,7 @@ export type Resolved =
   | { kind: "proxy"; value: string; base: string }
   | { kind: "legacy"; value: string }
   | { kind: "invalid"; value: string }
+  | { kind: "url"; value: string }
 
 const PREFIXES = [
   ["kilo_pat_", "personal access token"],
@@ -47,6 +48,7 @@ export const PROFILE_URL = "https://app.kilo.ai/profile"
 
 export const messages = {
   legacy: `KILO_API_KEY holds a legacy Kilo API key, which this version of Kilo no longer accepts. Create a personal access token at ${PROFILE_URL} and set KILO_API_KEY to it.`,
+  url: "KILO_AI_GATEWAY_URL or KILO_API_URL is not a usable gateway URL for KILO_API_KEY. Use an https URL without a username or password; plain http is allowed only for localhost.",
   invalid: `KILO_API_KEY is not a Kilo personal access token (kilo_pat_...) or bot key (kilo_bot_...). Create one at ${PROFILE_URL}.`,
   rejected: (value: string, reason?: string, status?: number) =>
     `Kilo API key from KILO_API_KEY (${mask(value)}) was rejected${display(value, reason)}. ${
@@ -70,6 +72,10 @@ function display(value: string, reason?: string) {
     .replace(/\.+$/, "")
   if (!text) return ""
   return `: ${text.length > MAX_REASON ? text.slice(0, MAX_REASON) + "…" : text}`
+}
+
+function loopback(url: URL) {
+  return url.hostname === "localhost" || url.hostname === "[::1]" || /^127(\.\d{1,3}){3}$/.test(url.hostname)
 }
 
 function trim(url: string) {
@@ -97,8 +103,10 @@ export function resolveKey(): Resolved {
     stage !== "development" && (!!env[ENV_KILO_AI_GATEWAY_URL]?.trim() || !!env[ENV_KILO_API_URL]?.trim())
   const base = trim(overridden ? resolveKiloAiGatewayBase(env) : managedGatewayBase(stage))
   const url = URL.parse(base)
-  // An override that is not an http(s) URL cannot be a proxy; refuse it instead of failing later as a network error.
-  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return { kind: "invalid", value }
+  // The key is a bearer: never send it in cleartext beyond this machine, or to a URL fetch would reject.
+  if (!url || url.username || url.password) return { kind: "url", value }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && (stage === "development" || loopback(url))))
+    return { kind: "url", value }
   if (overridden && !kiloHost(url)) return { kind: "proxy", value, base }
   if (!TOKEN.test(value)) return { kind: "invalid", value }
   const prefix = PREFIXES.find((item) => value.startsWith(item[0]))
