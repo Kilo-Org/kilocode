@@ -12,14 +12,13 @@ function index(edition: Edition) {
   function add(module: string, groups: string[], exported = false) {
     for (const group of groups) {
       const names = group.split(" ")
-      for (const name of names) {
-        commands.set(name, names)
-        // Only the owning module qualifies a cmdlet. Initial-session aliases
-        // like gci aren't exported by that module, unlike e.g. gcb.
-        if (!module || (!exported && name !== names.at(0))) continue
-        const qualified = `microsoft.powershell.${module}\\${name}`
-        commands.set(qualified, [...names, qualified])
-      }
+      // Only the owning module qualifies a cmdlet. Initial-session aliases like gci aren't exported by that
+      // module, unlike e.g. gcb. Every spelling resolves to the same set, so a rule naming the module-qualified
+      // cmdlet also covers the aliases that run it.
+      const qualified = module ? (exported ? names : names.slice(0, 1)) : []
+      const all = [...names, ...qualified.map((name) => `microsoft.powershell.${module}\\${name}`)]
+      for (const name of names) commands.set(name, all)
+      for (const name of qualified) commands.set(`microsoft.powershell.${module}\\${name}`, all)
     }
   }
 
@@ -164,4 +163,67 @@ const builtins = { desktop: index("desktop"), windows: index("windows"), unix: i
 /** The stock spellings (canonical cmdlet first) a PowerShell command name resolves through in `edition`. */
 export function spellings(name: string, edition: Edition) {
   return builtins[edition].get(name.toLowerCase())
+}
+
+/** The command text, unquoted command name, and argument suffix for a PowerShell command resource. */
+export type Invocation = {
+  readonly text: string
+  readonly name: string
+  readonly args: string
+}
+
+function skipSpace(input: string, from: number) {
+  let index = from
+  while (index < input.length && /\s/.test(input[index]!)) index++
+  return index
+}
+
+function operator(input: string, from: number) {
+  const char = input[from]
+  if (char === "&") return from + 1
+  if (char === "." && /\s/.test(input[from + 1] ?? "")) return from + 1
+  return from
+}
+
+function quoted(input: string, from: number) {
+  const quote = input[from]!
+  let index = from + 1
+  let value = ""
+  while (index < input.length) {
+    const char = input[index]!
+    if (quote === '"' && char === "`" && index + 1 < input.length) {
+      value += input[index + 1]
+      index += 2
+      continue
+    }
+    if (char === quote) {
+      if (input[index + 1] === quote) {
+        value += quote
+        index += 2
+        continue
+      }
+      index++
+      break
+    }
+    value += char
+    index++
+  }
+  return { value, end: index }
+}
+
+/**
+ * Strips a leading call (`&`) or dot-source (`.`) operator and the quoting around the command name, so rules
+ * match the command that runs rather than its syntax.
+ */
+export function invocation(resource: string): Invocation {
+  const after = skipSpace(resource, operator(resource, skipSpace(resource, 0)))
+  const quote = resource[after]
+  if (quote !== "'" && quote !== '"') {
+    const name = /^\S*/.exec(resource.slice(after))?.[0] ?? ""
+    return { text: resource.slice(after), name, args: resource.slice(after + name.length) }
+  }
+  const parsed = quoted(resource, after)
+  if (parsed.value === "") return { text: resource.slice(after), name: "", args: resource.slice(after) }
+  const args = resource.slice(parsed.end)
+  return { text: parsed.value + args, name: parsed.value, args }
 }

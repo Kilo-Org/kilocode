@@ -3,7 +3,7 @@ export * as KiloPermissionPolicy from "./permission-policy.js"
 import { Option, Schema } from "effect"
 import { createHash } from "node:crypto"
 import { readBoundedJson } from "./bounded-json.js"
-import { type Edition, spellings } from "./powershell.js"
+import { type Edition, invocation, spellings } from "./powershell.js"
 
 export { spellings }
 
@@ -201,33 +201,169 @@ function glob(input: string, pattern: string, fold: number) {
   return /^\**(?: \*)?$/.test(pattern.slice(pos))
 }
 
+type Word = { readonly start: number; readonly end: number; readonly value: string }
+
+// Reads the next shell word for prefix recognition only: quotes and escapes keep one word together.
+function word(input: string, from: number): Word | undefined {
+  let index = from
+  while (index < input.length && /\s/.test(input[index]!)) index++
+  if (index >= input.length) return undefined
+  const start = index
+  let value = ""
+  while (index < input.length && !/\s/.test(input[index]!)) {
+    const char = input[index]!
+    if (char === "\\" && index + 1 < input.length) {
+      value += input[index + 1]
+      index += 2
+      continue
+    }
+    if (char === "'") {
+      const close = input.indexOf("'", index + 1)
+      if (close < 0) return { start, end: input.length, value: value + input.slice(index + 1) }
+      value += input.slice(index + 1, close)
+      index = close + 1
+      continue
+    }
+    if (char === '"') {
+      index++
+      while (index < input.length && input[index] !== '"') {
+        const escaped = input[index] === "\\" ? input[index + 1] : undefined
+        if (escaped !== undefined && '"\\$`\n'.includes(escaped)) {
+          value += escaped
+          index += 2
+          continue
+        }
+        value += input[index]
+        index++
+      }
+      if (index < input.length) index++
+      continue
+    }
+    value += char
+    index++
+  }
+  return { start, end: index, value }
+}
+
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
+const PREFACE = new Set(["!", "command", "builtin", "exec", "time", "env", "coproc", "noglob", "nocorrect"])
+
+type Step = "next" | "operand" | false
+
+// Reads option words after a precommand wrapper. `next` keeps reading options, `operand` also consumes the
+// following word, and `false` stops unwrapping because the wrapper's behavior is not understood.
+function options(input: string, from: number, handle: (option: Word) => Step): number | undefined {
+  let index = from
+  while (true) {
+    const option = word(input, index)
+    if (!option || !option.value.startsWith("-") || option.value === "-") return index
+    index = option.end
+    if (option.value === "--") return index
+    const step = handle(option)
+    if (step === false) return undefined
+    if (step !== "operand") continue
+    const operand = word(input, index)
+    if (!operand) return undefined
+    index = operand.end
+  }
+}
+
+function envOption(option: Word): Step {
+  if (option.value.startsWith("--")) return envLong(option.value)
+  let operand = false
+  for (let cursor = 1; cursor < option.value.length; cursor++) {
+    const flag = option.value[cursor]!
+    if (flag === "i" || flag === "0" || flag === "v") continue
+    if (flag === "C" || flag === "u") {
+      operand = cursor === option.value.length - 1
+      continue
+    }
+    return false
+  }
+  return operand ? "operand" : "next"
+}
+
+function envLong(option: string): Step {
+  if (option === "--ignore-environment" || option === "--null" || option === "--debug") return "next"
+  if (/^--(?:chdir|unset)=/.test(option)) return "next"
+  if (option === "--chdir" || option === "--unset") return "operand"
+  return false
+}
+
+const OPTIONS: Readonly<Record<string, (input: string, from: number) => number | undefined>> = {
+  command: (input, from) =>
+    options(input, from, (option) => (/^-[pvV]+$/.test(option.value) && !/[vV]/.test(option.value) ? "next" : false)),
+  exec: (input, from) =>
+    options(input, from, (option) => {
+      if (/^-[cl]*a$/.test(option.value)) return "operand"
+      return /^-[cl]+$/.test(option.value) ? "next" : false
+    }),
+  time: (input, from) => options(input, from, (option) => (/^-p+$/.test(option.value) ? "next" : false)),
+  env: (input, from) => options(input, from, envOption),
+}
+
+/**
+ * The command text after leading variable assignments and precommand wrappers, or undefined when the resource
+ * starts with the command itself. A `command -v`/`-V` lookup names a command without executing it, so it keeps
+ * its wrapper.
+ */
+function unwrapped(input: string): string | undefined {
+  let index = 0
+  let stripped = false
+  while (true) {
+    const next = word(input, index)
+    if (!next) return undefined
+    if (ASSIGNMENT.test(next.value)) {
+      stripped = true
+      index = next.end
+      continue
+    }
+    if (!PREFACE.has(next.value)) return stripped ? input.slice(next.start) : undefined
+    stripped = true
+    index = next.end
+    const handler = OPTIONS[next.value]
+    if (!handler) continue
+    const end = handler(input, index)
+    if (end === undefined) return undefined
+    index = end
+  }
+}
+
 function shellDecision(block: PolicyLayer["shell"], shell: PolicyShell | undefined): PolicyAction | undefined {
   if (!block) return undefined
   if (!shell || shell.kind === "unsupported") return "deny"
   if (!block.allowed_shells.includes(shell.kind)) return "deny"
   const uncertain = shell.uncertain || !shell.commands.length
   const decisions = shell.commands.map((command) => {
-    const input = command.replaceAll("\\", "/")
     const action = (text: string, fold: number) =>
       evaluate(block.rules, text, (value, pattern) => glob(value, pattern.replaceAll("\\", "/"), fold))
-    if (shell.kind !== "powershell") return action(input, 0) ?? block.fallback
-    const name = command.match(/^\S+/)?.at(0) ?? ""
-    const names = spellings(name, shell.edition)
+    const raw = command.replaceAll("\\", "/")
+    if (shell.kind !== "powershell") {
+      const stripped = unwrapped(command)
+      const result =
+        stripped === undefined
+          ? action(raw, 0)
+          : restrict(action(raw, 0), action(stripped.replaceAll("\\", "/"), 0))
+      return result ?? block.fallback
+    }
+    const parsed = invocation(command)
+    const text = parsed.text.replaceAll("\\", "/")
+    const args = parsed.args.replaceAll("\\", "/")
+    const names = spellings(parsed.name, shell.edition)
     if (names) {
       // Each spelling has its own last match. An unmatched sibling must not
       // introduce a fallback that overrides an explicit rule.
-      const args = input.slice(name.length)
       const result = names.reduce<PolicyAction | undefined>(
         (value, key) => restrict(value, action(key.replaceAll("\\", "/") + args, key.length)),
-        undefined,
+        action(raw, 0),
       )
       return result ?? block.fallback
     }
-    const literal = action(input, 0) ?? block.fallback
-    if (!/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+$/i.test(name)) return literal
+    const literal = restrict(action(raw, 0), action(text, 0)) ?? block.fallback
+    if (!/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+$/i.test(parsed.name)) return literal
     // An unknown Verb-Noun may be a case-sensitive native executable or a cmdlet.
     // Neither interpretation may grant access that the other would refuse.
-    return restrict(literal, action(input, name.length) ?? block.fallback)
+    return restrict(literal, action(text, parsed.name.length) ?? block.fallback)
   })
   if (uncertain) return decisions.includes("deny") || block.fallback === "deny" ? "deny" : "ask"
   return decisions.reduce<PolicyAction | undefined>((value, next) => restrict(value, next), undefined) ?? block.fallback

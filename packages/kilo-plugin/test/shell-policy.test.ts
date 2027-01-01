@@ -20,6 +20,7 @@ import { location } from "../../core/test/fixture/location"
 import { testEffect } from "../../core/test/lib/effect"
 import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 import { KiloOrganizationPolicyPlugin } from "../src/gateway/organization-policy"
+import { OrganizationShell } from "../src/gateway/organization-shell"
 
 const it = testEffect(Layer.empty)
 
@@ -33,17 +34,22 @@ type ShellBlock = {
   readonly rules: readonly { readonly pattern: string; readonly action: "allow" | "ask" | "deny" }[]
 }
 
-const policyDocument = (shell: ShellBlock) => ({
+const policyDocument = (shell: ShellBlock | null) => ({
   schema_version: 2,
   organization_id: orgID,
   revision: 1,
   max_age_seconds: 300,
   managed: true,
-  policy: { agent_permissions: { layers: [{ schema_version: 2, shell }] } },
+  policy: {
+    agent_permissions: {
+      layers: [shell ? { schema_version: 2, shell } : { schema_version: 2, tools: { edit: "deny" } }],
+    },
+  },
 })
 
-const permissionLayer = (directory: string) =>
-  Layer.mergeAll(
+const permissionLayer = (directory: string) => {
+  const config = Config.testLayer()
+  return Layer.mergeAll(
     AppNodeBuilder.build(
       LayerNode.group([
         Database.node,
@@ -53,17 +59,20 @@ const permissionLayer = (directory: string) =>
         Agent.node,
         PluginHooks.node,
         Permission.node,
+        Config.node,
       ]),
       [
         Location.node.replace(
           Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(directory) }))),
         ),
+        Config.node.replace(config),
       ],
     ),
-    Config.testLayer(),
+    config,
   )
+}
 
-function installManagedPolicy(shell: ShellBlock, directory: string) {
+function installManagedPolicy(shell: ShellBlock | null, directory: string) {
   return Effect.acquireUseRelease(
     Effect.sync(() =>
       Bun.serve({
@@ -147,7 +156,7 @@ const prepareSession = (directory: string) =>
 
 const scenario = (
   directory: string,
-  shell: ShellBlock,
+  shell: ShellBlock | null,
   body: (permission: Permission.Interface) => Effect.Effect<any, any, any>,
 ) =>
   Effect.gen(function* () {
@@ -194,6 +203,13 @@ describe("organization shell policy enforcement", () => {
         expect(yield* ask(permission, { shell: "/bin/bash", resources: ["rm -rf nothing"] })).toMatchObject({
           effect: "deny",
         })
+        expect(
+          yield* ask(permission, {
+            shell: "/bin/bash",
+            resources: ["FOO=bar rm -rf nothing"],
+            command: "FOO=bar rm -rf nothing",
+          }),
+        ).toMatchObject({ effect: "deny" })
         const asked = yield* ask(permission, { shell: "/bin/bash", resources: ["ls -la"] })
         expect(asked).toMatchObject({ effect: "ask" })
         yield* permission.reply({ requestID: asked.id, reply: "reject" })
@@ -270,6 +286,13 @@ describe("organization shell policy enforcement", () => {
           ).toMatchObject({ effect: "deny" })
           expect(
             yield* ask(permission, { shell: "/usr/local/bin/pwsh", resources: ["Get-ChildItem Internal"] }),
+          ).toMatchObject({ effect: "deny" })
+          expect(
+            yield* ask(permission, {
+              shell: "/usr/local/bin/pwsh",
+              resources: ['& "Get-ChildItem" Internal'],
+              command: '& "Get-ChildItem" Internal',
+            }),
           ).toMatchObject({ effect: "deny" })
           // Argument case stays significant.
           expect(
@@ -352,15 +375,66 @@ describe("organization shell policy enforcement", () => {
   )
 
   it.live("preserves the native shell permission behavior for a policy without a shell block", () =>
+    scenario("/project-shell-absent", null, (permission) =>
+      Effect.gen(function* () {
+        expect(yield* ask(permission, { shell: "/bin/bash", resources: ["echo hi"] })).toMatchObject({
+          effect: "allow",
+        })
+      }),
+    ),
+  )
+
+  it.live("keeps parse uncertainty when the permission request has no shell metadata", () =>
     scenario(
-      "/project-shell-absent",
-      { allowed_shells: ["bash"], fallback: "allow", rules: [] },
+      "/project-shell-metadata-less",
+      { allowed_shells: ["bash", "zsh", "powershell"], fallback: "allow", rules: [{ pattern: "rm *", action: "deny" }] },
       (permission) =>
         Effect.gen(function* () {
-          expect(yield* ask(permission, { shell: "/bin/bash", resources: ["echo hi"] })).toMatchObject({
-            effect: "allow",
+          const opaque = yield* permission.ask({
+            id: Permission.ID.create("per_shell_opaque"),
+            sessionID,
+            agent,
+            action: "shell",
+            resources: [],
+            metadata: { command: "alias p=true; printf x" },
           })
+          expect(opaque).toMatchObject({ effect: "ask" })
+          yield* permission.reply({ requestID: opaque.id, reply: "reject" })
+          const reason = yield* permission.ask({
+            id: Permission.ID.create("per_shell_reason"),
+            sessionID,
+            agent,
+            action: "shell",
+            resources: ["printf x"],
+            metadata: { reason: "dynamic-execution" },
+          })
+          expect(reason).toMatchObject({ effect: "ask" })
+          yield* permission.reply({ requestID: reason.id, reply: "reject" })
         }),
     ),
+  )
+
+  it.effect("derives the PowerShell edition from the interpreter path and keeps known opaque parses uncertain", () =>
+    Effect.sync(() => {
+      expect(OrganizationShell.interpreter("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toMatchObject({
+        kind: "powershell",
+        name: "pwsh",
+        edition: "windows",
+      })
+      expect(
+        OrganizationShell.interpreter("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+      ).toMatchObject({ kind: "powershell", name: "powershell", edition: "desktop" })
+      if (process.platform !== "win32") {
+        expect(OrganizationShell.interpreter("/usr/local/bin/pwsh")).toMatchObject({
+          kind: "powershell",
+          name: "pwsh",
+          edition: "unix",
+        })
+      }
+      expect(OrganizationShell.classify("/bin/bash", undefined, ["echo hi"], true)).toMatchObject({
+        commands: ["echo hi"],
+        uncertain: true,
+      })
+    }),
   )
 })
