@@ -128,6 +128,7 @@ describe("MCP managed policy provenance", () => {
         (yield* run('return await tools.opencode.list_mcp_resources({ server: "fixture" })')).output?.output,
       )
       expect(listed.resources).toEqual([{ server: "fixture", name: "Readme", uri: README.uri }])
+      expect(listed.templates.map((template: { uriTemplate: string }) => template.uriTemplate)).toEqual(["docs://{path}"])
       expect(asked.at(-1)).toMatchObject({
         action: "opencode_list_mcp_resources",
         resources: ["fixture"],
@@ -143,6 +144,15 @@ describe("MCP managed policy provenance", () => {
       expect(asked.at(-1)).toMatchObject({
         action: "opencode_read_mcp_resource",
         resources: ["fixture:docs://readme"],
+        metadata: { origins: [{ kind: "mcp", key: "fixture_*", url: server.url }] },
+      })
+      const templateRead = yield* run(
+        'const resource = await tools.opencode.read_mcp_resource({ server: "fixture", uri: "docs://notes" }); return resource.contents[0].text',
+      )
+      expect(templateRead.content).toEqual([text("docs://notes")])
+      expect(asked.at(-1)).toMatchObject({
+        action: "opencode_read_mcp_resource",
+        resources: ["fixture:docs://notes"],
         metadata: { origins: [{ kind: "mcp", key: "fixture_*", url: server.url }] },
       })
       const reads = server.seen.methods.filter((method) => method === "resources/read").length
