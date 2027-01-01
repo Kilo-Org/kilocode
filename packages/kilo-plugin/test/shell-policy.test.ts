@@ -396,7 +396,7 @@ describe("organization shell policy enforcement", () => {
             agent,
             action: "shell",
             resources: [],
-            metadata: { command: "alias p=true; printf x" },
+            metadata: { command: "echo ${x" },
           })
           expect(opaque).toMatchObject({ effect: "ask" })
           yield* permission.reply({ requestID: opaque.id, reply: "reject" })
