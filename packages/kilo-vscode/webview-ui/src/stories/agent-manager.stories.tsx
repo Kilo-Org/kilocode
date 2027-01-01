@@ -32,6 +32,8 @@ import { Icon } from "@kilocode/kilo-ui/icon"
 import { TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
 import { ContextMenu } from "@kilocode/kilo-ui/context-menu"
 import { ThinkingSelectorBase } from "../components/shared/ThinkingSelector"
+import { NewWorktreeDialog } from "../../agent-manager/NewWorktreeDialog"
+import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import { WorktreeOrigin } from "../../agent-manager/WorktreeOrigin"
 import { ProjectsSection } from "../../agent-manager/ProjectsSection"
 import { PRComments } from "../../agent-manager/pr/PRComments"
@@ -2572,4 +2574,20 @@ export const ProjectsAvatars: Story = {
 export const ProjectsAvatars200: Story = {
   name: "Projects — organization avatars 200px",
   render: ProjectsStory,
+}
+
+// The real New Worktree dialog, so tests can drive its prompt and Enhance button.
+const NewWorktreeOpener = () => {
+  const dialog = useDialog()
+  onMount(() => dialog.show(() => <NewWorktreeDialog onClose={() => {}} mode={createModeRouter()} />))
+  return null
+}
+
+export const NewWorktreePrompt: Story = {
+  name: "NewWorktreeDialog — prompt",
+  render: () => (
+    <StoryProviders>
+      <NewWorktreeOpener />
+    </StoryProviders>
+  ),
 }
