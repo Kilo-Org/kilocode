@@ -69,6 +69,10 @@ The field shows **Local repository**, **New worktree**, or the name of the workt
 
 When you delete the last session using a worktree, choose **Keep worktree** or **Delete both**. Deleting the worktree can lose uncommitted changes and unpushed commits. A session can also show its pull request; use the PR filter in the session list to find it.
 
+Kilo Desktop can also remove worktrees automatically. Open **Settings → Cleanup → Worktrees** to configure rules for **merged pull requests**, **deleted sessions**, **archived sessions**, and **inactive sessions**. All rules are off by default. The archived and inactive rules use a 7-day threshold by default: archived accepts 0–365 days (0 means immediately), and inactive accepts 1–365 days. The inactive rule keeps a worktree whose pull request is open.
+
+Automatic cleanup keeps the branch and session history. It only removes worktrees without pinned or busy sessions, a changed checked-out branch, or uncommitted, untracked, or conflicted files.
+
 ## Clone a repository into a new workspace
 
 Select **New workspace** in the sidebar's workspace filter or on the New Session page, then choose a source:
