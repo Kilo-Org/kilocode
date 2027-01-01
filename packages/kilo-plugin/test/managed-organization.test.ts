@@ -1103,7 +1103,6 @@ describe("organization permission policy", () => {
       ])
       expect(ManagedPolicy.decision(toolsOnly, "tool.use", "read:/tmp/file")).toBe("allow")
       for (const section of [
-        { shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
         { mcp_tools: { fallback: "allow", rules: [] } },
         { custom_tools: { fallback: "allow", rules: [] } },
       ]) {
@@ -1114,11 +1113,13 @@ describe("organization permission policy", () => {
         }
       }
       // A single layer with such a section denies the whole policy, matching decide().
-      expect(
-        statements(
-          parsed({ tools: { bash: "deny" } }, { shell: { allowed_shells: ["bash"], fallback: "deny", rules: [] } }),
-        ),
-      ).toEqual(wildcard)
+      expect(statements(parsed({ tools: { bash: "deny" } }, { custom_tools: { fallback: "deny", rules: [] } }))).toEqual(
+        wildcard,
+      )
+      // A shell section is enforced by decide(), so it does not turn every other tool into a wildcard deny.
+      const withShell = statements(parsed({ tools: { bash: "deny" } }, { shell: { allowed_shells: ["bash"], fallback: "deny", rules: [] } }))
+      expect(ManagedPolicy.decision(withShell, "tool.use", "read:/tmp/file")).toBe("allow")
+      expect(ManagedPolicy.decision(withShell, "tool.use", "shell:anything")).toBe("deny")
     }),
   )
 
@@ -2057,8 +2058,11 @@ describe("organization permission policy", () => {
   it.effect("classifies the interpreter a shell evaluation runs under, including Windows paths", () =>
     Effect.sync(() => {
       const kind = (shell: string) => shellKind({ metadata: { shell } } as never)
-      expect(kind("/bin/sh")).toBe("bash")
-      expect(kind("/bin/zsh")).toBe("bash")
+      expect(kind("/bin/sh")).toBe("sh")
+      expect(kind("/bin/zsh")).toBe("zsh")
+      expect(kind("/bin/bash")).toBe("bash")
+      expect(kind("/bin/dash")).toBe("dash")
+      expect(kind("/bin/ksh")).toBe("ksh")
       expect(kind("C:\\Program Files\\Git\\bin\\bash.exe")).toBe("bash")
       expect(kind("pwsh.exe")).toBe("powershell")
       expect(kind("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe("powershell")
