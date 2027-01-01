@@ -58,8 +58,45 @@ describe("desktop account documentation", () => {
     expect(agentTabs).toContain("a new side-by-side tab group by default, or a tab in the active group")
     expect(agentTabs).toContain("doesn't move focus away from the chat you're working in by default")
     expect(agentTabs).toContain("Use **Focus tab** to jump to the new agent tab")
-    expect(agentTabs).toContain("Each chat has a limit on how many agent tabs can be active at once")
+    expect(agentTabs).toContain("Each chat can have at most five active agent tabs opened by its agent")
     expect(agentTabs).toContain("Subagents and peer-agent tabs can't open or start further agent tabs")
+  })
+
+  it("documents agent-opened sessions, approval, placement, focus, limits, and restrictions", () => {
+    const quickstart = read("quickstart.md")
+    const start = quickstart.indexOf("### Agent-opened sessions")
+    const end = quickstart.indexOf("\n### Subagents", start)
+
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+
+    const agentSessions = quickstart.slice(start, end)
+
+    expect(agentSessions).toContain("Kilo Desktop asks for approval before opening the session")
+    expect(agentSessions).toContain("opens in the calling chat's workspace")
+    expect(agentSessions).toContain("local repository or in a new worktree")
+    expect(agentSessions).toContain("isolated from the calling chat")
+    expect(agentSessions).toContain("A new worktree uses the default branch by default")
+    expect(agentSessions).toContain("optional tabs")
+    expect(agentSessions).toContain("opening a session doesn't start an agent automatically")
+    expect(agentSessions).toContain(
+      "start a peer agent in its own session or in a session it created",
+    )
+    expect(agentSessions).toContain("starts working immediately without waiting for you")
+    expect(agentSessions).toContain("doesn't move focus away from the chat you're working in by default")
+    expect(agentSessions).toContain(
+      "opens in a new side-by-side tab group by default, or as a tab in the active group",
+    )
+    expect(agentSessions).toContain("at most three unarchived sessions")
+    expect(agentSessions).toContain("at most five active peer agent chats at once")
+    expect(agentSessions).toContain("Subagents can't open sessions or start peer agents")
+    expect(agentSessions).toContain("can't start further peer agents")
+    expect(agentSessions).toContain(
+      "started by an agent can't open sessions or start further peer agents, including after you restart Kilo Desktop",
+    )
+    expect(agentSessions).toContain(
+      "Agents can only start peer agents in their own session or in a session an agent created",
+    )
   })
 
   it("documents account selection, policy locks, authorization, and recovery states", () => {

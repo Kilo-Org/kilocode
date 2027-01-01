@@ -216,7 +216,20 @@ The agent can open other agent tabs in the current session without you opening t
 - **Open an agent tab without starting work** — the agent can open a new agent tab with an empty input, or with a draft message already in the input. The tab opens in a new side-by-side tab group by default, or as a tab in the active group.
 - **Start a peer agent tab** — the agent can ask to open and immediately start another agent tab with an initial prompt. Kilo Desktop asks for approval first. The approval card shows the proposed tab's initial prompt and where it will open (a new side-by-side tab group by default, or a tab in the active group). Select **Approve** to start it or **Cancel** to decline.
 
-Opening an agent tab doesn't move focus away from the chat you're working in by default. Use **Focus tab** to jump to the new agent tab. Each chat has a limit on how many agent tabs can be active at once, and the agent can't open more until you close one. Subagents and peer-agent tabs can't open or start further agent tabs.
+Opening an agent tab doesn't move focus away from the chat you're working in by default. Use **Focus tab** to jump to the new agent tab. Each chat can have at most five active agent tabs opened by its agent, and the agent can't open more until you close one. Subagents and peer-agent tabs can't open or start further agent tabs.
+
+### Agent-opened sessions
+
+The agent can open a new session from the chat you're working in, so it can split work into a separate conversation without you creating the session yourself. Kilo Desktop asks for approval before opening the session.
+
+- **Workspace and isolation** — the new session opens in the calling chat's workspace. It can run in the workspace's local repository or in a new worktree, so its changes are isolated from the calling chat. A new worktree uses the default branch by default.
+- **Tabs** — the new session can open with optional tabs.
+- **No automatic agent** — opening a session doesn't start an agent automatically.
+- **Start a peer agent** — the agent can start a peer agent in its own session or in a session it created. The peer agent starts working immediately without waiting for you and doesn't move focus away from the chat you're working in by default. It opens in a new side-by-side tab group by default, or as a tab in the active group.
+
+Each chat can create at most three unarchived sessions. Each chat can start at most five active peer agent chats at once.
+
+Subagents can't open sessions or start peer agents, and can't start further peer agents. Chat sessions started by an agent can't open sessions or start further peer agents, including after you restart Kilo Desktop. Agents can only start peer agents in their own session or in a session an agent created.
 
 ### Subagents
 
