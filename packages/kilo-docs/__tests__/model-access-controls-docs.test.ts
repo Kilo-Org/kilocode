@@ -132,7 +132,7 @@ describe("model access controls documentation", () => {
       "Hovering over or focusing the label shows a tooltip with that region's **In** and **Out** prices.",
     )
     expect(pricing).toContain(
-      "When an offering is unavailable in the selected inference region, **Not available in <Region>** appears in place of its price.",
+      "When an offering is unavailable in the selected inference region, **Not available in `<Region>`** appears in place of its price.",
     )
 
     const requestRoutingStart = page.indexOf("#### Request routing")

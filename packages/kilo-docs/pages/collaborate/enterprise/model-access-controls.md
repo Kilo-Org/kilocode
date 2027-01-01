@@ -166,7 +166,7 @@ When your organization selects an inference region (**United States**, **Europea
 - Routers and other models with variable pricing show **Varies**.
 - Offerings available only through your own provider key show **Billed by provider**.
 - When a region costs more than the global list price, a **+N%** surcharge label appears next to its region flag. Hovering over or focusing the label shows a tooltip with that region's **In** and **Out** prices.
-- When an offering is unavailable in the selected inference region, **Not available in <Region>** appears in place of its price.
+- When an offering is unavailable in the selected inference region, **Not available in `<Region>`** appears in place of its price.
 
 ## Filtering Options
 
