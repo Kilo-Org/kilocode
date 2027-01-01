@@ -88,7 +88,7 @@ See [Notebooks](/docs/desktop/features/notebooks) for working with notebooks in 
 
 ## Cleanup
 
-The **Cleanup** section sets automatic cleanup rules for sessions and worktrees. Every rule is off by default. Edits are staged behind a shared **Discard** and **Apply** bar; selecting **Apply** immediately runs cleanup on matching sessions and worktrees. When a rule would delete items, a deletion preview prompts you to confirm before they are permanently deleted. Worktrees with uncommitted changes are skipped, and cleanup never deletes uncommitted changes, branches, or chat history.
+The **Cleanup** section sets automatic cleanup rules for sessions and worktrees. Every rule is off by default. Edits are staged behind a shared **Discard** and **Apply** bar; selecting **Apply** immediately runs cleanup on matching sessions and worktrees. When a rule would delete items, a deletion preview prompts you to confirm before they are permanently deleted. Worktrees with uncommitted changes are skipped, and deleting a worktree never removes branches or session history.
 
 ### Sessions
 

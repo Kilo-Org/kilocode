@@ -23,7 +23,7 @@ describe("desktop cleanup documentation", () => {
     expect(cleanup).toContain("immediately runs cleanup on matching sessions and worktrees")
     expect(cleanup).toContain("deletion preview prompts you to confirm before they are permanently deleted")
     expect(cleanup).toContain("Worktrees with uncommitted changes are skipped")
-    expect(cleanup).toContain("never deletes uncommitted changes, branches, or chat history")
+    expect(cleanup).toContain("deleting a worktree never removes branches or session history")
   })
 
   it("documents Sessions cleanup rules and defaults", () => {
@@ -36,12 +36,11 @@ describe("desktop cleanup documentation", () => {
 
     const sessions = general.slice(start, end)
 
-    expect(sessions).toContain("**Inactive sessions**")
-    expect(sessions).toContain("**Off** (the default), **Archive**, or **Delete**")
+    expect(sessions).toContain("**Inactive sessions** — choose **Off** (the default), **Archive**, or **Delete**")
     expect(sessions).toContain("Defaults to **7** days and accepts **1–365** days")
     expect(sessions).toContain("**Keep sessions with an open pull request**")
     expect(sessions).toContain("**When pull request is merged** and **When pull request is closed**")
-    expect(sessions).toContain("**Off** (the default), **Archive**, or **Delete**")
+    expect(sessions).toContain("each rule chooses **Off** (the default), **Archive**, or **Delete** for sessions whose pull request was merged or closed")
   })
 
   it("documents Worktrees cleanup rules and defaults", () => {
