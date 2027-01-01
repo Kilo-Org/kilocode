@@ -328,6 +328,7 @@
         "zod": "catalog:",
       },
       "devDependencies": {
+        "@kilocode/kilo-e2e": "workspace:*",
         "@opencode/client": "workspace:*",
         "@opencode/server": "workspace:*",
         "@tsconfig/bun": "catalog:",

@@ -13,6 +13,7 @@
     "./managed-policy/report": "./src/managed-policy/report.ts",
     "./managed-policy/manifest": "./src/managed-policy/manifest.ts",
     "./managed-policy/fixture": "./src/managed-policy/fixture.ts",
+    "./docker": "./src/docker.ts",
     "./manifest/managed-policy.v1.json": "./manifest/managed-policy.v1.json",
     "./manifest/managed-policy-baseline.v1.json": "./manifest/managed-policy-baseline.v1.json",
     "./schema/managed-policy-manifest.v1.json": "./schema/managed-policy-manifest.v1.json"

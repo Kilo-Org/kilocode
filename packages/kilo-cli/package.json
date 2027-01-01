@@ -16,7 +16,8 @@
     "test": "bun test --timeout 30000",
     "test:ci": "bun ../../script/kilocode/test/test-runner.ts --ci",
     "typecheck": "tsc --noEmit",
-    "typecheck:tsc": "tsc --noEmit"
+    "typecheck:tsc": "tsc --noEmit",
+    "e2e:cli": "bun script/managed-policy/run.ts"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.6.0",
@@ -44,6 +45,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@kilocode/kilo-e2e": "workspace:*",
     "@opencode/client": "workspace:*",
     "@opencode/server": "workspace:*",
     "@tsconfig/bun": "catalog:",
