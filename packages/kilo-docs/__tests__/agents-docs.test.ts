@@ -16,12 +16,24 @@ describe("agent documentation", () => {
     expect(usingAgents).not.toContain("plan files in `.kilo/plans/` only")
   })
 
-  it("lists only read, glob, and grep for the ask agent in both tabs", () => {
+  it("lists active code agent tools in both tabs", () => {
+    const usingAgents = read("using-agents.md")
+    const codeToolAccess =
+      "Full access to all tools, including `read`, `edit`, `write`, `glob`, `grep`, `bash`, `task`, `webfetch`, `websearch`, `semantic_search`, `todowrite`, `skill`, `question`, `board_read`, `board_post`, plus tools from MCP servers"
+
+    expect(usingAgents.split(codeToolAccess).length - 1).toBe(2)
+    expect(usingAgents).not.toContain(
+      "Full access to all tools: `read`, `edit`, `glob`, `grep`, `bash`, `task`, `webfetch`, plus tools from MCP servers",
+    )
+  })
+
+  it("lists active ask agent tools in both tabs", () => {
     const usingAgents = read("using-agents.md")
     const askToolAccess =
-      "Read-only tools (`read`, `glob`, `grep`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked."
+      "Read-only tools (`read`, `glob`, `grep`, `semantic_search`), web tools (`webfetch`, `websearch`), workflow tools (`skill`, `question`), board tools (`board_read`, `board_post`), read-only bash commands (`cat`, `grep`, `git log`, `git diff`, `jq`, etc.), and MCP tools (with user approval). All write operations are blocked."
 
     expect(usingAgents.split(askToolAccess).length - 1).toBe(2)
+    expect(usingAgents).not.toContain("Read-only tools (`read`, `glob`, `grep`), read-only bash commands")
     expect(usingAgents).not.toContain("`read`, `glob`, `grep`, `list`")
   })
 
