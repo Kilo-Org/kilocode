@@ -4759,5 +4759,1626 @@
       }
     }
   },
-  "digest": "c2dfd802cab45aaa5e44f84ae2376d6c6819d1dcbbb7805ba3e491195e4707cf"
+  "ga": {
+    "enrollment": [
+      {
+        "id": "GA-01-sso-selection",
+        "title": "SSO selection of an Enterprise organization leaves an unassigned member neutral",
+        "group": "GA",
+        "category": "sso-selection",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "team",
+          "gate": "enabled",
+          "policies": [],
+          "memberGroups": [],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-01-step-1",
+            "title": "Selecting the Enterprise organization reports an unassigned unlock member as neutral",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "select-sso",
+              "organization": "primary",
+              "plan": "enterprise"
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-02-unlinked-drafts",
+        "title": "Unlinked policy drafts do not enroll members or change the member response",
+        "group": "GA",
+        "category": "unlinked-drafts",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "enterprise",
+          "gate": "enabled",
+          "policies": [],
+          "memberGroups": [],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-02-step-1",
+            "title": "A newly created unlinked agent permissions draft remains neutral",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            }
+          },
+          {
+            "id": "GA-02-step-2",
+            "title": "An unlinked lock draft remains neutral",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "draft",
+              "id": "lock-draft",
+              "kind": "client_configuration",
+              "document": {},
+              "restrictToOrganization": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-03-default-targeting",
+        "title": "Default policy targeting enrolls members and delivers managed schema v2",
+        "group": "GA",
+        "category": "default-targeting",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "enterprise",
+          "gate": "enabled",
+          "policies": [],
+          "memberGroups": [],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-03-step-1",
+            "title": "A draft assigned to the default target before linking stays neutral",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "draft",
+              "id": "default-policy",
+              "kind": "agent_permissions",
+              "document": {
+                "tools": {
+                  "bash": "deny"
+                }
+              }
+            }
+          },
+          {
+            "id": "GA-03-step-2",
+            "title": "Linking the draft to the default target enrolls the member",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            },
+            "mutation": {
+              "op": "attach",
+              "id": "default-policy",
+              "target": "default"
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-04-group-targeting",
+        "title": "Group-targeted assignments enroll only members of that group",
+        "group": "GA",
+        "category": "group-targeting",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "enterprise",
+          "gate": "enabled",
+          "policies": [],
+          "memberGroups": [],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-04-step-1",
+            "title": "A group policy draft is not applicable before being linked",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "draft",
+              "id": "group-policy",
+              "kind": "agent_permissions",
+              "document": {
+                "tools": {
+                  "webfetch": "ask"
+                }
+              }
+            }
+          },
+          {
+            "id": "GA-04-step-2",
+            "title": "Linking the policy to a group the member has not joined stays neutral",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "attach",
+              "id": "group-policy",
+              "target": "member-group"
+            }
+          },
+          {
+            "id": "GA-04-step-3",
+            "title": "Joining the targeted group enrolls the member",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            },
+            "mutation": {
+              "op": "join-group",
+              "group": "member"
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-05-first-attach",
+        "title": "First attachment moves a neutral member to managed schema v2 and rotates validators",
+        "group": "GA",
+        "category": "first-attach",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "enterprise",
+          "gate": "enabled",
+          "policies": [
+            {
+              "id": "first-policy",
+              "kind": "agent_permissions",
+              "document": {
+                "tools": {
+                  "read": "deny"
+                }
+              },
+              "linked": "unlinked"
+            }
+          ],
+          "memberGroups": [],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-05-step-1",
+            "title": "The neutral reply carries a strong validator before the first attach",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            }
+          },
+          {
+            "id": "GA-05-step-2",
+            "title": "First attach delivers managed schema v2 and invalidates the neutral validator",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            },
+            "mutation": {
+              "op": "attach",
+              "id": "first-policy",
+              "target": "default"
+            }
+          },
+          {
+            "id": "GA-05-step-3",
+            "title": "A later revalidation uses the exact new managed validator",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false,
+                "revalidate": "304"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-06-last-removal",
+        "title": "Removing the last applicable assignment returns the member to neutral",
+        "group": "GA",
+        "category": "last-removal",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "enterprise",
+          "gate": "enabled",
+          "policies": [
+            {
+              "id": "default-policy",
+              "kind": "agent_permissions",
+              "document": {
+                "tools": {
+                  "bash": "deny"
+                }
+              },
+              "linked": "default"
+            },
+            {
+              "id": "group-policy",
+              "kind": "agent_permissions",
+              "document": {
+                "tools": {
+                  "read": "deny"
+                }
+              },
+              "linked": "member-group"
+            }
+          ],
+          "memberGroups": [
+            "member"
+          ],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-06-step-1",
+            "title": "Both applicable links begin enrolled",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            }
+          },
+          {
+            "id": "GA-06-step-2",
+            "title": "Removing the default link keeps the member managed through the group link",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            },
+            "mutation": {
+              "op": "detach",
+              "id": "default-policy"
+            }
+          },
+          {
+            "id": "GA-06-step-3",
+            "title": "Removing the last applicable link returns neutral schema v1 and invalidates the managed validator",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "leave-group",
+              "group": "member"
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-07-lock-only",
+        "title": "A lock-only Client Configuration enrolls empty managed policy and locks the account",
+        "group": "GA",
+        "category": "lock-only",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "enterprise",
+          "gate": "enabled",
+          "policies": [
+            {
+              "id": "lock-policy",
+              "kind": "client_configuration",
+              "document": {},
+              "linked": "unlinked",
+              "restrictToOrganization": true
+            }
+          ],
+          "memberGroups": [],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-07-step-1",
+            "title": "An unlinked lock draft leaves the member neutral and unlocked",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            }
+          },
+          {
+            "id": "GA-07-step-2",
+            "title": "Linking the lock enrolls managed empty policy and locks the organization",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": "primary"
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": true
+              }
+            },
+            "mutation": {
+              "op": "attach",
+              "id": "lock-policy",
+              "target": "default"
+            }
+          },
+          {
+            "id": "GA-07-step-3",
+            "title": "Removing the lock returns neutral access and clears the lock",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "detach",
+              "id": "lock-policy"
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-08-empty-assignment",
+        "title": "Empty agent and client configuration assignments still deliver managed schema v2",
+        "group": "GA",
+        "category": "empty-assignment",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "enterprise",
+          "gate": "enabled",
+          "policies": [
+            {
+              "id": "empty-agent",
+              "kind": "agent_permissions",
+              "document": {},
+              "linked": "unlinked"
+            },
+            {
+              "id": "empty-config",
+              "kind": "client_configuration",
+              "document": {},
+              "linked": "unlinked"
+            }
+          ],
+          "memberGroups": [],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-08-step-1",
+            "title": "Unlinked empty policies keep the member neutral",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            }
+          },
+          {
+            "id": "GA-08-step-2",
+            "title": "Linking an empty agent permissions assignment delivers a managed layer",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            },
+            "mutation": {
+              "op": "attach",
+              "id": "empty-agent",
+              "target": "default"
+            }
+          },
+          {
+            "id": "GA-08-step-3",
+            "title": "Linking an empty client configuration assignment stays managed with no configuration flags",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            },
+            "mutation": {
+              "op": "attach",
+              "id": "empty-config",
+              "target": "default"
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-09-non-enterprise-control",
+        "title": "Non-Enterprise organizations ignore assignments and locks and return neutral",
+        "group": "GA",
+        "category": "non-enterprise-control",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "initial": {
+          "organization": "primary",
+          "plan": "team",
+          "gate": "enabled",
+          "policies": [
+            {
+              "id": "team-lock",
+              "kind": "client_configuration",
+              "document": {},
+              "linked": "default",
+              "restrictToOrganization": true
+            }
+          ],
+          "memberGroups": [
+            "member"
+          ],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-09-step-1",
+            "title": "A linked lock in a non-Enterprise organization stays neutral and unlocked",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            }
+          },
+          {
+            "id": "GA-09-step-2",
+            "title": "Switching the organization to Enterprise activates the existing lock assignment",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": "primary"
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": true
+              }
+            },
+            "mutation": {
+              "op": "set-plan",
+              "plan": "enterprise"
+            }
+          },
+          {
+            "id": "GA-09-step-3",
+            "title": "Returning the organization to non-Enterprise is neutral and unlocked again",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "set-plan",
+              "plan": "team"
+            }
+          }
+        ]
+      },
+      {
+        "id": "GA-10-stale-context",
+        "title": "Membership loss and organization switches invalidate stale managed context",
+        "group": "GA",
+        "category": "stale-context",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "fixture": {
+          "multiOrganization": true
+        },
+        "initial": {
+          "organization": "primary",
+          "plan": "enterprise",
+          "gate": "enabled",
+          "policies": [
+            {
+              "id": "group-policy",
+              "kind": "agent_permissions",
+              "document": {
+                "tools": {
+                  "read": "deny"
+                }
+              },
+              "linked": "member-group"
+            },
+            {
+              "id": "group-lock",
+              "kind": "client_configuration",
+              "document": {},
+              "linked": "member-group",
+              "restrictToOrganization": true
+            }
+          ],
+          "memberGroups": [
+            "member"
+          ],
+          "revision": 1
+        },
+        "steps": [
+          {
+            "id": "GA-10-step-1",
+            "title": "The group-linked policy enrolls and locks the member",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": "primary"
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            }
+          },
+          {
+            "id": "GA-10-step-2",
+            "title": "Losing the group membership removes the last link and invalidates the managed validator",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": null
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "neutral"
+              }
+            },
+            "mutation": {
+              "op": "leave-group",
+              "group": "member"
+            }
+          },
+          {
+            "id": "GA-10-step-3",
+            "title": "Rejoining the group restores managed enrollment and the lock",
+            "expect": {
+              "profile": {
+                "status": "available",
+                "organizations": [
+                  {
+                    "id": "primary",
+                    "managed": true
+                  }
+                ],
+                "lockedOrganizationId": "primary"
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 2,
+                "managed": true,
+                "empty": false,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "managed",
+                "empty": false
+              }
+            },
+            "mutation": {
+              "op": "join-group",
+              "group": "member"
+            }
+          },
+          {
+            "id": "GA-10-step-4",
+            "title": "A token for another organization reports locked_elsewhere and cannot reuse the primary validator",
+            "expect": {
+              "profile": {
+                "status": "locked_elsewhere",
+                "organizations": [
+                  {
+                    "id": "second",
+                    "managed": false
+                  }
+                ],
+                "lockedOrganizationId": "primary"
+              },
+              "policy": {
+                "status": 200,
+                "schemaVersion": 1,
+                "managed": false,
+                "empty": true,
+                "revalidate": "200"
+              },
+              "client": {
+                "outcome": "fail-closed",
+                "reason": "locked_elsewhere"
+              }
+            },
+            "tokenOrganization": "second"
+          }
+        ]
+      }
+    ],
+    "compatibility": [
+      {
+        "id": "COMPAT-01-old-client-refusal",
+        "title": "Schema-1-only readers refuse the pre-fix managed response with update-required",
+        "group": "COMPAT",
+        "category": "old-client-refusal",
+        "executionModes": [
+          "fixture"
+        ],
+        "steps": [
+          {
+            "id": "COMPAT-01-step-1",
+            "title": "The pre-fix response for an unassigned member is managed schema v2",
+            "response": "pre-fix-unassigned-managed-empty",
+            "expect": {
+              "current": {
+                "outcome": "managed",
+                "empty": true
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                },
+                "v2-prefix": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "COMPAT-02-neutral-unassigned",
+        "title": "Neutral schema v1 grants unassigned members access without an upgrade prompt",
+        "group": "COMPAT",
+        "category": "neutral-access",
+        "executionModes": [
+          "fixture",
+          "cloud-api"
+        ],
+        "steps": [
+          {
+            "id": "COMPAT-02-step-1",
+            "title": "The fixed neutral response is accepted by current and schema-1-only readers",
+            "response": "neutral-unassigned-v1",
+            "expect": {
+              "current": {
+                "outcome": "neutral"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "neutral"
+                },
+                "v2-prefix": {
+                  "outcome": "neutral"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "COMPAT-03-strict-managed-failure",
+        "title": "Strict managed failures never downgrade to neutral access",
+        "group": "COMPAT",
+        "category": "strict-managed-failure",
+        "executionModes": [
+          "fixture"
+        ],
+        "steps": [
+          {
+            "id": "COMPAT-03-step-1",
+            "title": "An invalid managed envelope fails closed",
+            "response": "invalid-envelope",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "invalid-response"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                },
+                "v2-prefix": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-03-step-2",
+            "title": "A response for another organization fails closed",
+            "response": "wrong-organization",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "invalid-response"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                },
+                "v2-prefix": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-03-step-3",
+            "title": "A missing or invalid attachment fails closed through the transport failure",
+            "response": "missing-attachment",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "transport"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "unavailable",
+                  "reason": "transport"
+                },
+                "v2-prefix": {
+                  "outcome": "unavailable",
+                  "reason": "transport"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "COMPAT-04-outage-recovery",
+        "title": "Fresh policies survive a service outage and expired policies recover after it",
+        "group": "COMPAT",
+        "category": "outage-recovery",
+        "executionModes": [
+          "fixture"
+        ],
+        "steps": [
+          {
+            "id": "COMPAT-04-step-1",
+            "title": "A managed policy is fetched before the outage",
+            "response": "managed-v2-read-deny",
+            "expect": {
+              "current": {
+                "outcome": "managed",
+                "empty": false,
+                "decision": {
+                  "tool": "read",
+                  "effect": "deny"
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-04-step-2",
+            "title": "A fresh cached policy keeps serving during the service outage",
+            "response": "outage",
+            "cache": {
+              "kind": "seeded",
+              "response": "managed-v2-read-deny",
+              "ageSeconds": 60
+            },
+            "expect": {
+              "current": {
+                "outcome": "managed",
+                "empty": false,
+                "decision": {
+                  "tool": "read",
+                  "effect": "deny"
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-04-step-3",
+            "title": "An expired cache during the outage fails closed as unavailable",
+            "response": "outage",
+            "cache": {
+              "kind": "seeded",
+              "response": "managed-v2-read-deny",
+              "ageSeconds": 400,
+              "expired": true
+            },
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "transport"
+              }
+            }
+          },
+          {
+            "id": "COMPAT-04-step-4",
+            "title": "A valid response after recovery restores managed enforcement",
+            "response": "managed-v2-read-deny",
+            "cache": {
+              "kind": "seeded",
+              "response": "managed-v2-read-deny",
+              "ageSeconds": 400,
+              "expired": true
+            },
+            "expect": {
+              "current": {
+                "outcome": "managed",
+                "empty": false,
+                "decision": {
+                  "tool": "read",
+                  "effect": "deny"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "COMPAT-05-mid-approval-edit",
+        "title": "A policy revision delivered while approval is pending rejects the pending action",
+        "group": "COMPAT",
+        "category": "mid-approval-edit",
+        "executionModes": [
+          "fixture"
+        ],
+        "steps": [
+          {
+            "id": "COMPAT-05-step-1",
+            "title": "The pending approval is evaluated under the asking revision",
+            "response": "managed-v2-shell-ask",
+            "expect": {
+              "current": {
+                "outcome": "managed",
+                "empty": false,
+                "decision": {
+                  "tool": "bash",
+                  "effect": "ask"
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-05-step-2",
+            "title": "Refreshing mid-approval receives the denying revision",
+            "response": "managed-v2-shell-deny",
+            "refresh": true,
+            "expect": {
+              "current": {
+                "outcome": "managed",
+                "empty": false,
+                "decision": {
+                  "tool": "bash",
+                  "effect": "deny"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "COMPAT-06-future-version",
+        "title": "Future schema and layer versions refuse managed work as update-required",
+        "group": "COMPAT",
+        "category": "future-version",
+        "executionModes": [
+          "fixture"
+        ],
+        "steps": [
+          {
+            "id": "COMPAT-06-step-1",
+            "title": "A future envelope schema version is refused",
+            "response": "future-version",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "unsupported-version"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                },
+                "v2-prefix": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-06-step-2",
+            "title": "A future layer schema version is refused",
+            "response": "future-layer",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "unsupported-version"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                },
+                "v2-prefix": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-06-step-3",
+            "title": "Mixed known and future layer versions are refused",
+            "response": "mixed-layer-version",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "unsupported-version"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                },
+                "v2-prefix": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "COMPAT-07-upgrade-without-cache-deletion",
+        "title": "Upgraded readers refuse retained managed schema v1 cache without deleting the cache",
+        "group": "COMPAT",
+        "category": "upgrade-without-cache-deletion",
+        "executionModes": [
+          "fixture"
+        ],
+        "steps": [
+          {
+            "id": "COMPAT-07-step-1",
+            "title": "Schema-1-only readers accept managed schema v1 while current readers refuse it",
+            "response": "managed-v1",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "unsupported-version"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "managed",
+                  "empty": false
+                },
+                "v2-prefix": {
+                  "outcome": "managed",
+                  "empty": false
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-07-step-2",
+            "title": "An upgraded reader ignores the retained managed v1 entry and validator and fetches the v2 reply",
+            "response": "managed-v2-read-deny",
+            "cache": {
+              "kind": "seeded",
+              "response": "managed-v1",
+              "ageSeconds": 1
+            },
+            "expect": {
+              "current": {
+                "outcome": "managed",
+                "empty": false,
+                "decision": {
+                  "tool": "read",
+                  "effect": "deny"
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-07-step-3",
+            "title": "A retained neutral schema v1 entry remains accepted without cache deletion",
+            "response": "neutral-unassigned-v1",
+            "cache": {
+              "kind": "seeded",
+              "response": "neutral-unassigned-v1",
+              "ageSeconds": 1
+            },
+            "expect": {
+              "current": {
+                "outcome": "neutral"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "neutral"
+                },
+                "v2-prefix": {
+                  "outcome": "neutral"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "COMPAT-08-prefix-v2-control",
+        "title": "Pre-fix v2 schema-1-only controls match shipped v1 7.9.0 outcomes",
+        "group": "COMPAT",
+        "category": "prefix-v2-control",
+        "executionModes": [
+          "fixture"
+        ],
+        "steps": [
+          {
+            "id": "COMPAT-08-step-1",
+            "title": "Both controls refuse the pre-fix managed response",
+            "response": "pre-fix-unassigned-managed-empty",
+            "expect": {
+              "current": {
+                "outcome": "managed",
+                "empty": true
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                },
+                "v2-prefix": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-08-step-2",
+            "title": "Both controls accept the neutral schema v1 response",
+            "response": "neutral-unassigned-v1",
+            "expect": {
+              "current": {
+                "outcome": "neutral"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "neutral"
+                },
+                "v2-prefix": {
+                  "outcome": "neutral"
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-08-step-3",
+            "title": "Both controls refuse a future schema version",
+            "response": "future-version",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "unsupported-version"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                },
+                "v2-prefix": {
+                  "outcome": "update-required",
+                  "message": "Update Kilo to use this organization's permission policy."
+                }
+              }
+            }
+          },
+          {
+            "id": "COMPAT-08-step-4",
+            "title": "Both controls accept managed schema v1 while the current reader refuses it",
+            "response": "managed-v1",
+            "expect": {
+              "current": {
+                "outcome": "unavailable",
+                "reason": "unsupported-version"
+              },
+              "controls": {
+                "v1-7.9.0": {
+                  "outcome": "managed",
+                  "empty": false
+                },
+                "v2-prefix": {
+                  "outcome": "managed",
+                  "empty": false
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "executionModes": [
+      {
+        "id": "fixture",
+        "description": "Loopback profile, issuer, model and MCP servers with local authenticated tokens",
+        "authenticated": true,
+        "transitions": true,
+        "env": []
+      },
+      {
+        "id": "cloud-api",
+        "description": "Authenticated real Cloud API reads with operator-driven enrollment transitions",
+        "authenticated": true,
+        "transitions": true,
+        "env": [
+          "KILO_E2E_MANAGED_POLICY_MODE",
+          "KILO_E2E_CLOUD_API_URL",
+          "KILO_E2E_CLOUD_API_ORG_ID",
+          "KILO_E2E_CLOUD_API_TOKEN",
+          "KILO_E2E_CLOUD_API_OS",
+          "KILO_E2E_CLOUD_API_APPROVED_SCOPE",
+          "KILO_E2E_CLOUD_API_DEPLOYED_REVISION"
+        ]
+      }
+    ]
+  },
+  "digest": "067dc01591a614b047ec689c0d56c538e0fdd38078dd0dbad9fd72d170090b34"
 }

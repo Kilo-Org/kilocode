@@ -9,6 +9,7 @@ import {
   checkManagedPolicyManifest,
   diffManagedPolicyManifest,
   managedPolicyJsonSchema,
+  manifestLegacyContentDigest,
   type ManagedPolicyManifest,
 } from "../src/managed-policy/manifest"
 import { V1_SOURCE } from "../src/managed-policy/revision"
@@ -101,11 +102,12 @@ async function compareCommand(sourceDir: string) {
   const source = v1Manifest(await loadV1Catalog(sourceDir))
   const current = buildManagedPolicyManifest()
   const diff = diffManagedPolicyManifest(current, source)
+  const legacyDigest = manifestLegacyContentDigest(current)
   if (diff.missing.length) console.log(`missing from port: ${diff.missing.join(", ")}`)
   if (diff.unexpected.length) console.log(`not in v1 source: ${diff.unexpected.join(", ")}`)
   if (diff.changed.length) console.log(`changed vs v1 source: ${diff.changed.join(", ")}`)
-  if (current.digest !== source.digest) console.log(`digest differs: port ${current.digest}, v1 ${source.digest}`)
-  if (diff.missing.length || diff.unexpected.length || diff.changed.length || current.digest !== source.digest) {
+  if (legacyDigest !== source.digest) console.log(`digest differs: port ${legacyDigest}, v1 ${source.digest}`)
+  if (diff.missing.length || diff.unexpected.length || diff.changed.length || legacyDigest !== source.digest) {
     process.exit(1)
   }
   console.log(`Catalog matches v1 source content (${source.cases.length} cases, ${source.zsh.ids.length} zsh IDs)`)

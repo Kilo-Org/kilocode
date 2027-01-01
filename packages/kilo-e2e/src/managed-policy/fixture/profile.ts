@@ -1,5 +1,6 @@
 import type { ManagedPolicyContext } from "../context"
 import { handleCloudRequest } from "./cloud"
+import { gaPolicyEndpoint, gaProfileContext } from "./enrollment"
 import { chatCompletion, managedPolicyModelCatalog } from "./model"
 import { knownOrganizations, organizationList } from "./organizations"
 import { activePolicyDoc } from "./policy"
@@ -37,6 +38,35 @@ function policyDocument(state: FixtureState, organization: string, context: Mana
   return { ...document, organization_id: organization, revision: state.revision, max_age_seconds: maxAge }
 }
 
+function handleGaPolicy(
+  request: Request,
+  url: URL,
+  grant: Grant,
+  state: FixtureState,
+): Response {
+  const matched = /^\/api\/organizations\/([^/]+)\/policy\/permission$/.exec(url.pathname)
+  const org = matched?.[1]?.toLowerCase()
+  if (!org || !grant.org || org !== grant.org.toLowerCase() || !knownOrganizations(state).has(org)) {
+    return Response.json({ error: "forbidden" }, { status: 403 })
+  }
+  const keys = [...url.searchParams.keys()]
+  const os = url.searchParams.get("os") ?? undefined
+  if (keys.some((key) => key !== "os") || (os !== undefined && !["linux", "macos", "windows", "other"].includes(os))) {
+    return Response.json({ error: "invalid_request" }, { status: 400 })
+  }
+  const result = gaPolicyEndpoint(state, org, os)
+  if (!result) return Response.json({ error: "not_found" }, { status: 404 })
+  if (result.status !== 200) return Response.json({ error: result.error }, { status: result.status })
+  const headers = {
+    etag: result.etag,
+    "content-type": "application/vnd.kilo.permission-policy+json",
+    "cache-control": `private, max-age=${result.maxAge}`,
+  }
+  if (request.headers.get("If-None-Match") === result.etag) return new Response(null, { status: 304, headers })
+  state.policyFetchLog.push(state.ga?.revision ?? state.revision)
+  return Response.json(result.document, { headers })
+}
+
 function handlePolicy(
   request: Request,
   url: URL,
@@ -44,6 +74,7 @@ function handlePolicy(
   state: FixtureState,
   context: ManagedPolicyContext,
 ): Response {
+  if (state.ga) return handleGaPolicy(request, url, grant, state)
   const matched = /^\/api\/organizations\/([^/]+)\/policy\/permission$/.exec(url.pathname)
   const org = matched?.[1]?.toLowerCase()
   if (!org || !grant.org || org !== grant.org.toLowerCase() || !knownOrganizations(state).has(org)) {
@@ -65,6 +96,16 @@ function profilePayload(state: FixtureState, url: URL, grant: Grant) {
     hasPersonalAccount: state.profile.hasPersonalAccount !== false,
   }
   if (url.searchParams.get("client_context") !== "v1") return base
+  if (state.ga) {
+    return {
+      ...base,
+      clientContext: gaProfileContext(state.ga, {
+        organizations: organizations.map((item) => ({ id: item.id, name: item.name })),
+        selected: grant.org ?? organizationID,
+        accessBlocked: state.profile.accessBlocked,
+      }),
+    }
+  }
   if (state.profile.locked) {
     return {
       ...base,
@@ -93,7 +134,11 @@ function handleAccount(url: URL, grant: Grant, state: FixtureState): Response {
   if (url.pathname === "/api/profile/balance") return Response.json({ balance: 100, isDepleted: false })
   if (url.pathname === "/api/organizations") return Response.json({ organizations: organizationList(state) })
   if (url.pathname !== "/api/profile") return Response.json({ error: "not_found" }, { status: 404 })
-  return Response.json(profilePayload(state, url, grant))
+  const response = Response.json(profilePayload(state, url, grant))
+  if (url.searchParams.get("client_context") === "v1" && state.ga) {
+    response.headers.set("cache-control", "private, no-store")
+  }
+  return response
 }
 
 function organizationPayload(state: FixtureState, id: string) {

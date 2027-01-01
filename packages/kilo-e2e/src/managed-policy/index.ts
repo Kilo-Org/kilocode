@@ -1,4 +1,7 @@
+export * from "./cloud-api"
+export * from "./compat-controls"
 export * from "./context"
+export * from "./ga"
 export * from "./manifest"
 export * from "./report"
 export * from "./revision"

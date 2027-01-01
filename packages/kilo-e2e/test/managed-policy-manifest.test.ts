@@ -7,6 +7,7 @@ import {
   buildManagedPolicyManifestDocument,
   checkManagedPolicyManifest,
   manifestContentDigest,
+  manifestLegacyContentDigest,
   managedPolicyJsonSchema,
   ManifestError,
   validateManagedPolicyManifest,
@@ -57,7 +58,17 @@ describe("portable managed policy manifest", () => {
   test("matches the recorded v1 baseline snapshot for all 106 Bash and 11 zsh entries", async () => {
     const manifest = buildManagedPolicyManifest()
     const baseline = (await readJson("../manifest/managed-policy-baseline.v1.json")) as ManagedPolicyManifest
-    expect(manifest).toEqual(baseline)
+    expect(manifest.cases).toEqual(baseline.cases)
+    expect(manifest.history).toEqual(baseline.history)
+    expect(manifest.groups).toEqual(baseline.groups)
+    expect(manifest.matrix).toEqual(baseline.matrix)
+    expect(manifest.zsh).toEqual(baseline.zsh)
+    expect(manifest.v2).toEqual(baseline.v2)
+    expect(manifest.source).toEqual(baseline.source)
+    expect(manifest.context).toEqual(baseline.context)
+    expect(manifestLegacyContentDigest(manifest)).toBe(baseline.digest)
+    expect(manifest.ga?.enrollment.map((entry) => entry.id)).toHaveLength(10)
+    expect(manifest.ga?.compatibility.map((entry) => entry.id)).toHaveLength(8)
     expect(manifest.cases).toHaveLength(106)
     expect(manifest.matrix).toEqual({ bash: 106, zsh: 11 })
     expect(manifest.zsh.ids).toHaveLength(11)

@@ -1,3 +1,4 @@
+import type { GaCloudState } from "../ga/types"
 import type {
   CloudSessionCall,
   CloudSessionFixture,
@@ -43,4 +44,5 @@ export type FixtureState = {
   cloudExports: CloudSessionRawExport[]
   profile: ProfileOptions
   calls: McpCall[]
+  ga?: GaCloudState
 }

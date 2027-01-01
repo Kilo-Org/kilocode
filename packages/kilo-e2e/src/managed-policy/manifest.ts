@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto"
 import z from "zod"
 import { MANAGED_POLICY_CONTEXT_TOKENS, MANAGED_POLICY_TOKENS } from "./context"
+import { buildGaCatalog } from "./ga"
+import { GaCatalogSchema } from "./ga/schema"
+import type { GaCatalog } from "./ga/types"
 import { V1_SOURCE } from "./revision"
 import { buildChatScenarios, reload, ZSH_SCENARIO_SELECTORS } from "./scenarios/index"
 import { cloudHistoryScenarios } from "./scenarios/history"
@@ -230,6 +233,7 @@ export const ManagedPolicyManifestSchema = z.strictObject({
   cases: z.array(ManagedPolicyCaseSchema),
   history: z.array(HistoryCaseSchema),
   v2: V2CompatSchema,
+  ga: GaCatalogSchema.optional(),
   digest: sha256,
 })
 
@@ -370,6 +374,23 @@ function assertUniqueManifestIds(cases: readonly { id: string }[], history: read
   }
 }
 
+function assertUniqueGaIds(manifest: Pick<ManagedPolicyManifest, "cases" | "history" | "ga">) {
+  const seen = new Set([...manifest.cases, ...manifest.history].map((row) => row.id))
+  if (!manifest.ga) return
+  for (const row of [...manifest.ga.enrollment, ...manifest.ga.compatibility]) {
+    if (seen.has(row.id)) throw new ManifestError("duplicate", `Duplicate managed policy case id: ${row.id}`)
+    seen.add(row.id)
+  }
+}
+
+function assertUniqueGaSections(ga: GaCatalog) {
+  const seen = new Set<string>()
+  for (const row of [...ga.enrollment, ...ga.compatibility]) {
+    if (seen.has(row.id)) throw new ManifestError("duplicate", `Duplicate GA managed policy case id: ${row.id}`)
+    seen.add(row.id)
+  }
+}
+
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`
   if (value && typeof value === "object") {
@@ -381,9 +402,10 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null"
 }
 
-type ManifestContent = Pick<ManagedPolicyManifest, "groups" | "matrix" | "zsh" | "cases" | "history" | "v2">
+type ManifestLegacyContent = Pick<ManagedPolicyManifest, "groups" | "matrix" | "zsh" | "cases" | "history" | "v2">
+type ManifestContent = ManifestLegacyContent & Pick<ManagedPolicyManifest, "ga">
 
-function manifestContent(manifest: ManifestContent) {
+function legacyManifestContent(manifest: ManifestLegacyContent) {
   return {
     groups: manifest.groups,
     matrix: manifest.matrix,
@@ -394,8 +416,19 @@ function manifestContent(manifest: ManifestContent) {
   }
 }
 
+function manifestContent(manifest: ManifestContent) {
+  return {
+    ...legacyManifestContent(manifest),
+    ...(manifest.ga === undefined ? {} : { ga: manifest.ga }),
+  }
+}
+
 export function manifestContentDigest(content: ManifestContent): string {
   return createHash("sha256").update(canonicalJson(manifestContent(content))).digest("hex")
+}
+
+export function manifestLegacyContentDigest(content: ManifestLegacyContent): string {
+  return createHash("sha256").update(canonicalJson(legacyManifestContent(content))).digest("hex")
 }
 
 export function buildManagedPolicyManifestDocument(input: {
@@ -405,6 +438,7 @@ export function buildManagedPolicyManifestDocument(input: {
   history: readonly CloudHistoryScenario[]
   selectors: readonly string[]
   source?: ManagedPolicySource
+  ga?: GaCatalog
 }): ManagedPolicyManifest {
   const cases: ManifestCase[] = jsonClone([
     ...input.ui.map(serializeUiScenario),
@@ -428,7 +462,9 @@ export function buildManagedPolicyManifestDocument(input: {
     cases,
     history,
     v2,
+    ...(input.ga ? { ga: jsonClone(input.ga) } : {}),
   }
+  if (input.ga) assertUniqueGaSections(input.ga)
   const source = jsonClone((input.source ?? V1_SOURCE) as ManagedPolicySource)
 
   return jsonClone<ManagedPolicyManifest>({
@@ -448,6 +484,7 @@ export function buildManagedPolicyManifest(): ManagedPolicyManifest {
     reload,
     history: cloudHistoryScenarios,
     selectors: ZSH_SCENARIO_SELECTORS,
+    ga: buildGaCatalog(),
   })
 }
 
@@ -464,6 +501,8 @@ export function validateManagedPolicyManifest(input: unknown): ManagedPolicyMani
     throw new ManifestError("invalid", `Invalid managed policy manifest: ${parseErrorMessage(parsed.error)}`)
   }
   assertUniqueManifestIds(parsed.data.cases, parsed.data.history)
+  assertUniqueGaIds(parsed.data)
+  if (parsed.data.ga) assertUniqueGaSections(parsed.data.ga)
   const caseIds = parsed.data.cases.map((row) => row.id).sort()
   const supportIds = Object.keys(parsed.data.v2.caseSupport).sort()
   if (
@@ -533,6 +572,9 @@ export function assertManagedPolicyManifestFresh(
   if (diff.changed.length) {
     throw new ManifestError("changed", `Manifest entries differ from the current catalog: ${diff.changed.join(", ")}`)
   }
+  if (canonicalJson(manifest.ga) !== canonicalJson(current.ga)) {
+    throw new ManifestError("changed", "Manifest GA catalog differs from the current catalog")
+  }
   if (manifest.digest !== current.digest) {
     throw new ManifestError("stale", "Manifest digest does not match the current catalog")
   }
@@ -553,8 +595,8 @@ export function assertManagedPolicyBaseline(
   if (diff.changed.length) {
     throw new ManifestError("changed", `Manifest entries differ from v1 baseline: ${diff.changed.join(", ")}`)
   }
-  if (manifest.digest !== baseline.digest) {
-    throw new ManifestError("stale", "Manifest digest differs from the v1 baseline snapshot")
+  if (manifestLegacyContentDigest(manifest) !== baseline.digest) {
+    throw new ManifestError("stale", "Manifest legacy v1 digest differs from the v1 baseline snapshot")
   }
 }
 
