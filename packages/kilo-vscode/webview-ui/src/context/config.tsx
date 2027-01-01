@@ -220,6 +220,7 @@ function loadedSettings(message: ExtensionMessage): Record<string, unknown> | un
   }
   if (message.type === "chatSettingsLoaded") {
     return {
+      showSessionActions: message.settings.showSessionActions,
       "chat.shiftTabCyclesVariant": message.settings.shiftTabCyclesVariant,
       agentManagerSplash: message.settings.agentManagerSplash,
       browserAutomation: message.settings.browserAutomation,
