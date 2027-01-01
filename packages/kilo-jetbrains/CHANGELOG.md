@@ -868,6 +868,24 @@
 
 ## [Unreleased]
 
+## [7.2.2-rc.1] - 2027-01-01
+
+### Added
+
+- Expose the Agent Manager MCP server in JetBrains **Integrations** settings: agents can create worktrees and Cloud workspaces with starting prompts, read pull request status as shown in the UI, and list or run workflows in sessions. Kilo core registers the server for open projects and sessions, and turning the toggle off stops the local server and unregisters it.
+- Create worktrees from branches that exist only on `origin`, show each worktree row's branch and merge base as `branch → base`, and compare worktree diffs against the recorded base branch.
+- Apply organization shell policy to `sh`, `dash`, and `ksh`, so shared allow, ask, and deny rules cover these POSIX-family shells while unsupported or uninterpretable input stays blocked or requires approval.
+
+### Fixed
+
+- Show organization-disabled automatic approval as a manual-only approval in JetBrains permission cards, keep organization one-time asks and local asks distinct, and prevent automatic replies or saved rules from widening them.
+- Start the initial prompt of a worktree created in the background, and expand a collapsed Agent Manager section when a worktree is added to it.
+- Keep session cost hidden in JetBrains when organization policy restricts it or visibility cannot be verified, including restored and hosted history, while keeping token counts visible and re-evaluating on scope switches, reconnects, and policy expiry.
+- Apply managed dollar-value visibility to authorized Cloud session history so costs stay visible under permissive or personal settings and stay hidden when organization policy requires it.
+- Fix managed shell policy evaluation for quoted arguments, `env -C` working directories, and GNU `time` output options so organization shell rules remain enforced.
+- Avoid repeated authorization requests for permissions missing from older sign-ins, keep web search available when managed Exa access is unavailable, and use `kilo account login` for ACP sign-in and search recovery.
+- Honor an absolute `XDG_DATA_HOME` for the Kilo account store on Windows, matching Linux, while falling back to `%LOCALAPPDATA%\kilo-uts` when unset.
+
 ## [7.2.1] - 2026-12-28
 
 ### Added
