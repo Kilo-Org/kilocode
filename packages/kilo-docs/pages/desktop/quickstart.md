@@ -147,6 +147,12 @@ Hover one of your messages for its actions:
 
 When the **Plan** agent writes a plan, a plan card appears in the chat with a preview. Select **View Plan** to read the full plan in a **Plan** tab beside the chat, then **Approve** it to let the agent start work. To change the plan, type your feedback and select **Refine**. Your feedback appears in the chat, and the agent revises the plan. Each revision gets its own card, and an open Plan tab switches to the newest revision once it's ready.
 
+### Switch from Ask to Code
+
+**Ask** mode is read-only, so it can't change files. When the last **Ask** reply finishes, Kilo checks whether the reply needed file changes — for example, it says it can't act, suggests switching to **Code**, or claims changes **Ask** can't make. If it did, Kilo shows a note under that reply that says **Ask mode can't change files.** with a **Switch to Code and continue** button.
+
+Selecting **Switch to Code and continue** switches the chat to the **Code** agent and sends a follow-up asking it to make the changes from your last request. The button appears only when the **Code** agent is available in the workspace.
+
 ### Pages and diagrams in replies
 
 When a chart, table, or mockup says more than prose, the agent can show an HTML page right in its reply. The page follows your light or dark theme, and tall pages scroll inside the frame. Hover the page to see its title and two buttons:

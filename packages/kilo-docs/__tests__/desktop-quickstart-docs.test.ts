@@ -14,6 +14,14 @@ function autonomySection() {
   return quickstart.slice(start, end)
 }
 
+function askModeSwitchSection() {
+  const start = quickstart.indexOf("### Switch from Ask to Code")
+  const end = quickstart.indexOf("\n### ", start + 1)
+  expect(start).toBeGreaterThanOrEqual(0)
+  expect(end).toBeGreaterThan(start)
+  return quickstart.slice(start, end)
+}
+
 function composerFooterParagraph() {
   const marker = "After a chat has run, the footer"
   const start = quickstart.indexOf(marker)
@@ -53,5 +61,17 @@ describe("desktop quickstart documentation", () => {
     expect(paragraph).toContain("session and last-turn cost")
     expect(paragraph).toContain("per-model cost shares with input and output tokens and cost")
     expect(paragraph).toContain("A new chat shows no usage before its first message")
+  })
+
+  it("documents switching from Ask to Code when a reply needs file changes", () => {
+    const section = askModeSwitchSection()
+    expect(section).toContain("**Ask** mode is read-only, so it can't change files")
+    expect(section).toContain("When the last **Ask** reply finishes")
+    expect(section).toContain("says it can't act, suggests switching to **Code**, or claims changes **Ask** can't make")
+    expect(section).toContain("**Ask mode can't change files.**")
+    expect(section).toContain("**Switch to Code and continue**")
+    expect(section).toContain("switches the chat to the **Code** agent")
+    expect(section).toContain("sends a follow-up asking it to make the changes from your last request")
+    expect(section).toContain("button appears only when the **Code** agent is available in the workspace")
   })
 })
