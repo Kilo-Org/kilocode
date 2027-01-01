@@ -10,7 +10,7 @@ import { effectiveName } from "../../tool/runtime.js"
 
 export type CustomToolSource = "plugin" | "project"
 
-const stamp = Symbol.for("@kilocode/custom-tool-source")
+const sources = new WeakMap<object, CustomToolSource>()
 
 /**
  * Classify a configured plugin's generated source as a custom tool source. Host built-ins (internal or SDK
@@ -29,10 +29,17 @@ export function pluginToolSource(
     : "plugin"
 }
 
-/** Stamp trusted custom provenance on a tool registration in place. */
+/** Record trusted custom provenance in a private side table, never on the plugin-visible tool object. */
 export function stampCustomTool<T extends object>(tool: T, source: CustomToolSource): T {
-  Object.defineProperty(tool, stamp, { value: source, enumerable: true, configurable: true })
+  sources.set(tool, source)
   return tool
+}
+
+/** Copy provenance between tool records without exposing it on the object. */
+export function copyCustomToolSource<T extends object>(from: object, to: T): T {
+  const source = sources.get(from)
+  if (source) sources.set(to, source)
+  return to
 }
 
 /** Copy a tool with trusted custom provenance, leaving the plugin-supplied object untouched. */
@@ -42,8 +49,7 @@ export function withCustomToolSource<T extends Info>(tool: T, source: CustomTool
 
 export function customToolSource(tool: unknown): CustomToolSource | undefined {
   if (typeof tool !== "object" || tool === null) return undefined
-  const value = (tool as { [stamp]?: CustomToolSource })[stamp]
-  return value === "plugin" || value === "project" ? value : undefined
+  return sources.get(tool)
 }
 
 /**

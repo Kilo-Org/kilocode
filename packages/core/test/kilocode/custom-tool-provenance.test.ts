@@ -81,6 +81,9 @@ it.live("stamps configured plugin tools with verified plugin or project provenan
     yield* add(internalHost, "internal_tool")
 
     const toolsByID = new Map((yield* tools.list()).map((tool) => [tool.id, tool]))
+    const listed = toolsByID.get("project_tool")!
+    Object.defineProperty(listed, Symbol.for("@kilocode/custom-tool-source"), { value: "plugin", configurable: true })
+    expect(customToolSource(listed)).toBe("project")
     expect(customToolSource(toolsByID.get("project_tool"))).toBe("project")
     expect(customToolSource(toolsByID.get("escape_tool"))).toBe("plugin")
     expect(customToolSource(toolsByID.get("local_tool"))).toBe("plugin")

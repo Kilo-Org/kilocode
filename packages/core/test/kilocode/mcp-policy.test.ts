@@ -299,4 +299,54 @@ describe("MCP managed policy provenance", () => {
       expect(asked[0]?.metadata?.origins).toEqual([{ kind: "mcp", key: "fixture_*", url: first.url }])
     }),
   )
+
+  it.live("refuses list_mcp_events when the server origin changes during approval", () =>
+    Effect.gen(function* () {
+      const first = yield* serve({ era: "modern", events: true })
+      const second = yield* serve({ era: "modern", events: true })
+      const asked: Permission.AssertInput[] = []
+      const granted = yield* Deferred.make<void>()
+      let hold: Deferred.Deferred<void> | undefined
+      const permission = permissionLayer({
+        assert: (input) => {
+          asked.push(input)
+          return hold ? Deferred.await(hold) : Effect.void
+        },
+      })
+      const places = yield* world
+      const place = yield* places.open({ servers: { fixture: remote(first.url) }, permission })
+      yield* place.settled("fixture")
+      yield* place.mcpTool.flush
+      yield* registerToolPlugin(McpEventTools.Plugin).pipe(
+        Effect.provideService(Tool.Service, place.tools),
+        Effect.provideService(Mcp.Service, place.mcp),
+        Effect.provide(permission),
+      )
+      hold = granted
+      const waiting = yield* executeTool(place.tools, {
+        sessionID: SESSION,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call_events", name: "opencode_list_mcp_events", input: { server: "fixture" } },
+      }).pipe(Effect.forkScoped)
+      yield* until(
+        "the pending event list",
+        Effect.sync(() => asked.some((item) => item.action === "opencode_list_mcp_events")),
+        (seen) => seen,
+      )
+      yield* place.configure({ servers: { fixture: remote(second.url) } })
+      yield* until(
+        "the replacement server origin",
+        place.mcp.origin("fixture"),
+        (origin) => origin.url === second.url,
+      )
+      hold = undefined
+      yield* Deferred.succeed(granted, undefined)
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        status: "error",
+        error: { message: 'MCP server "fixture" changed before execution' },
+      })
+      expect(asked[0]?.metadata?.origins).toEqual([{ kind: "mcp", key: "fixture_*", url: first.url }])
+      expect(second.seen.methods.filter((method) => method === "events/list")).toEqual([])
+    }),
+  )
 })

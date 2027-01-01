@@ -301,7 +301,9 @@ const layer = Layer.effect(
         },
         add: (tool) => {
           const id = effectiveName(tool)
-          commit(editor, id, { ...tool, id })
+          // kilocode_change start - managed custom tool policy: carry provenance on the registered record, not the tool object
+          commit(editor, id, KiloCustomTool.copyCustomToolSource(tool, { ...tool, id }))
+          // kilocode_change end
         },
         update: (id, update) => {
           const current = editor.tools.get(id)
@@ -310,6 +312,9 @@ const layer = Layer.effect(
             ...current,
             options: cloneOptions(current.options),
           }
+          // kilocode_change start - managed custom tool policy: carry provenance on the updated record
+          KiloCustomTool.copyCustomToolSource(current, draft)
+          // kilocode_change end
           update(draft)
           draft.name = current.name
           draft.id = id
@@ -553,6 +558,9 @@ function commit(editor: Data, id: string, input: RegisteredTool) {
     input: input.input === undefined || input.input === null ? {} : input.input,
     options: cloneOptions(input.options),
   }
+  // kilocode_change start - managed custom tool policy: keep provenance on the registered tool record
+  KiloCustomTool.copyCustomToolSource(input, tool)
+  // kilocode_change end
   const registered = register(id, tool)
   if (Result.isFailure(registered)) {
     editor.errors.push({
