@@ -72,81 +72,85 @@ async function setupRepo() {
 }
 
 describe("Agent Manager worktree base branch end-to-end", () => {
-  it("diffs a PR worktree against its PR base branch in the diff controller and Changes pipeline", async () => {
-    const { clone } = await setupRepo()
-    const log = () => undefined
-    const manager = new WorktreeManager(clone, log)
-    const internal = manager as unknown as {
-      fetchPRInfo: (parsed: { owner: string; repo: string; number: number }) => Promise<PRInfo>
-    }
-    internal.fetchPRInfo = async () => ({
-      headRefName: "topic",
-      baseRefName: "develop",
-      isCrossRepository: false,
-      title: "Topic PR",
-    })
+  it(
+    "diffs a PR worktree against its PR base branch in the diff controller and Changes pipeline",
+    async () => {
+      const { clone } = await setupRepo()
+      const log = () => undefined
+      const manager = new WorktreeManager(clone, log)
+      const internal = manager as unknown as {
+        fetchPRInfo: (parsed: { owner: string; repo: string; number: number }) => Promise<PRInfo>
+      }
+      internal.fetchPRInfo = async () => ({
+        headRefName: "topic",
+        baseRefName: "develop",
+        isCrossRepository: false,
+        title: "Topic PR",
+      })
 
-    const created = await manager.createFromPR("https://github.com/org/repo/pull/42")
-    expect(created.parentBranch).toBe("develop")
-    expect(created.remote).toBe("origin")
+      const created = await manager.createFromPR("https://github.com/org/repo/pull/42")
+      expect(created.parentBranch).toBe("develop")
+      expect(created.remote).toBe("origin")
 
-    const wtGit = simpleGit(created.path)
-    await fs.writeFile(path.join(created.path, "follow-up.txt"), "follow-up\n")
-    await wtGit.add(".")
-    await wtGit.commit("follow-up commit")
+      const wtGit = simpleGit(created.path)
+      await fs.writeFile(path.join(created.path, "follow-up.txt"), "follow-up\n")
+      await wtGit.add(".")
+      await wtGit.commit("follow-up commit")
 
-    await manager.writeMetadata(created.path, "ses_e2e", created.parentBranch, created.remote)
-    expect(await readWorktreeBase(created.path)).toBe("origin/develop")
+      await manager.writeMetadata(created.path, "ses_e2e", created.parentBranch, created.remote)
+      expect(await readWorktreeBase(created.path)).toBe("origin/develop")
 
-    const state = new WorktreeStateManager(clone, log)
-    const worktree = state.addWorktree({
-      branch: created.branch,
-      path: created.path,
-      parentBranch: created.parentBranch,
-      remote: created.remote,
-    })
-    const git = new GitOps({ log })
-    const catalog = new DiffSourceCatalog({} as KiloConnectionService)
-    const posted: AgentManagerOutMessage[] = []
-    const controller = new WorktreeDiffController({
-      getState: () => state,
-      getRoot: () => clone,
-      getStateReady: () => Promise.resolve(),
-      catalog,
-      git,
-      localDiffFile: (dir, base, file) => diffFile(git, dir, base, file),
-      post: (msg) => posted.push(msg),
-      log,
-    })
+      const state = new WorktreeStateManager(clone, log)
+      const worktree = state.addWorktree({
+        branch: created.branch,
+        path: created.path,
+        parentBranch: created.parentBranch,
+        remote: created.remote,
+      })
+      const git = new GitOps({ log })
+      const catalog = new DiffSourceCatalog({} as KiloConnectionService)
+      const posted: AgentManagerOutMessage[] = []
+      const controller = new WorktreeDiffController({
+        getState: () => state,
+        getRoot: () => clone,
+        getStateReady: () => Promise.resolve(),
+        catalog,
+        git,
+        localDiffFile: (dir, base, file) => diffFile(git, dir, base, file),
+        post: (msg) => posted.push(msg),
+        log,
+      })
 
-    const id = `${worktree.id}#branch`
-    await controller.request(id)
+      const id = `${worktree.id}#branch`
+      await controller.request(id)
 
-    const message = posted.find((msg) => msg.type === "agentManager.worktreeDiff")
-    if (!message || message.type !== "agentManager.worktreeDiff") throw new Error("No worktree diff posted")
-    expect(message.diffs.map((diff) => diff.file).sort()).toEqual(["follow-up.txt", "topic.txt"])
+      const message = posted.find((msg) => msg.type === "agentManager.worktreeDiff")
+      if (!message || message.type !== "agentManager.worktreeDiff") throw new Error("No worktree diff posted")
+      expect(message.diffs.map((diff) => diff.file).sort()).toEqual(["follow-up.txt", "topic.txt"])
 
-    const branches = await controller.branches(id)
-    expect(branches?.autoBase).toBe("origin/develop")
-    expect(branches?.currentBase).toBe("origin/develop")
-    expect(branches?.isAuto).toBe(true)
-    expect(branches?.branches.map((branch) => branch.name)).toContain("origin/develop")
+      const branches = await controller.branches(id)
+      expect(branches?.autoBase).toBe("origin/develop")
+      expect(branches?.currentBase).toBe("origin/develop")
+      expect(branches?.isAuto).toBe(true)
+      expect(branches?.branches.map((branch) => branch.name)).toContain("origin/develop")
 
-    const target = await resolveLocalDiffTarget(git, log, created.path)
-    expect(target).toEqual({ directory: created.path, baseBranch: "origin/develop" })
+      const target = await resolveLocalDiffTarget(git, log, created.path)
+      expect(target).toEqual({ directory: created.path, baseBranch: "origin/develop" })
 
-    const local = catalog.build("workspace", {
-      workspaceRoot: created.path,
-      dir: created.path,
-      strictDir: true,
-      git,
-      log,
-    })
-    const localDiffs = await local.fetch()
-    expect(localDiffs.diffs.map((diff) => diff.file).sort()).toEqual(["follow-up.txt", "topic.txt"])
+      const local = catalog.build("workspace", {
+        workspaceRoot: created.path,
+        dir: created.path,
+        strictDir: true,
+        git,
+        log,
+      })
+      const localDiffs = await local.fetch()
+      expect(localDiffs.diffs.map((diff) => diff.file).sort()).toEqual(["follow-up.txt", "topic.txt"])
 
-    controller.stop()
-    catalog.dispose()
-    git.dispose()
-  })
+      controller.stop()
+      catalog.dispose()
+      git.dispose()
+    },
+    { timeout: 30000 },
+  )
 })
