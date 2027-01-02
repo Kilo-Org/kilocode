@@ -3,6 +3,8 @@
 // reads the environment. Child processes (the background service, a standalone server) inherit the result. It also
 // names Kilo's app directory (`directory` below).
 
+import { configContentFile } from "@opencode/core/kilocode/config-content"
+
 /**
  * The v1 Kilo variables (`packages/core/src/flag/flag.ts` and `packages/opencode/src/effect/runtime-flags.ts` on
  * `main`) whose OPENCODE_ name the v2 runtime reads. A prefix rule for all KILO_* variables is not safe:
@@ -11,6 +13,7 @@
 export const names = [
   "CLIENT",
   "CONFIG_CONTENT",
+  "CONFIG_CONTENT_FILE",
   "DISABLE_AUTOUPDATE",
   "DISABLE_CLAUDE_CODE",
   "DISABLE_CLAUDE_CODE_PROMPT",
@@ -64,4 +67,5 @@ export function translate(env: Record<string, string | undefined>) {
 export const directory = "kilo2"
 
 translate(process.env)
+configContentFile()
 process.env.OPENCODE_APP_DIR_NAME = directory // kilo_port(global:0e189a57d108)

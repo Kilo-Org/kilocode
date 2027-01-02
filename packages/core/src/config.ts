@@ -8,6 +8,7 @@ import { applyEdits, modify, type ParseError, parse } from "jsonc-parser"
 import { Context, Effect, FiberHandle, FiberMap, Layer, Option, PubSub, Ref, Schema, Semaphore, Stream } from "effect"
 import { Directory, Document, Info, type Patch, type Entry, Event } from "@opencode/schema/config"
 import { App } from "./app.js"
+import { configContentFile } from "./kilocode/config-content.js" // kilocode_change
 import { Credential } from "./credential.js"
 import { FlagResolve } from "./flag/resolve.js"
 import { Bus } from "./bus.js"
@@ -146,6 +147,7 @@ export const layer = (options?: Options) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {
+      const fileContent = configContentFile(options?.content) // kilocode_change - consume before discovery
       const fs = yield* FSUtil.Service
       const location = yield* Location.Service
       const watcher = yield* Watcher.Service
@@ -337,20 +339,27 @@ export const layer = (options?: Options) =>
               Effect.orDie,
             )
           : []
+        // kilocode_change start - file-backed content occupies the inline slot, never the explicit file slot
+        const text = fileContent ?? options?.content
+        const source = fileContent === undefined ? "OPENCODE_CONFIG_CONTENT" : "OPENCODE_CONFIG_CONTENT_FILE"
         const content =
-          options?.content !== undefined
+          text !== undefined
             ? yield* ConfigVariable.substitute({
                 type: "virtual",
-                source: "OPENCODE_CONFIG_CONTENT",
+                source,
                 dir: location.directory,
-                text: options.content,
+                text,
                 references,
               }).pipe(
-                Effect.flatMap((text) => parseInfo(text, "OPENCODE_CONFIG_CONTENT")),
-                Effect.map((info) => (info ? [new Document({ type: "document", info })] : [])),
+                Effect.flatMap((value) => parseInfo(value, source)),
+                Effect.map((info) => {
+                  if (!info && fileContent !== undefined) throw new Error(`Invalid JSON/JSONC config in ${source}`)
+                  return info ? [new Document({ type: "document", info })] : []
+                }),
                 Effect.orDie,
               )
             : []
+        // kilocode_change end
 
         // Managed settings load last so they override everything, and MDM
         // preferences outrank the system directory as in V1. Policies evaluate
