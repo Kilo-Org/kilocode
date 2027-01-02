@@ -1553,15 +1553,43 @@ test("models.dev reasoning options replace generated variants and unsupported to
       reasoningSummary: "auto",
       include: ["reasoning.encrypted_content"],
     },
+    auto: {}, // kilocode_change
   })
   expect(models.empty.variants).toEqual({})
-  expect(Object.keys(models.fallback.variants ?? {})).toEqual(["none", "low", "medium", "high", "xhigh"])
+  expect(Object.keys(models.fallback.variants ?? {})).toEqual(["none", "low", "medium", "high", "xhigh", "auto"]) // kilocode_change
   expect(models.override.variants).toEqual({
     high: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } },
+    auto: {}, // kilocode_change
   })
-  expect(models.anthropicCompatible.variants).toEqual({ max: { effort: "max" } })
+  expect(models.anthropicCompatible.variants).toEqual({ max: { effort: "max" }, auto: {} }) // kilocode_change
   expect(models["gemini-3-pro-fast"].variants).toEqual(models.override.variants)
 })
+
+// kilocode_change start - adaptive Bedrock auto keeps thinking without effort
+test("adaptive Bedrock auto keeps thinking enabled without an effort", () => {
+  const provider = {
+    id: "bedrock",
+    name: "Bedrock",
+    env: [],
+    npm: "@ai-sdk/amazon-bedrock",
+    models: {
+      "us.anthropic.claude-opus-4-7-v1:0": {
+        id: "us.anthropic.claude-opus-4-7-v1:0",
+        name: "Claude Opus 4.7",
+        reasoning: true,
+        reasoning_options: [{ type: "effort", values: ["low", "high"] }],
+        limit: { context: 200_000, output: 64_000 },
+      },
+    },
+  } as unknown as ModelsDev.Provider
+
+  const model = Provider.fromModelsDevProvider(provider).models["us.anthropic.claude-opus-4-7-v1:0"]
+  expect(model.variants?.high).toEqual({
+    reasoningConfig: { type: "adaptive", maxReasoningEffort: "high", display: "summarized" },
+  })
+  expect(model.variants?.auto).toEqual({ reasoningConfig: { type: "adaptive", display: "summarized" } })
+})
+// kilocode_change end
 
 test("MERGE Gateway exposes declared effort variants without model-specific handling", () => {
   const provider = {
@@ -1587,6 +1615,7 @@ test("MERGE Gateway exposes declared effort variants without model-specific hand
     high: { reasoningEffort: "high" },
     xhigh: { reasoningEffort: "xhigh" },
     max: { reasoningEffort: "max" },
+    auto: {}, // kilocode_change
   })
 })
 
@@ -1727,6 +1756,30 @@ it.instance(
     },
   },
 )
+
+// kilocode_change start - auto can be disabled like any other variant
+it.instance(
+  "config can disable the auto variant",
+  Effect.gen(function* () {
+    yield* set("ANTHROPIC_API_KEY", "test-api-key")
+    const providers = yield* list
+    const model = providers[ProviderV2.ID.anthropic].models["claude-sonnet-4-6"]
+    expect(model.variants!["max"]).toBeDefined()
+    expect(model.variants!["auto"]).toBeUndefined()
+  }),
+  {
+    config: {
+      provider: {
+        anthropic: {
+          models: {
+            "claude-sonnet-4-6": { variants: { auto: { disabled: true } } },
+          },
+        },
+      },
+    },
+  },
+)
+// kilocode_change end
 
 it.instance(
   "configured variants remain authoritative", // kilocode_change
