@@ -1,5 +1,6 @@
 import type { GitOps } from "../../agent-manager/GitOps"
 import { resolveBase } from "../../agent-manager/local-diff"
+import { readWorktreeBase } from "../../agent-manager/worktree-base"
 
 export async function resolveLocalDiffTarget(
   gitOps: GitOps,
@@ -9,6 +10,15 @@ export async function resolveLocalDiffTarget(
   if (!root) {
     log("Local diff: no workspace root")
     return
+  }
+
+  const recorded = await readWorktreeBase(root)
+  if (recorded) {
+    if (await gitOps.refExists(root, recorded)) {
+      log(`Local diff: using recorded worktree base=${recorded}`)
+      return { directory: root, baseBranch: recorded }
+    }
+    log(`Local diff: recorded worktree base=${recorded} does not resolve, falling back`)
   }
 
   const branch = await gitOps.currentBranch(root)

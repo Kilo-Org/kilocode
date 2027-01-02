@@ -9,6 +9,7 @@ import {
   classifyPRError,
   classifyWorktreeError,
   validateGitRef,
+  validateGitRefArgument,
 } from "../../src/agent-manager/git-import"
 
 // ---------------------------------------------------------------------------
@@ -164,6 +165,37 @@ describe("parseForEachRefOutput", () => {
     expect(locals.size).toBe(0)
     expect(remotes.size).toBe(0)
     expect(dates.size).toBe(0)
+  })
+
+  it("keeps remote-qualified names and non-origin remotes when requested", () => {
+    const raw = [
+      "refs/heads/main\t2025-01-15T10:00:00+00:00",
+      "refs/remotes/origin/main\t2025-01-15T10:00:00+00:00",
+      "refs/remotes/upstream/develop\t2025-01-14T09:00:00+00:00",
+      "refs/remotes/origin/HEAD\t2025-01-13T08:00:00+00:00",
+    ].join("\n")
+
+    const { locals, remotes, dates } = parseForEachRefOutput(raw, true)
+
+    expect([...locals]).toEqual(["main"])
+    expect([...remotes]).toEqual(["origin/main", "upstream/develop"])
+    expect(dates.get("origin/main")).toBe("2025-01-15T10:00:00+00:00")
+    expect(dates.get("upstream/develop")).toBe("2025-01-14T09:00:00+00:00")
+    expect(dates.has("HEAD")).toBe(false)
+  })
+
+  it("keeps branch names containing HEAD and skips only remote HEAD symrefs", () => {
+    const raw = [
+      "refs/heads/feature/HEADER\t2025-01-01T00:00:00+00:00",
+      "refs/heads/feature/HEAD\t2025-01-01T00:00:00+00:00",
+      "refs/remotes/origin/HEAD\t2025-01-01T00:00:00+00:00",
+      "refs/remotes/origin/feature/HEAD\t2025-01-01T00:00:00+00:00",
+    ].join("\n")
+    const { locals, remotes } = parseForEachRefOutput(raw, true)
+    expect(locals.has("feature/HEADER")).toBe(true)
+    expect(locals.has("feature/HEAD")).toBe(true)
+    expect(remotes.has("origin/HEAD")).toBe(false)
+    expect(remotes.has("origin/feature/HEAD")).toBe(true)
   })
 
   it("local branch takes priority for date when both exist", () => {
@@ -394,6 +426,32 @@ describe("validateGitRef", () => {
   it("rejects values containing .. (git ref traversal)", () => {
     expect(() => validateGitRef("foo/../bar", "ref")).toThrow()
     expect(() => validateGitRef("..hidden", "ref")).toThrow()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// validateGitRefArgument
+// ---------------------------------------------------------------------------
+
+describe("validateGitRefArgument", () => {
+  it("accepts valid Git branch names beyond ASCII alphanumerics", () => {
+    expect(() => validateGitRefArgument("release+1", "branch")).not.toThrow()
+    expect(() => validateGitRefArgument("feature/#123", "branch")).not.toThrow()
+    expect(() => validateGitRefArgument("feat/über", "branch")).not.toThrow()
+    expect(() => validateGitRefArgument("fix@2", "branch")).not.toThrow()
+  })
+
+  it("rejects option-like and structurally unsafe refs", () => {
+    expect(() => validateGitRefArgument("-b", "ref")).toThrow()
+    expect(() => validateGitRefArgument("--upload-pack=x", "ref")).toThrow()
+    expect(() => validateGitRefArgument("bad name", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo\nbar", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo/../bar", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo..bar", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo^bar", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo@{1}", "ref")).toThrow()
+    expect(() => validateGitRefArgument(".hidden", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo/", "ref")).toThrow()
   })
 })
 

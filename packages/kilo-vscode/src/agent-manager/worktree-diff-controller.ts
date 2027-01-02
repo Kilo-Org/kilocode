@@ -6,7 +6,7 @@ import type { DiffSource } from "../diff/sources/types"
 import type { DiffSourceCatalog } from "../diff/sources/catalog"
 import type { ApplyConflict, GitOps } from "./GitOps"
 import { shouldStopDiffPolling } from "./delete-worktree"
-import { remoteRef, type ManagedSession, type WorktreeStateManager } from "./WorktreeStateManager"
+import { remoteRef, type ManagedSession, type Worktree, type WorktreeStateManager } from "./WorktreeStateManager"
 import { parseDiffId, scopeToSourceId } from "./diff-scope"
 import { readDocument } from "../documents/document-reader"
 import type { AgentManagerOutMessage, WorktreeDiffEntry } from "./types"
@@ -139,7 +139,7 @@ export class WorktreeDiffController {
 
     try {
       this.postApplyResult(worktreeId, "checking", "Checking for conflicts...")
-      const patch = await this.ctx.git.buildWorktreePatch(worktree.path, remoteRef(worktree), files)
+      const patch = await this.ctx.git.buildWorktreePatch(worktree.path, await this.worktreeBase(worktree), files)
 
       if (!patch.trim()) {
         this.postApplyResult(worktreeId, "success", "No changes to apply")
@@ -281,9 +281,16 @@ export class WorktreeDiffController {
   public async branches(id: string) {
     await this.ready("stateReady rejected, continuing diff branches resolve:")
     const { ctx } = parseDiffId(id)
-    const target = await this.resolve(ctx)
-    if (!target) return undefined
-    return await this.ctx.catalog.listWorkspaceBranches(this.baseOverrides.get(ctx), target.directory)
+    if (ctx === LOCAL_DIFF_ID) {
+      return await this.ctx.catalog.listWorkspaceBranches(this.baseOverrides.get(ctx), this.ctx.getRoot())
+    }
+    const worktree = this.ctx.getState()?.getWorktree(ctx)
+    if (!worktree) return undefined
+    return await this.ctx.catalog.listWorkspaceBranches(
+      this.baseOverrides.get(ctx),
+      worktree.path,
+      await this.worktreeBase(worktree),
+    )
   }
 
   private async activate(id: string, poll: boolean, fetch: boolean): Promise<void> {
@@ -338,8 +345,19 @@ export class WorktreeDiffController {
       this.ctx.log(`resolveDiffTarget: worktree ${ctxId} not found`)
       return undefined
     }
-    const base = this.baseOverrides.get(ctxId) ?? remoteRef(worktree)
+    const base = this.baseOverrides.get(ctxId) ?? (await this.worktreeBase(worktree))
     return { directory: worktree.path, baseBranch: base }
+  }
+
+  private async worktreeBase(worktree: Pick<Worktree, "path" | "parentBranch" | "remote">): Promise<string> {
+    const preferred = remoteRef(worktree)
+    if (await this.ctx.git.refExists(worktree.path, preferred)) return preferred
+    const target = await resolveLocalDiffTarget(this.ctx.git, (...args) => this.ctx.log(...args), worktree.path)
+    if (target?.baseBranch) {
+      this.ctx.log(`resolveDiffTarget: worktree base ${preferred} missing, using ${target.baseBranch}`)
+      return target.baseBranch
+    }
+    return preferred
   }
 
   private async resolveLocal(): Promise<{ directory: string; baseBranch: string } | undefined> {

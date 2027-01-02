@@ -4,6 +4,7 @@ import * as fs from "fs/promises"
 import { spawn } from "../util/process"
 import type { GitExecutable } from "../util/git-executable"
 import { simpleGit } from "simple-git"
+import { validateGitRefArgument } from "./git-import"
 import {
   parseWorktreeList,
   normalizePath,
@@ -229,6 +230,17 @@ export class GitOps {
     return this.raw(["rev-parse", "--abbrev-ref", "HEAD"], cwd).catch(() => "")
   }
 
+  /** Return true when `ref` resolves to a commit in `cwd`. */
+  async refExists(cwd: string, ref: string): Promise<boolean> {
+    try {
+      validateGitRefArgument(ref, "ref")
+    } catch {
+      return false
+    }
+    const resolved = await this.raw(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd).catch(() => "")
+    return resolved.trim().length > 0
+  }
+
   async root(cwd: string): Promise<string | undefined> {
     return this.raw(["rev-parse", "--show-toplevel"], cwd).catch(() => undefined)
   }
@@ -244,9 +256,10 @@ export class GitOps {
     const cached = this.getCached(cacheKey)
     if (cached) return cached
 
-    const upstream = await this.raw(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], cwd).catch(
-      () => "",
-    )
+    const upstream = await this.raw(
+      ["rev-parse", "--abbrev-ref", "--symbolic-full-name", branch ? `${branch}@{upstream}` : "@{upstream}"],
+      cwd,
+    ).catch(() => "")
     if (upstream.includes("/")) {
       const result = upstream.split("/")[0]
       this.setCached(cacheKey, result)
@@ -267,13 +280,13 @@ export class GitOps {
     return result
   }
 
-  /** Resolve the upstream tracking ref for `branch`, or `undefined` if none is set. Note: the `@{upstream}` check uses the current HEAD, not `branch`. */
+  /** Resolve the upstream tracking ref for `branch`, or `undefined` if none is set. */
   async resolveTrackingBranch(cwd: string, branch: string): Promise<string | undefined> {
     const cacheKey = `tracking:${cwd}:${branch}`
     const cached = this.getCached(cacheKey)
     if (cached !== undefined) return cached === "" ? undefined : cached
 
-    const upstream = await this.raw(["rev-parse", "--abbrev-ref", "@{upstream}"], cwd).catch(() => "")
+    const upstream = await this.raw(["rev-parse", "--abbrev-ref", `${branch}@{upstream}`], cwd).catch(() => "")
     if (upstream) {
       this.setCached(cacheKey, upstream)
       return upstream
@@ -318,10 +331,11 @@ export class GitOps {
   }
 
   /**
-   * List local branches and `origin/*` remotes sorted by last commit date,
-   * with the resolved default branch flagged. Mirrors WorktreeManager's
-   * `listBranches` shape but takes `cwd` per call so it works outside the
-   * worktree context (e.g. for the diff viewer's base branch picker).
+   * List local branches and all remote-tracking branches sorted by last
+   * commit date, with the resolved default branch flagged. Mirrors
+   * WorktreeManager's `listBranches` shape but takes `cwd` per call so it
+   * works outside the worktree context (e.g. for the diff viewer's base
+   * branch picker).
    */
   async listBranches(cwd: string): Promise<{ branches: BranchListItem[]; defaultBranch: string }> {
     const def = (await this.resolveDefaultBranch(cwd)) ?? ""
@@ -331,14 +345,14 @@ export class GitOps {
         "--sort=-committerdate",
         "--format=%(refname)\t%(committerdate:iso-strict)",
         "refs/heads/",
-        "refs/remotes/origin/",
+        "refs/remotes/",
       ],
       cwd,
     ).catch((err) => {
       this.log("listBranches: for-each-ref failed", err instanceof Error ? err.message : String(err))
       return ""
     })
-    const { locals, remotes, dates } = parseForEachRefOutput(raw)
+    const { locals, remotes, dates } = parseForEachRefOutput(raw, true)
     return { branches: buildBranchList(locals, remotes, dates, def), defaultBranch: def }
   }
 

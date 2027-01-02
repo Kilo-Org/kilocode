@@ -173,10 +173,50 @@ describe("GitOps", () => {
     })
   })
 
+  describe("listBranches", () => {
+    it("includes remote branches from every remote using qualified names", async () => {
+      const git = ops(async (args) => {
+        if (args[0] === "rev-parse" && args.includes("@{upstream}")) throw new Error("no upstream")
+        if (args[0] === "branch" && args[1] === "--show-current") return "feature"
+        if (args[0] === "config") return "origin"
+        if (args[0] === "ls-remote") return "ref: refs/heads/main\tHEAD\nabc123\tHEAD"
+        if (args[0] === "for-each-ref") {
+          return [
+            "refs/heads/feature\t2025-01-15T10:00:00+00:00",
+            "refs/heads/main\t2025-01-14T10:00:00+00:00",
+            "refs/remotes/origin/main\t2025-01-13T10:00:00+00:00",
+            "refs/remotes/upstream/develop\t2025-01-12T10:00:00+00:00",
+          ].join("\n")
+        }
+        return ""
+      })
+
+      const result = await git.listBranches("/repo")
+
+      expect(result.defaultBranch).toBe("origin/main")
+      expect(result.branches.map((branch) => branch.name)).toContain("origin/main")
+      expect(result.branches.map((branch) => branch.name)).toContain("upstream/develop")
+      expect(result.branches.find((branch) => branch.name === "origin/main")?.isDefault).toBe(true)
+    })
+  })
+
   describe("resolveRemote", () => {
+    it("checks the upstream of the requested branch instead of HEAD", async () => {
+      const commands: string[][] = []
+      const git = ops(async (args) => {
+        commands.push(args)
+        if (args[0] === "rev-parse" && args[3] === "feature@{upstream}") return "upstream/feature-base"
+        if (args[0] === "rev-parse" && args[3] === "@{upstream}") return "origin/main"
+        return ""
+      })
+      expect(await git.resolveRemote("/repo", "feature")).toBe("upstream")
+      expect(commands.some((args) => args[3] === "feature@{upstream}")).toBe(true)
+      expect(commands.some((args) => args[3] === "@{upstream}")).toBe(false)
+    })
+
     it("uses upstream remote when upstream is configured", async () => {
       const git = ops(async (args) => {
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") return "upstream/main"
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) return "upstream/main"
         return ""
       })
       expect(await git.resolveRemote("/repo", "feature")).toBe("upstream")
@@ -184,7 +224,7 @@ describe("GitOps", () => {
 
     it("uses branch config remote when no upstream", async () => {
       const git = ops(async (args) => {
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") throw new Error("no upstream")
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) throw new Error("no upstream")
         if (args[0] === "config" && args[1] === "branch.feature.remote") return "myfork"
         return ""
       })
@@ -193,7 +233,7 @@ describe("GitOps", () => {
 
     it("resolves branch from HEAD when no branch arg provided", async () => {
       const git = ops(async (args) => {
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") throw new Error("no upstream")
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) throw new Error("no upstream")
         if (args[0] === "branch") return "feature"
         if (args[0] === "config" && args[1] === "branch.feature.remote") return "myfork"
         return ""
@@ -213,9 +253,20 @@ describe("GitOps", () => {
   })
 
   describe("resolveTrackingBranch", () => {
+    it("checks the upstream of the requested branch instead of HEAD", async () => {
+      const commands: string[][] = []
+      const git = ops(async (args) => {
+        commands.push(args)
+        if (args[0] === "rev-parse" && args[2] === "feature@{upstream}") return "origin/feature-base"
+        return ""
+      })
+      expect(await git.resolveTrackingBranch("/repo", "feature")).toBe("origin/feature-base")
+      expect(commands.some((args) => args[2] === "feature@{upstream}")).toBe(true)
+    })
+
     it("returns configured upstream", async () => {
       const git = ops(async (args) => {
-        if (args[0] === "rev-parse" && args[2] === "@{upstream}") return "origin/feature"
+        if (args[0] === "rev-parse" && args[2]?.endsWith("@{upstream}")) return "origin/feature"
         return ""
       })
       expect(await git.resolveTrackingBranch("/repo", "feature")).toBe("origin/feature")
@@ -224,10 +275,10 @@ describe("GitOps", () => {
     it("falls back to <remote>/<branch> when no upstream", async () => {
       const git = ops(async (args) => {
         // resolveTrackingBranch: no upstream
-        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2] === "@{upstream}")
+        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2]?.endsWith("@{upstream}"))
           throw new Error("no upstream")
         // resolveRemote: no upstream, config says "myfork"
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") throw new Error("no upstream")
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) throw new Error("no upstream")
         if (args[0] === "config" && args[1] === "branch.feature.remote") return "myfork"
         // verify myfork/feature exists
         if (args[0] === "rev-parse" && args[1] === "--verify" && args[2] === "myfork/feature") return "abc123"
@@ -238,9 +289,9 @@ describe("GitOps", () => {
 
     it("falls back to origin/<branch> when no branch config", async () => {
       const git = ops(async (args) => {
-        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2] === "@{upstream}")
+        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2]?.endsWith("@{upstream}"))
           throw new Error("no upstream")
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") throw new Error("no upstream")
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) throw new Error("no upstream")
         if (args[0] === "config") throw new Error("no config")
         if (args[0] === "branch") return "feature"
         if (args[0] === "rev-parse" && args[1] === "--verify" && args[2] === "origin/feature") return "abc123"
@@ -266,7 +317,7 @@ describe("GitOps", () => {
       const git = ops(async (args) => {
         commands.push(args)
         // resolveRemote: upstream is configured
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") return "upstream/main"
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) return "upstream/main"
         if (args[0] === "ls-remote") return "ref: refs/heads/develop\tHEAD\nabc123\tHEAD"
         if (args[0] === "symbolic-ref" && args[2] === "refs/remotes/upstream/HEAD") return "upstream/master"
         return ""
@@ -277,7 +328,7 @@ describe("GitOps", () => {
 
     it("falls back to local origin/HEAD when the remote is unavailable", async () => {
       const git = ops(async (args) => {
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") throw new Error("no upstream")
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) throw new Error("no upstream")
         if (args[0] === "config") throw new Error("no config")
         if (args[0] === "branch") return "feature"
         if (args[0] === "ls-remote") throw new Error("offline")
@@ -754,6 +805,30 @@ describe("GitOps", () => {
       await Promise.all(Array.from({ length: 4 }, () => git.currentBranch("/repo")))
       expect(peak).toBe(4)
     })
+  })
+})
+
+describe("GitOps refExists", () => {
+  it("verifies the exact ref and accepts valid branch characters", async () => {
+    const commands: string[][] = []
+    const git = ops(async (args) => {
+      commands.push(args)
+      if (
+        args[0] === "rev-parse" &&
+        args[1] === "--verify" &&
+        args[2] === "--quiet" &&
+        args[3] === "release+1^{commit}"
+      )
+        return "abc123"
+      throw new Error("missing ref")
+    })
+
+    expect(await git.refExists("/repo", "release+1")).toBe(true)
+    expect(commands.at(-1)).toEqual(["rev-parse", "--verify", "--quiet", "release+1^{commit}"])
+    expect(await git.refExists("/repo", "origin/develop")).toBe(false)
+    expect(commands.at(-1)).toEqual(["rev-parse", "--verify", "--quiet", "origin/develop^{commit}"])
+    expect(await git.refExists("/repo", "-b")).toBe(false)
+    expect(commands.at(-1)).not.toEqual(["rev-parse", "--verify", "--quiet", "-b^{commit}"])
   })
 })
 

@@ -1596,7 +1596,7 @@ describe("WorktreeManager.resolveBaseBranch", () => {
     const ops = new GitOps({
       log: () => undefined,
       runGit: async (args) => {
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") return "origin/main"
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) return "origin/main"
         if (args[0] === "ls-remote") return "ref: refs/heads/main\tHEAD\nabc123\tHEAD"
         return ""
       },

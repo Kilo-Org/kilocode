@@ -29,7 +29,7 @@ export interface LocalDiffSource {
 export interface WorkspaceBranchesResult {
   branches: BranchListItem[]
   defaultBranch: string
-  /** Resolved auto base (tracking → default), shown next to the "Default" option. */
+  /** Resolved auto base (worktree base → tracking → default), shown next to the "Default" option. */
   autoBase: string | undefined
   /** Currently active base — the override when set, otherwise `autoBase`. */
   currentBase: string | undefined
@@ -140,17 +140,19 @@ export class DiffSourceCatalog implements vscode.Disposable {
   async listWorkspaceBranches(
     override: string | undefined,
     dir?: string,
+    recordedBase?: string,
   ): Promise<WorkspaceBranchesResult | undefined> {
     const root = dir ?? getWorkspaceRoot()
     if (!root) return undefined
 
     const git = this.ensureBranchGit()
+    const recorded = recordedBase && (await git.refExists(root, recordedBase)) ? recordedBase : undefined
     const [{ branches, defaultBranch }, autoTarget, head] = await Promise.all([
       git.listBranches(root),
-      resolveLocalDiffTarget(git, this.branchLog, root),
+      recorded ? undefined : resolveLocalDiffTarget(git, this.branchLog, root),
       git.currentBranch(root),
     ])
-    const autoBase = autoTarget?.baseBranch
+    const autoBase = recorded ?? autoTarget?.baseBranch
     const currentBase = override ?? autoBase
     const currentBranch = head && head !== "HEAD" ? head : undefined
     return {

@@ -1,6 +1,7 @@
 import * as fs from "fs"
 import * as path from "path"
 import { remoteRef, type Worktree } from "./WorktreeStateManager"
+import { readWorktreeBase } from "./worktree-base"
 import type { GitOps } from "./GitOps"
 import type { Semaphore } from "./semaphore"
 import { Quarantine } from "./quarantine"
@@ -434,6 +435,20 @@ export class GitStatsPoller {
     }
   }
 
+  private async localBase(root: string, branch: string, refs?: RefSnapshot): Promise<string | undefined> {
+    const recorded = await readWorktreeBase(root)
+    if (recorded) {
+      if (refs) {
+        if (refOID(refs, recorded) !== undefined) return recorded
+      } else if (await this.git.refExists(root, recorded)) {
+        return recorded
+      }
+    }
+    const trackingRef = refs?.upstreams.get(`refs/heads/${branch}`)
+    const tracking = trackingRef ? shortRef(trackingRef) : await this.git.resolveTrackingBranch(root, branch)
+    return tracking ?? (await this.git.resolveDefaultBranch(root, branch))
+  }
+
   private async local(
     root: string,
     branch: string,
@@ -441,9 +456,7 @@ export class GitStatsPoller {
     refs: RefSnapshot | undefined,
     refresh: boolean,
   ): Promise<LocalStats> {
-    const trackingRef = refs?.upstreams.get(`refs/heads/${branch}`)
-    const tracking = trackingRef ? shortRef(trackingRef) : await this.git.resolveTrackingBranch(root, branch)
-    const base = tracking ?? (await this.git.resolveDefaultBranch(root, branch))
+    const base = await this.localBase(root, branch, refs)
     if (!base) {
       const stats = await this.git.workingTreeStats(root)
       return { branch, ...stats, ahead: 0, behind: 0 }

@@ -87,7 +87,10 @@ export function localBranchName(info: PRInfo): string {
   return info.headRefName
 }
 
-export function parseForEachRefOutput(raw: string): {
+export function parseForEachRefOutput(
+  raw: string,
+  qualifiedRemotes = false,
+): {
   locals: Set<string>
   remotes: Set<string>
   dates: Map<string, string>
@@ -99,14 +102,14 @@ export function parseForEachRefOutput(raw: string): {
   for (const line of raw.split("\n")) {
     if (!line) continue
     const [ref, date] = line.split("\t")
-    if (ref.includes("HEAD")) continue
+    if (/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue
 
     if (ref.startsWith("refs/heads/")) {
       const name = ref.slice(11)
       locals.add(name)
       if (date && !dates.has(name)) dates.set(name, date)
-    } else if (ref.startsWith("refs/remotes/origin/")) {
-      const name = ref.slice(20)
+    } else if (ref.startsWith(qualifiedRemotes ? "refs/remotes/" : "refs/remotes/origin/")) {
+      const name = ref.slice(qualifiedRemotes ? "refs/remotes/".length : "refs/remotes/origin/".length)
       remotes.add(name)
       if (date && !dates.has(name)) dates.set(name, date)
     }
@@ -170,6 +173,30 @@ const SAFE_GIT_REF = /^[a-zA-Z0-9._\-/]+$/
 
 export function validateGitRef(value: string, label: string): void {
   if (!value || !SAFE_GIT_REF.test(value) || value.startsWith("-") || value.includes("..")) {
+    throw new Error(`Unsafe ${label}: "${value}"`)
+  }
+}
+
+/**
+ * Validate a ref read from trusted-ish metadata before passing it to git as an
+ * argv element. Unlike {@link validateGitRef}, this accepts valid Git branch
+ * characters such as `+`, `@`, `#`, and non-ASCII characters.
+ */
+export function validateGitRefArgument(value: string, label: string): void {
+  if (
+    !value ||
+    value === "@" ||
+    value.startsWith("-") ||
+    value.startsWith("/") ||
+    value.startsWith(".") ||
+    value.endsWith("/") ||
+    value.endsWith(".") ||
+    value.includes("..") ||
+    value.includes("//") ||
+    value.includes("/.") ||
+    value.includes("@{") ||
+    /[\s\x00-\x1f\x7f~^:?*\[\\]/.test(value)
+  ) {
     throw new Error(`Unsafe ${label}: "${value}"`)
   }
 }
