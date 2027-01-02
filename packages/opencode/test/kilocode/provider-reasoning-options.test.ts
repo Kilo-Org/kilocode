@@ -138,6 +138,38 @@ describe("ProviderTransform.reasoningVariants - models.dev reasoning_options", (
     const gpt5 = info.models["gpt-5"]
     expect(Object.keys(gpt5.variants ?? {})).toEqual(["minimal", "low", "medium", "high"])
   })
+
+  test("openrouter glm-5.3 keeps catalog reasoning_options through fromModelsDevProvider", () => {
+    const provider = {
+      id: "openrouter",
+      name: "OpenRouter",
+      env: [],
+      npm: "@openrouter/ai-sdk-provider",
+      api: "https://openrouter.ai/api/v1",
+      models: {
+        "z-ai/glm-5.3": {
+          id: "z-ai/glm-5.3",
+          name: "GLM-5.3",
+          family: "glm",
+          release_date: "2026-01-01",
+          attachment: false,
+          reasoning: true,
+          temperature: true,
+          tool_call: true,
+          cost: { input: 1, output: 4, cache_read: 0.5, cache_write: 0 },
+          limit: { context: 200_000, output: 64_000 },
+          reasoning_options: [{ type: "effort", values: ["low", "high", "max"] }],
+        },
+      },
+    } as unknown as ModelsDev.Provider
+
+    const model = Provider.fromModelsDevProvider(provider).models["z-ai/glm-5.3"]
+    expect(model.variants).toEqual({
+      low: { reasoning: { effort: "low" } },
+      high: { reasoning: { effort: "high" } },
+      max: { reasoning: { effort: "max" } },
+    })
+  })
 })
 
 describe("custom provider fallback reasoning efforts", () => {

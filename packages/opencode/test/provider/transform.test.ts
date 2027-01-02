@@ -4663,6 +4663,25 @@ describe("ProviderTransform.variants", () => {
     })
   })
 
+  test("openrouter keeps catalog reasoning variants for glm-5.3", () => {
+    const stored = {
+      low: { reasoning: { effort: "low" } },
+      high: { reasoning: { effort: "high" } },
+      max: { reasoning: { effort: "max" } },
+    }
+    const model = createMockModel({
+      id: "openrouter/z-ai/glm-5.3",
+      providerID: "openrouter",
+      api: {
+        id: "z-ai/glm-5.3",
+        url: "https://openrouter.ai/api/v1",
+        npm: "@openrouter/ai-sdk-provider",
+      },
+      variants: stored,
+    })
+    expect(ProviderTransform.variants(model)).toEqual(stored)
+  })
+
   test("glm-5.2 returns effort variants for anthropic-compatible providers", () => {
     const model = createMockModel({
       id: "zai-coding-plan/glm-5.2",
