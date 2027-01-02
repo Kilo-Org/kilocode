@@ -189,6 +189,25 @@ describe("KiloCli.shutdown", () => {
     expect(process.exitCode).toBe(1)
   })
 
+  // Runs before the informational-flags test: bootstrap() records the fast
+  // path in module state, so this must observe it from a clean state.
+  test("skips lifecycle work for shell completion", async () => {
+    const { KiloCli } = await import("../../src/kilocode/cli/setup")
+    await installDrain()
+
+    process.argv.push("--get-yargs-completions", "kilo", "")
+    try {
+      await KiloCli.shutdown()
+      await KiloCli.bootstrap({})
+      await KiloCli.shutdown()
+    } finally {
+      process.argv.splice(process.argv.indexOf("--get-yargs-completions"))
+    }
+
+    expect(calls).toEqual([])
+    expect(timeouts).toEqual([])
+  })
+
   test("skips lifecycle work for parsed informational flags", async () => {
     const { KiloCli } = await import("../../src/kilocode/cli/setup")
     await installDrain()

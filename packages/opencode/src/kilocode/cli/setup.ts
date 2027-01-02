@@ -4,7 +4,7 @@ import { InstallationBuildKind, InstallationVersion } from "@opencode-ai/core/in
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
 import { KiloMoved } from "@/kilocode/cli/moved"
 import { createHelpCommand } from "@/kilocode/help-command"
-import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
+import { completion, hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
 import {
   AutoCommand,
   CloudCommand,
@@ -78,7 +78,10 @@ export namespace KiloCli {
   // Runs from the upstream `.middleware`, before any command handler. Env tagging is additive so
   // it never has to modify upstream's own env assignments.
   export async function bootstrap(opts: { [key: string]: unknown }): Promise<void> {
-    info = opts.help === true || opts.version === true
+    // Completion runs on every Tab press and only lists commands/options, so
+    // it takes the same fast path as help/version instead of opening the
+    // database, loading config and starting telemetry (#17034).
+    info = opts.help === true || opts.version === true || completion()
     if (info) return
     // Before anything that writes Kilo files: once Kilo v2 has taken over this machine,
     // the v1 CLI must not open kilo.db or migrate legacy storage. `kilo help` only prints, so
@@ -140,7 +143,9 @@ export namespace KiloCli {
 
   // Runs from the `finally` block on every exit path.
   export async function shutdown(): Promise<void> {
-    if (info) return
+    // Check completion directly as well: bootstrap may not have run if
+    // parsing short-circuited before the middleware.
+    if (info || completion()) return
     const { Telemetry } = await import("@kilocode/kilo-telemetry")
     const code = typeof process.exitCode === "number" ? process.exitCode : undefined
     Telemetry.trackCliExit(code, Telemetry.neutral)
