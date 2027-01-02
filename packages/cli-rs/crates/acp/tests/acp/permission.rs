@@ -46,6 +46,7 @@ async fn forwards_allow_once_and_allow_always_selections_to_the_server() {
                             "perm_once",
                             json!({
                                 "action": "shell", "metadata": { "command": "printf hello" },
+                                "save": ["printf *"],
                                 "source": { "type": "tool", "messageID": "msg_allow", "id": "call_once" },
                             }),
                         ),
@@ -54,6 +55,7 @@ async fn forwards_allow_once_and_allow_always_selections_to_the_server() {
                             "perm_always",
                             json!({
                                 "action": "read", "metadata": { "path": "/workspace/file.ts" },
+                                "save": ["/workspace/*"],
                                 "source": { "type": "tool", "messageID": "msg_allow", "id": "call_always" },
                             }),
                         ),
@@ -170,6 +172,50 @@ async fn cancelling_the_turn_cancels_its_pending_ask(method: &str, prefix: &'sta
     assert!(received.contains(&json!({
         "jsonrpc": "2.0", "method": "$/cancel_request", "params": { "requestId": asked[0]["id"] },
     })));
+}
+
+#[tokio::test]
+async fn one_time_human_approval_filters_always_and_marks_the_reply_interactive() {
+    let acp = start_session(
+        WireOptions {
+            on_prompt: Some(events(|call| {
+                turn(
+                    &call.session_id,
+                    &call.id,
+                    vec![permission_asked(
+                        &call.session_id,
+                        "perm_human",
+                        json!({
+                            "action": "read",
+                            "save": ["src/*"],
+                            "approval": {
+                                "cause": "organization-policy",
+                                "revision": 2,
+                                "capabilities": { "human": true, "once": true, "always": false, "revalidate": true },
+                            },
+                        }),
+                    )],
+                )
+            })),
+            permission: Some(Arc::new(|_| allow_once())),
+            ..WireOptions::default()
+        },
+        json!({}),
+    )
+    .await;
+
+    assert_eq!(acp.prompt(&acp.session_id, "hello").await.unwrap()["stopReason"], "end_turn");
+    let permissions = lock(&acp.permissions);
+    let asked = permissions.first().unwrap();
+    assert_eq!(
+        asked["options"],
+        json!([
+            { "optionId": "once", "kind": "allow_once", "name": "Allow once" },
+            { "optionId": "reject", "kind": "reject_once", "name": "Reject" },
+        ])
+    );
+    assert_eq!(acp.server.state().replies.last().unwrap()["interactive"], json!(true));
+    assert_eq!(acp.server.state().replies.last().unwrap()["decision"], json!("once"));
 }
 
 #[tokio::test]

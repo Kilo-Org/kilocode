@@ -164,9 +164,14 @@ export function RunPermissionBody(props: {
       foregroundColor: props.theme.line,
     },
   }))
+  // kilocode_change start - honor approval capability availability
   const opts = createMemo(() =>
-    permissionOptions(stage()).filter((option) => option !== "always" || (props.request.save?.length ?? 0) > 0),
+    permissionOptions(stage(), {
+      canOnce: state().canOnce,
+      canAlways: state().canAlways && (props.request.save?.length ?? 0) > 0,
+    }),
   )
+  // kilocode_change end
   const busy = createMemo(() => state().submitting)
   const controlsWidth = () => opts().reduce((total, option) => total + stringWidth(permissionLabel(option)) + 3, -1)
   const hint = () =>
@@ -322,6 +327,13 @@ export function RunPermissionBody(props: {
           <span style={{ fg: props.theme.permission }}>{props.mono ? "! " : "△ "}</span>
           {title()}
         </text>
+        {/* kilocode_change start - render the approval message */}
+        <Show when={props.request.message}>
+          <text fg={props.theme.text} wrapMode="word">
+            {props.request.message}
+          </text>
+        </Show>
+        {/* kilocode_change end */}
         <Show when={!compact() && stage() === "reject"}>
           <text fg={props.theme.muted}>Tell OpenCode what to do differently</text>
         </Show>

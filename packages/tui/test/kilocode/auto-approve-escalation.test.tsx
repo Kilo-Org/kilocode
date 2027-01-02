@@ -37,6 +37,16 @@ describe("requiresPerson", () => {
     expect(requiresPerson(request({ sandboxEscalation: true }))).toBe(false)
     expect(requiresPerson(request({ interactive: "true" }))).toBe(false)
     expect(requiresPerson(request({ interactive: false }))).toBe(false)
+    expect(
+      requiresPerson({
+        ...shell,
+        approval: {
+          cause: "organization-manual",
+          revision: 2,
+          capabilities: { human: true, once: true, always: true, revalidate: true },
+        },
+      }),
+    ).toBe(true)
     expect(requiresPerson(undefined)).toBe(false)
   })
 })

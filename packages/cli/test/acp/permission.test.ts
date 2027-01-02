@@ -3,6 +3,9 @@ import type { AnyRequest, CreateElicitationResponse, RequestPermissionResponse }
 import type { OpenCodeEventEncoded } from "@opencode/protocol/groups/event"
 import fs from "node:fs/promises"
 import path from "node:path"
+import { PermissionRefusedError } from "@opencode/protocol/errors"
+import { Effect } from "effect"
+import { ACPClient } from "../../src/acp/client"
 import { tmpdir } from "../fixture/tmpdir"
 import {
   delivered,
@@ -96,6 +99,53 @@ describe("acp permissions over the wire", () => {
       ["perm_cancelled", "reject"],
       ["perm_failed", "reject"],
     ])
+  })
+
+  test("filters Allow always from one-time approval capabilities and marks human replies interactive", async () => {
+    await using acp = await startSession({
+      onPrompt: ({ sessionID, id }) =>
+        turn(
+          sessionID,
+          id,
+          permissionAsked(sessionID, "perm_one_time", {
+            action: "read",
+            save: ["src/*"],
+            approval: {
+              cause: "organization-policy",
+              revision: 2,
+              capabilities: { human: true, once: true, always: false, revalidate: true },
+            },
+          }),
+        ),
+      permission: allowOnce,
+    })
+
+    expect(await acp.prompt(acp.sessionId, "hello")).toMatchObject({ stopReason: "end_turn" })
+    expect(acp.permissions[0]?.options).toEqual([
+      { optionId: "once", kind: "allow_once", name: "Allow once" },
+      { optionId: "reject", kind: "reject_once", name: "Reject" },
+    ])
+    expect(acp.server.replies.at(-1)).toMatchObject({
+      requestID: "perm_one_time",
+      decision: "once",
+      interactive: true,
+    })
+  })
+
+  test("classifies a refused permission reply as an ACP invalid request error", async () => {
+    const failure = await Effect.runPromise(
+      ACPClient.classify(
+        new PermissionRefusedError({
+          requestID: "perm_one_time",
+          reason: "interactive-required",
+          message: "This approval requires an interactive reply from a person.",
+        }),
+      ).pipe(Effect.flip),
+    )
+    expect(failure).toMatchObject({
+      _tag: "ACPInvalidRequestError",
+      message: "This approval requires an interactive reply from a person.",
+    })
   })
 
   test("omits Always allow when a permission request has no save patterns", async () => {

@@ -66,6 +66,7 @@ const fixture = Effect.fn("remote command fixture")(function* () {
     agent: 0,
     skill: 0,
   }
+  const permissionReplies: unknown[] = []
   const session = {
     id,
     projectID: Project.ID.global,
@@ -75,6 +76,7 @@ const fixture = Effect.fn("remote command fixture")(function* () {
   const control = {
     active: true,
     permissionSession: String(id),
+    permissionRefuse: false,
     questionSession: String(id),
     questionPending: true,
     userID: "user-first",
@@ -112,9 +114,15 @@ const fixture = Effect.fn("remote command fixture")(function* () {
         }
         return { id: Permission.ID.make("per_remote"), sessionID: control.permissionSession }
       }),
-    reply: () =>
-      Effect.sync(() => {
+    reply: (input: unknown) =>
+      Effect.gen(function* () {
         calls.permission++
+        permissionReplies.push(input)
+        if (control.permissionRefuse)
+          return yield* new Permission.ReplyRefusedError({
+            requestID: Permission.ID.make("per_remote"),
+            reason: "interactive-required",
+          })
       }),
   } as unknown as Permission.Interface
   const forms = {
@@ -264,7 +272,7 @@ const fixture = Effect.fn("remote command fixture")(function* () {
     )
   const commands = yield* boot()
   yield* rotateRun()
-  return { root, database, session, calls, control, boot, rotateRun, commands }
+  return { root, database, session, calls, permissionReplies, control, boot, rotateRun, commands }
 })
 
 it("create_session contains directories and never traverses an escaping symlink", () =>
@@ -549,11 +557,32 @@ it("permission and question responses bind requests to the active session", () =
       (yield* f.commands.session(
         id,
         "permission_respond",
-        { ...live, requestID: "per_remote", reply: "once" },
+        { ...live, requestID: "per_remote", reply: "once", interactive: true },
         true,
         "permission",
       )).status,
     ).toBe("succeeded")
+    expect(f.permissionReplies).toContainEqual({ requestID: "per_remote", reply: "once", message: undefined, interactive: true })
+    expect(
+      (yield* f.commands.session(
+        id,
+        "permission_respond",
+        { ...live, requestID: "per_remote", reply: "reject" },
+        true,
+        "permission-reject",
+      )).status,
+    ).toBe("succeeded")
+    expect(f.permissionReplies.at(-1)).toEqual({ requestID: "per_remote", reply: "reject", message: undefined })
+    f.control.permissionRefuse = true
+    const refusedReply = yield* f.commands.session(
+      id,
+      "permission_respond",
+      { ...live, requestID: "per_remote", reply: "once", interactive: true },
+      true,
+      "permission-refused",
+    )
+    expect(refusedReply.status).toBe("failed")
+    expect(refusedReply.error).toMatchObject({ code: "permission_refused" })
     f.control.questionSession = "ses_other"
     expect(
       (yield* f.commands.session(id, "question_reject", { ...live, requestID: "frm_remote" }, true, "wrong-question"))
@@ -586,7 +615,7 @@ it("permission and question responses bind requests to the active session", () =
       (yield* f.commands.session(id, "question_reject", { ...live, requestID: "frm_remote" }, true, "settled")).error
         ?.code,
     ).toBe("stale_request")
-    expect(f.calls.permission).toBe(1)
+    expect(f.calls.permission).toBe(3)
     expect(f.calls.reply).toBe(1)
     expect(f.calls.reject).toBe(1)
   }))

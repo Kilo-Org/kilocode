@@ -3,6 +3,7 @@ import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-sen
 import { Wildcard } from "@opencode/core/util/wildcard"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
+import type { Permission } from "@opencode/schema/permission"
 import type { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Effect, Option, Scope, Semaphore, Stream } from "effect"
 import { KiloGatewayAccounts } from "./accounts"
@@ -40,6 +41,8 @@ export type OrganizationPolicySnapshot =
       readonly state: "active" | "disabled"
       readonly organizationID: string
       readonly accountVersion: string
+      /** Published policy revision, used to invalidate pending approvals on change. */
+      readonly revision?: number
       readonly policy: KiloPermissionPolicy.MemberPolicy
       readonly flags: OrganizationPolicyFlags
       /** Whether unattended/auto-approve style work stays allowed (`unrestricted_mode` and `disable_auto_approve`). */
@@ -49,6 +52,25 @@ export type OrganizationPolicySnapshot =
       /** `min(token expiry, validatedAt + max_age_seconds)`: at or after it the snapshot no longer authorizes. */
       readonly expiresAt?: number
     }
+
+/**
+ * Stable identity of the policy a snapshot enforces, ignoring volatile validation/expiry timestamps. Consumers
+ * that only care about enforcement changes (indexing) diff this instead of restarting on every validation renewal.
+ */
+export function organizationPolicyKey(snapshot: OrganizationPolicySnapshot): string {
+  if (snapshot.state === "personal") return "personal"
+  if (snapshot.state === "unavailable")
+    return JSON.stringify(["unavailable", snapshot.organizationID, snapshot.accountVersion])
+  return JSON.stringify([
+    snapshot.state,
+    snapshot.organizationID,
+    snapshot.accountVersion,
+    snapshot.revision ?? snapshot.policy.revision,
+    snapshot.policy,
+    snapshot.flags,
+    snapshot.unrestricted,
+  ])
+}
 
 const snapshots = new Map<string, OrganizationPolicySnapshot>()
 const listeners = new Map<string, Set<(snapshot: OrganizationPolicySnapshot) => void>>()
@@ -192,6 +214,12 @@ export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPol
 
 const deniedMessage = "Blocked by your organization's policy"
 const unavailableMessage = "Your organization's policy could not be verified, so this action is blocked."
+const oneTimeMessage = "Your organization requires a one-time approval for this action."
+const manualMessage = "Your organization has disabled automatic approval, so this action needs your approval."
+
+function approvalScope(snapshot: Extract<OrganizationPolicySnapshot, { readonly state: "active" | "disabled" }>) {
+  return [snapshot.organizationID, snapshot.accountVersion, snapshot.policy.organization_id, policyOs].join(":")
+}
 
 /** Apply one settled snapshot to a permission evaluation. Only ever restricts: a policy `allow` never widens a deny decided elsewhere. */
 export function evaluate(snapshot: OrganizationPolicySnapshot, event: PermissionEvaluation, now = Date.now()) {
@@ -199,6 +227,7 @@ export function evaluate(snapshot: OrganizationPolicySnapshot, event: Permission
   if (snapshot.state === "unavailable" || (snapshot.expiresAt !== undefined && now >= snapshot.expiresAt)) {
     event.effect = "deny"
     event.message = unavailableMessage
+    event.refusal = "organization-unavailable"
     return
   }
   if (snapshot.state === "disabled") return
@@ -218,23 +247,57 @@ export function evaluate(snapshot: OrganizationPolicySnapshot, event: Permission
   if (decision === "deny") {
     event.effect = "deny"
     event.message = deniedMessage
+    event.refusal = "organization-policy"
     return
   }
   // Nobody is present to answer an `ask`: left as `ask`, the unattended rules could promote it back to `allow`,
   // so an approval-requiring policy denies outright instead of asking no one.
   if (event.unattended !== undefined && (decision === "ask" || (!snapshot.unrestricted && decision !== "allow"))) {
     event.effect = "deny"
-    event.message = deniedMessage
+    event.message = `Permission ${event.action} needs approval, and nobody is present to give it`
+    event.refusal = "approval-required"
     return
   }
   if (decision === "ask") event.effect = "ask"
-  restrictAutoApproval(event, !snapshot.unrestricted, decision === undefined)
+  const converted = restrictAutoApproval(event, !snapshot.unrestricted, decision === undefined)
+  const cause = approvalCause(snapshot, event.effect, decision, converted)
+  event.approval = {
+    cause,
+    human: cause !== "local",
+    oneTime: cause === "organization-policy",
+    revision: snapshot.revision ?? snapshot.policy.revision,
+    scope: approvalScope(snapshot),
+  }
+  const message = approvalMessage(cause)
+  if (event.effect === "ask" && message) event.message = message
+}
+
+function approvalCause(
+  snapshot: Extract<OrganizationPolicySnapshot, { readonly state: "active" | "disabled" }>,
+  effect: PermissionEvaluation["effect"],
+  decision: "allow" | "deny" | "ask" | undefined,
+  converted: boolean,
+): Permission.ApprovalCause {
+  if (effect !== "ask") return "local"
+  if (decision === "ask") return "organization-policy"
+  if (snapshot.flags.disableAutoApprove || !snapshot.unrestricted || converted) return "organization-manual"
+  return "local"
+}
+
+function approvalMessage(cause: Permission.ApprovalCause) {
+  if (cause === "organization-policy") return oneTimeMessage
+  if (cause === "organization-manual") return manualMessage
+  return undefined
 }
 
 function restrictAutoApproval(event: PermissionEvaluation, prohibited: boolean, absent: boolean) {
-  if (!prohibited || event.effect !== "allow") return
-  if (event.configuredAllowed === true) return
-  if (event.configuredAllowed === false || absent) event.effect = "ask"
+  if (!prohibited || event.effect !== "allow") return false
+  if (event.configuredAllowed === true) return false
+  if (event.configuredAllowed === false || absent) {
+    event.effect = "ask"
+    return true
+  }
+  return false
 }
 
 const policyOs =
@@ -287,8 +350,7 @@ function contextAllowsPersonal(orgs: ManagedOrganizations): boolean | undefined 
   const raw: unknown = orgs
   if (typeof raw !== "object" || raw === null || !("clientContext" in raw)) return undefined
   const context: unknown = raw.clientContext
-  const state: unknown =
-    typeof context === "object" && context !== null && "state" in context ? context.state : context
+  const state: unknown = typeof context === "object" && context !== null && "state" in context ? context.state : context
   if (typeof state !== "object" || state === null) return false
   return (
     "status" in state &&
@@ -424,7 +486,8 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // organization is selected and that organization's policy verifies.
     const verifyPersonal = (gen: number, accountVersion: string) =>
       Effect.gen(function* () {
-        if (!account.organizations) return yield* deny("verify_personal", "organizations_unavailable", null, accountVersion)
+        if (!account.organizations)
+          return yield* deny("verify_personal", "organizations_unavailable", null, accountVersion)
         const found = yield* attempt((signal) => account.organizations!(false, signal))
         if (gen !== generation) return
         if (!found.ok) return yield* deny("verify_personal", "org_read_failed", null, accountVersion)
@@ -470,15 +533,15 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       fresh = false,
     ) =>
       Effect.gen(function* () {
-        const minted = yield* attempt((signal) =>
-          account.policyToken!(signal, fresh ? { fresh: true } : undefined),
-        )
+        const minted = yield* attempt((signal) => account.policyToken!(signal, fresh ? { fresh: true } : undefined))
         if (gen !== generation) return { kind: "stale" as const }
-        if (!minted.ok) return { kind: "fail" as const, reason: "mint_failed", transient: isTransientMint(minted.error) }
+        if (!minted.ok)
+          return { kind: "fail" as const, reason: "mint_failed", transient: isTransientMint(minted.error) }
         const token = minted.value
         if (token.organization !== organizationID || token.accountVersion !== accountVersion)
           return { kind: "fail" as const, reason: "mint_failed", transient: false }
-        if (Date.now() >= token.expiresAt) return { kind: "fail" as const, reason: "expired_in_transit", transient: true }
+        if (Date.now() >= token.expiresAt)
+          return { kind: "fail" as const, reason: "expired_in_transit", transient: true }
         const result = yield* Effect.promise(() =>
           client.get(
             {
@@ -539,6 +602,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           state: policy.managed ? "active" : "disabled",
           organizationID,
           accountVersion,
+          revision: policy.revision,
           policy,
           flags,
           unrestricted: KiloPermissionPolicy.unrestricted(policy) && !flags.disableAutoApprove,
@@ -567,11 +631,17 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
               outcome.snapshot.expiresAt === undefined ||
               Date.now() < outcome.snapshot.expiresAt)
           if (valid) yield* publish(outcome.snapshot)
-          else yield* publish({ state: "unavailable", organizationID: scheduled.organizationID, accountVersion: scheduled.accountVersion })
+          else
+            yield* publish({
+              state: "unavailable",
+              organizationID: scheduled.organizationID,
+              accountVersion: scheduled.accountVersion,
+            })
           return
         }
         const expired = scheduled.expiresAt === undefined || Date.now() >= scheduled.expiresAt
-        const live = outcome.transient && !expired && (yield* stillLive(scheduled.organizationID, scheduled.accountVersion))
+        const live =
+          outcome.transient && !expired && (yield* stillLive(scheduled.organizationID, scheduled.accountVersion))
         if (closed || gen !== generation || !matches()) return
         if (!live) yield* publish(outcome.snapshot)
         else scheduleRefresh(scheduled, true)
@@ -581,7 +651,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // never block on the background fetch, then reacquires `semaphore` to re-verify identity before publishing.
     const refreshBeforeExpiry = (scheduled: SettledPolicySnapshot) =>
       Effect.gen(function* () {
-        if (closed || current !== scheduled) return
+        if (closed || current !== scheduled) return false
         const gen = generation
         let expected: OrganizationPolicySnapshot = scheduled
         const onAuthRefusal = () =>
@@ -603,7 +673,9 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           onAuthRefusal,
         )
         yield* settleRenewal(gen, scheduled, () => current === expected, outcome)
-      }).pipe(Effect.catchCause(() => Effect.void))
+        // Only a freshly published managed snapshot proves the policy is still verifiable for approval commit.
+        return current !== scheduled && (current.state === "active" || current.state === "disabled")
+      }).pipe(Effect.catchCause(() => Effect.succeed(false)))
 
     const loadPolicy = (gen: number, organizationID: string, accountVersion: string) =>
       Effect.gen(function* () {
@@ -642,8 +714,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         return yield* deny("load", "status_failed", keep().organizationID, keep().accountVersion)
       if (live.kind === "blocked")
         return yield* deny("load", "status_not_signed_in", keep().organizationID, keep().accountVersion)
-      if (live.kind === "org_failed")
-        return yield* deny("load", "org_read_failed", null, live.accountVersion)
+      if (live.kind === "org_failed") return yield* deny("load", "org_read_failed", null, live.accountVersion)
       if (live.organizationID === null) return yield* verifyPersonal(gen, live.accountVersion)
       yield* loadPolicy(gen, live.organizationID, live.accountVersion)
     }).pipe(
@@ -685,7 +756,19 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       Effect.gen(function* () {
         // Refresh a stale generation before deciding, so a switch that settled without a config event still
         // binds this evaluation to the organization now selected.
+        const prior = current
         yield* load
+        // Revalidation before committing an approval must observe a policy revision published since the prompt
+        // opened, even while the cached snapshot is still within its freshness window.
+        if (event.revalidate && current === prior && (current.state === "active" || current.state === "disabled")) {
+          const fresh = yield* refreshBeforeExpiry(current)
+          if (!fresh) {
+            event.effect = "deny"
+            event.message = unavailableMessage
+            event.refusal = "organization-unavailable"
+            return
+          }
+        }
         evaluate(current, event)
       }),
     )
@@ -708,13 +791,11 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
 
     // Register the stateless send guard before the initial policy load so no non-Kilo Generate.* request
     // dispatches unguarded while startup I/O is still in flight.
-    const unregister = ManagedGatewaySend.registerGuard(
-      { directory, workspaceID: ctx.location.workspaceID },
-      () =>
-        Effect.gen(function* () {
-          yield* load
-          if (byokBlocked(current)) return yield* Effect.fail(new Error(unavailableMessage))
-        }),
+    const unregister = ManagedGatewaySend.registerGuard({ directory, workspaceID: ctx.location.workspaceID }, () =>
+      Effect.gen(function* () {
+        yield* load
+        if (byokBlocked(current)) return yield* Effect.fail(new Error(unavailableMessage))
+      }),
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 

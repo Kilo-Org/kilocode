@@ -19,6 +19,26 @@ import { useToast } from "../../ui/toast"
 
 type PermissionStage = "permission" | "reject"
 
+// kilocode_change start - coarse approval capability helpers
+export function permissionAvailability(request: PermissionRequest) {
+  const capabilities = request.approval?.capabilities
+  return {
+    once: capabilities?.once !== false,
+    always: capabilities?.always !== false && (request.save?.length ?? 0) > 0,
+  }
+}
+
+export function permissionReplyInput(request: PermissionRequest, decision: PermissionReply, message?: string) {
+  return {
+    sessionID: request.sessionID,
+    requestID: request.id,
+    decision,
+    message,
+    ...(request.approval?.capabilities.human === true ? { interactive: true } : {}),
+  }
+}
+// kilocode_change end
+
 function EditBody(props: { file?: string; diff?: string; patch?: string }) {
   const theme = useTheme()
   const themes = useThemes()
@@ -134,9 +154,9 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   const theme = useTheme()
 
   function reply(value: PermissionReply, message?: string) {
-    void data.session.permission
-      .reply({ sessionID: props.request.sessionID, requestID: props.request.id, decision: value, message })
-      .catch((error: unknown) => toast.error(error))
+    // kilocode_change start - human prompt reply carries interactive capability
+    void data.session.permission.reply(permissionReplyInput(props.request, value, message)).catch((error: unknown) => toast.error(error))
+    // kilocode_change end
   }
 
   return (
@@ -211,6 +231,13 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                   <text fg={theme.text.base}>{current.title}</text>
                 </box>
               </Show>
+              {/* kilocode_change start - render the approval message */}
+              <Show when={props.request.message}>
+                <box paddingLeft={2} flexShrink={0}>
+                  <text fg={theme.text.feedback.warning.base}>{props.request.message}</text>
+                </box>
+              </Show>
+              {/* kilocode_change end */}
             </box>
           )
 
@@ -229,15 +256,13 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                   </box>
                 </Show>
               )}
-              options={
-                props.request.save?.length
-                  ? {
-                      once: permissionOptionLabel("once"),
-                      always: permissionOptionLabel("always"),
-                      reject: permissionOptionLabel("reject"),
-                    }
-                  : { once: permissionOptionLabel("once"), reject: permissionOptionLabel("reject") }
-              }
+              // kilocode_change start - choose options from approval capabilities
+              options={{
+                ...(permissionAvailability(props.request).once ? { once: permissionOptionLabel("once") } : {}),
+                ...(permissionAvailability(props.request).always ? { always: permissionOptionLabel("always") } : {}),
+                reject: permissionOptionLabel("reject"),
+              }}
+              // kilocode_change end
               escapeKey="reject"
               fullscreen
               onSelect={(option) => {

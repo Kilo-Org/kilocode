@@ -175,6 +175,14 @@ pub fn permission_asked(session_id: &str, id: &str, input: Value) -> Value {
     if let (Some(source), Some(data)) = (input.get("source"), data.as_object_mut()) {
         data.insert("source".to_owned(), source.clone());
     }
+    // kilocode_change start - carry approval provenance in ACP fixtures
+    if let (Some(save), Some(data)) = (input.get("save"), data.as_object_mut()) {
+        data.insert("save".to_owned(), save.clone());
+    }
+    if let (Some(approval), Some(data)) = (input.get("approval"), data.as_object_mut()) {
+        data.insert("approval".to_owned(), approval.clone());
+    }
+    // kilocode_change end
     ephemeral_event("permission.asked", data)
 }
 
@@ -638,9 +646,15 @@ impl Server {
                 }
             }
             ("POST", ["api", "session", id, "permission", request_id, "reply"]) => {
-                self.state().replies.push(json!({
+                // kilocode_change start - record interactive human capability
+                let mut reply = json!({
                     "sessionID": id, "requestID": request_id, "decision": body["decision"],
-                }));
+                });
+                if let Some(interactive) = body.get("interactive") {
+                    reply["interactive"] = interactive.clone();
+                }
+                self.state().replies.push(reply);
+                // kilocode_change end
                 no_content()
             }
             ("DELETE", ["api", "session", id, "form", form_id]) => {

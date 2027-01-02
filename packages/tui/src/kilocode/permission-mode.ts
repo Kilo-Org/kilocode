@@ -30,5 +30,5 @@ export function nextPermissionMode(current: PermissionMode): PermissionMode {
  * browser step) and managed policy sets `metadata.required`. The CLI, VS Code and TUI share this check.
  */
 export function requiresPerson(request: PermissionRequest | undefined) {
-  return KiloPermission.requiresPerson(request?.metadata)
+  return KiloPermission.requiresPerson(request?.metadata) || request?.approval?.capabilities.human === true
 }

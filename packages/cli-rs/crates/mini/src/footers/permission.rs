@@ -128,6 +128,13 @@ impl State {
     }
 }
 
+// kilocode_change start - human-only approval capability
+/// Whether an approval reply must claim the interactive human capability.
+pub fn reply_interactive(request: &PermissionRequest) -> Option<bool> {
+    request.approval.as_ref().is_some_and(|approval| approval.capabilities.human).then_some(true)
+}
+// kilocode_change end
+
 fn reply(decision: PermissionReply, message: &str) -> Reply {
     let message = message.trim();
     Reply { decision, message: (!message.is_empty()).then(|| message.to_owned()) }
@@ -471,3 +478,58 @@ pub fn paint(app: &App, root: &View, body: &Body<'_>) -> Painted {
     root.add(&controls);
     Painted { scroll: Some(scroller), field: None }
 }
+
+// kilocode_change start - human-only approval capability tests
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opencode_api::generated::{
+        PermissionApproval, PermissionApprovalCapabilities, PermissionApprovalCause, PermissionID, SessionID,
+    };
+
+    fn request(approval: Option<PermissionApproval>) -> PermissionRequest {
+        PermissionRequest {
+            id: PermissionID("per_1".into()),
+            session_id: SessionID("ses_1".into()),
+            action: "read".into(),
+            resources: vec!["src/file.ts".into()],
+            save: Some(vec!["src/*".into()]),
+            metadata: None,
+            source: None,
+            message: None,
+            approval,
+        }
+    }
+
+    #[test]
+    fn reply_is_interactive_only_for_human_approval_capabilities() {
+        assert_eq!(reply_interactive(&request(None)), None);
+        assert_eq!(
+            reply_interactive(&request(Some(PermissionApproval {
+                cause: PermissionApprovalCause::Local,
+                revision: Some(1),
+                capabilities: PermissionApprovalCapabilities {
+                    human: false,
+                    once: true,
+                    always: true,
+                    revalidate: true,
+                },
+            }))),
+            None
+        );
+        assert_eq!(
+            reply_interactive(&request(Some(PermissionApproval {
+                cause: PermissionApprovalCause::OrganizationPolicy,
+                revision: Some(2),
+                capabilities: PermissionApprovalCapabilities {
+                    human: true,
+                    once: true,
+                    always: false,
+                    revalidate: true,
+                },
+            }))),
+            Some(true)
+        );
+    }
+}
+// kilocode_change end

@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use opencode_api::generated::{
-    AgentInfo, CommandInfo, ConfigEntry, ConfigEntryDocumentInfoModel, ModelInfo, ModelRef, ProviderID, ProviderInfo,
+    AgentInfo, CommandInfo, CommandInfoModel, ConfigEntry, ModelInfo, ModelRef, ProviderID, ProviderInfo,
 };
 use opencode_store::location::{Catalog as Read, Location};
 use opencode_store::{Data, Parts, State, Task};
@@ -138,16 +138,18 @@ impl Catalog {
 pub(crate) fn configured(entries: &[ConfigEntry]) -> Option<Choice> {
     entries.iter().rev().find_map(|entry| match entry {
         ConfigEntry::Document(document) => match document.info.model.as_ref()? {
-            ConfigEntryDocumentInfoModel::String(value) => {
+            // kilocode_change start - generated model type union
+            CommandInfoModel::String(value) => {
                 let (provider, model) = value.0.split_once('/')?;
                 Some(Choice { provider_id: provider.to_owned(), model_id: model.to_owned(), variant: None })
             }
-            ConfigEntryDocumentInfoModel::Object(value) => Some(Choice {
+            CommandInfoModel::Object(value) => Some(Choice {
                 provider_id: value.provider_id.clone(),
                 model_id: value.model.clone(),
                 variant: value.variant.clone(),
             }),
-            ConfigEntryDocumentInfoModel::Unknown(_) => None,
+            CommandInfoModel::Unknown(_) => None,
+            // kilocode_change end
         },
         _ => None,
     })

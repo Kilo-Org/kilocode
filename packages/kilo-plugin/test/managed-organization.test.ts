@@ -1923,7 +1923,7 @@ describe("organization permission policy", () => {
         // An out-of-process switch: the store now names org B and its policy denies the pending action. No event fires.
         organization = orgB
         status = async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org-b" })
-        yield* permission.reply({ requestID: id, reply: "once" })
+        yield* permission.reply({ requestID: id, reply: "once", interactive: true })
 
         const exit = yield* Fiber.await(pending)
         expect(Exit.isFailure(exit)).toBe(true)
@@ -1935,7 +1935,7 @@ describe("organization permission policy", () => {
     }),
   )
 
-  permissionIt.live("rejects an always reply after a switch without persisting or releasing its rule", () =>
+  permissionIt.live("rejects an always reply on a one-time ask, then denies once after a switch without saving", () =>
     Effect.gen(function* () {
       const server = Bun.serve({
         hostname: "127.0.0.1",
@@ -2033,10 +2033,15 @@ describe("organization permission policy", () => {
           yield* Effect.sleep(10)
         expect((yield* permission.list()).map((request) => request.id)).toEqual([first, second])
 
+        // A managed ask is one-time: always is refused and leaves both prompts pending.
+        const refused = yield* permission.reply({ requestID: first, reply: "always", interactive: true }).pipe(Effect.flip)
+        expect(refused).toMatchObject({ _tag: "Permission.ReplyRefusedError", reason: "one-time-only" })
+        expect(yield* permission.get(first)).toBeDefined()
+        expect(firstFiber.pollUnsafe()).toBeUndefined()
         // An out-of-process switch: org B's policy denies the action the prompt was raising. No event fires.
         organization = orgB
         status = async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org-b" })
-        yield* permission.reply({ requestID: first, reply: "always" })
+        yield* permission.reply({ requestID: first, reply: "once", interactive: true })
 
         const exit = yield* Fiber.await(firstFiber)
         expect(Exit.isFailure(exit)).toBe(true)

@@ -280,3 +280,32 @@ test("permission rejection text keeps its draft and regains focus when its scope
     panes.app.renderer.destroy()
   }
 })
+
+test("permission prompt renders the approval message and hides Allow always for one-time asks", async () => {
+  await using tmp = await tmpdir()
+  const managed = {
+    ...request,
+    action: "read",
+    resources: ["src/file.ts"],
+    save: ["src/*"],
+    message: "Your organization requires a one-time approval for this action.",
+    approval: {
+      cause: "organization-policy" as const,
+      revision: 2,
+      capabilities: { human: true, once: true, always: false, revalidate: true },
+    },
+  }
+  const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={managed} />)
+  try {
+    panes.setActive(true)
+    await panes.app.renderOnce()
+    const frame = panes.app.captureCharFrame()
+    expect(frame).toContain("Your organization requires a one-time approval for this action.")
+    expect(frame).not.toContain("Always allow")
+    panes.app.mockInput.pressEnter()
+    await panes.app.waitFor(() => panes.replies.length === 1)
+    expect(panes.replies).toEqual([{ decision: "once", interactive: true }])
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})

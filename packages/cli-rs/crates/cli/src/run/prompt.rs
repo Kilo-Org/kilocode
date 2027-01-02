@@ -541,7 +541,10 @@ impl Run {
     /// Nobody can approve here: reject with feedback so the tool fails as ordinary model-visible output, or
     /// approve once with `--auto` unless the permission requires explicit approval.
     async fn reply_permission(&self, request: &Value) {
-        let approve = self.input.auto && request["metadata"]["required"] != true;
+        // kilocode_change start - automation never approves a request whose approval requires a human
+        let human = request["approval"]["capabilities"]["human"] == true;
+        let approve = self.input.auto && request["metadata"]["required"] != true && !human;
+        // kilocode_change end
         if !approve {
             let resources =
                 request["resources"].as_array().into_iter().flatten().map(text).collect::<Vec<_>>().join(", ");
@@ -563,6 +566,7 @@ impl Run {
                 request_id: PermissionID(text(&request["id"]).to_owned()),
                 decision: if approve { PermissionReply::Once } else { PermissionReply::Reject },
                 message: (!approve).then(|| PERMISSION_REJECTED_FEEDBACK.to_owned()),
+                interactive: Some(false), // kilocode_change - automation never claims interactive
             })
             .await;
     }
@@ -1251,17 +1255,40 @@ mod tests {
                 "metadata": { "required": true },
             }))
             .await;
+            // kilocode_change start - auto-reject human-only approval in noninteractive runner
+            run.reply_permission(&json!({
+                "id": "per_human",
+                "sessionID": "ses_1",
+                "action": "webfetch",
+                "resources": ["https://example.test"],
+                "approval": { "capabilities": { "human": true } },
+            }))
+            .await;
+            // kilocode_change end
         });
         let sent: Vec<(String, Option<Value>)> =
             memory.requests().into_iter().map(|req| (req.path, req.body)).collect();
         assert_eq!(
             sent,
             vec![
-                ("/api/session/ses_1/permission/per_normal/reply".into(), Some(json!({ "decision": "once" }))),
+                // kilocode_change start - noninteractive replies carry interactive false
+                (
+                    "/api/session/ses_1/permission/per_normal/reply".into(),
+                    Some(json!({ "decision": "once", "interactive": false })),
+                ),
                 (
                     "/api/session/ses_1/permission/per_req/reply".into(),
-                    Some(json!({ "decision": "reject", "message": PERMISSION_REJECTED_FEEDBACK })),
+                    Some(
+                        json!({ "decision": "reject", "message": PERMISSION_REJECTED_FEEDBACK, "interactive": false })
+                    ),
                 ),
+                (
+                    "/api/session/ses_1/permission/per_human/reply".into(),
+                    Some(
+                        json!({ "decision": "reject", "message": PERMISSION_REJECTED_FEEDBACK, "interactive": false })
+                    ),
+                ),
+                // kilocode_change end
             ]
         );
     }

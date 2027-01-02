@@ -14,5 +14,7 @@ Returns: `{ data: Permission.Request }`
 
 ## Types
 
-- `Permission.Request`: `{ id: string; sessionID: string; action: string; resources: string[]; save?: string[]; metadata?: Record<string, unknown>; source?: Permission.Source; message?: string }`
+- `Permission.Approval`: `{ cause: "organization-policy" | "organization-manual" | "local"; revision?: number; capabilities: Permission.ApprovalCapabilities }`
+- `Permission.ApprovalCapabilities`: `{ human: boolean; once: boolean; always: boolean; revalidate: boolean }`
+- `Permission.Request`: `{ id: string; sessionID: string; action: string; resources: string[]; save?: string[]; metadata?: Record<string, unknown>; source?: Permission.Source; message?: string; approval?: Permission.Approval }`
 - `Permission.Source`: `{ type: "tool"; messageID: string; id: string }`

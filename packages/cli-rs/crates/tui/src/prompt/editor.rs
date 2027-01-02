@@ -106,7 +106,7 @@ impl Shared {
         let client = tui.data.client().clone();
         let previous = self.interrupted(&session);
         let (send, recv) = tokio::sync::oneshot::channel();
-        let input = SessionInterruptInput { session_id: session.clone(), resume: Some(true) };
+        let input = SessionInterruptInput { session_id: session.clone(), resume: Some(true), steer: None }; // kilocode_change - generated steer field
         let request = async move {
             previous.await;
             let _ = send.send(client.session_interrupt(&input).await);

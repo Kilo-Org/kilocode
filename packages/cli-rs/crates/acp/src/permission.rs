@@ -62,6 +62,19 @@ pub async fn ask(input: &Input) -> Result<String, Failure> {
     call.locations = permission_locations(tool_name, fields, input, &input.cwd);
     call.content = previews.into_iter().map(ToolCallContent::Diff).collect();
     let meta = Meta { child: input.child.clone(), ..Meta::default() };
+    // kilocode_change start - offer only approval capabilities that are available
+    let capabilities = ask.approval.as_ref().map(|approval| &approval.capabilities);
+    let mut options = Vec::new();
+    if capabilities.is_none_or(|capabilities| capabilities.once) {
+        options.push(json!({ "optionId": "once", "kind": "allow_once", "name": "Allow once" }));
+    }
+    if capabilities.is_none_or(|capabilities| capabilities.always)
+        && ask.save.as_ref().is_some_and(|save| !save.is_empty())
+    {
+        options.push(json!({ "optionId": "always", "kind": "allow_always", "name": "Always allow" }));
+    }
+    options.push(json!({ "optionId": "reject", "kind": "reject_once", "name": "Reject" }));
+    // kilocode_change end
     let result = input
         .connection
         .request(
@@ -69,11 +82,7 @@ pub async fn ask(input: &Input) -> Result<String, Failure> {
             json!({
                 "sessionId": input.client_session_id,
                 "toolCall": Asked { call, meta },
-                "options": [
-                    { "optionId": "once", "kind": "allow_once", "name": "Allow once" },
-                    { "optionId": "always", "kind": "allow_always", "name": "Always allow" },
-                    { "optionId": "reject", "kind": "reject_once", "name": "Reject" },
-                ],
+                "options": options, // kilocode_change
             }),
         )
         .await?;
@@ -99,6 +108,14 @@ pub async fn respond(input: &Input, decision: &str) -> Result<(), Failure> {
                 _ => PermissionReply::Reject,
             },
             message: None,
+            // kilocode_change start - interactive human reply capability
+            interactive: input
+                .ask
+                .approval
+                .as_ref()
+                .is_some_and(|approval| approval.capabilities.human)
+                .then_some(true),
+            // kilocode_change end
         })
         .await;
     match result {

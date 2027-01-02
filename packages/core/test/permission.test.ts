@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Cause, Deferred, Effect, Fiber, Layer, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
@@ -954,6 +954,55 @@ describe("Permission", () => {
       }),
     )
   }
+
+  it.effect("propagates Session.NotFoundError when revalidating a reply for a deleted session", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const selected = yield* waitForRequest()
+      const { db } = yield* Database.Service
+      yield* db.delete(SessionTable).where(eq(SessionTable.id, selected.request.sessionID)).run().pipe(Effect.orDie)
+      const error = yield* selected.service
+        .reply({ requestID: selected.request.id, reply: "once" })
+        .pipe(Effect.flip)
+      expect(error).toMatchObject({ _tag: "Session.NotFoundError", sessionID: selected.request.sessionID })
+      // The request remains actionable; rejecting does not need to revalidate the missing session.
+      yield* selected.service.reply({ requestID: selected.request.id, reply: "reject" })
+      expect(yield* selected.service.list()).toEqual([])
+      yield* Fiber.interrupt(selected.fiber)
+    }),
+  )
+
+  it.effect("refuses always when save denial appears while the prompt is pending", () =>
+    Effect.gen(function* () {
+      yield* setup([])
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("permission", "evaluate", (event) =>
+        Effect.sync(() => {
+          if (event.effect !== "ask") return
+          event.approval = {
+            cause: "local",
+            human: false,
+            oneTime: false,
+            revision: 1,
+            scope: "test",
+          }
+        }),
+      )
+      const selected = yield* waitForRequest({ save: ["src/*"] })
+      expect(selected.request.approval?.capabilities.always).toBe(true)
+      yield* setPolicies({ action: "experimental.permission.save", resource: "*", effect: "deny" })
+      yield* selected.service.reply({ requestID: selected.request.id, reply: "always" })
+      const exit = yield* Fiber.await(selected.fiber)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({
+        _tag: "Permission.BlockedError",
+        code: "policy-changed",
+      })
+      const saved = yield* PermissionSaved.Service
+      expect(yield* saved.list({ projectID: Project.ID.global })).toEqual([])
+      expect(yield* selected.service.list()).toEqual([])
+    }),
+  )
 })
 
 describe("shell scanner permission impact", () => {

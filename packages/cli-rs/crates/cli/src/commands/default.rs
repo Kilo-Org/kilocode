@@ -90,6 +90,7 @@ pub fn run(context: &Context, args: &RootArgs) -> error::Result<()> {
     let tui_args = Args {
         version: crate::help::VERSION.to_owned(),
         prompt: args.prompt.clone(),
+        model: args.model.clone(), // kilocode_change - root TUI model parity
         new_session_id: session.as_ref().and_then(|(id, found)| (!found).then(|| id.clone())),
         local,
         managed: matches!(connection.source, Source::Service { .. }),

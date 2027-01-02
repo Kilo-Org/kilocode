@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 217,
-    "markedLines": 5394,
-    "unmarkedLines": 1242,
+    "files": 270,
+    "markedLines": 6037,
+    "unmarkedLines": 2104,
     "deletedFiles": 1
   },
   "files": {
@@ -210,12 +210,12 @@
     },
     "packages/client/src/promise/generated/types.ts": {
       "rung": 3,
-      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regeneration against v2.4.0 adds four counted lines to the existing delta.",
+      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regeneration against v2.4.0 adds four counted lines to the existing delta. Regenerated for the additive permission approval provenance/capabilities, refusal reason, interactive reply capability, and PermissionRefusedError contract.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/protocol/openapi.json": {
       "rung": 3,
-      "seam": "Generated OpenAPI document for the optional command template and model metadata exposed by the command list API, the optional PTY create size exposed by packages/schema/src/pty.ts, the optional `workspace` restoration outcome on `Session.Revert`, and the `hook` action variant of `Automation.Action` that lets a Kilo-owned plugin own an automation row without admitting a native prompt. The document is generated from the public schema; editing it by hand is not supported. Its unmarked growth in the 2.3.1 sync is this regeneration: the net +12 lines are the `Automation.Action.Hook` component with the removed `Schedule.Action` components. It also documents the optional `steer` query parameter of `session.interrupt` and the `interrupted: false` outcome it can produce. Regenerated for the declared 403 ForbiddenError responses on rpc.call and integration.oauth.{connect,status,complete} (the managed account local-peer refusal): +40 generated lines.",
+      "seam": "Generated OpenAPI document for the optional command template and model metadata exposed by the command list API, the optional PTY create size exposed by packages/schema/src/pty.ts, the optional `workspace` restoration outcome on `Session.Revert`, and the `hook` action variant of `Automation.Action` that lets a Kilo-owned plugin own an automation row without admitting a native prompt. The document is generated from the public schema; editing it by hand is not supported. Its unmarked growth in the 2.3.1 sync is this regeneration: the net +12 lines are the `Automation.Action.Hook` component with the removed `Schedule.Action` components. It also documents the optional `steer` query parameter of `session.interrupt` and the `interrupted: false` outcome it can produce. Regenerated for the declared 403 ForbiddenError responses on rpc.call and integration.oauth.{connect,status,complete} (the managed account local-peer refusal): +40 generated lines. Regenerated for the additive permission approval provenance/capabilities, PermissionRefusedError 409 response, refusal reason, and interactive reply capability.",
       "unmarked": "Generated JSON cannot carry marker comments; bun run generate in packages/protocol owns this file."
     },
     "packages/core/package.json": {
@@ -641,11 +641,11 @@
     },
     "packages/core/src/permission.ts": {
       "rung": 3,
-      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules), whether the configured rules alone allow the call using Core's matching options, and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one or an independently configured allow from auto-approval. Replacing Permission.node would mirror the whole service for this read-only evidence. Upstream behavior does not change. A second addition re-evaluates the permission once an approval settles, so a policy that changed or expired while the prompt was pending denies the call instead of executing under a stale approval. A third re-evaluates a pending prompt before an `always` reply persists its project rule, so a policy switch, expiry, or live denial blocks the request with BlockedError, saves no rule, and leaves sibling prompts pending."
+      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules), whether the configured rules alone allow the call using Core's matching options, and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one or an independently configured allow from auto-approval. Replacing Permission.node would mirror the whole service for this read-only evidence. Upstream behavior does not change. A second addition re-evaluates the permission once an approval settles, so a policy that changed or expired while the prompt was pending denies the call instead of executing under a stale approval. A third re-evaluates a pending prompt before an `always` reply persists its project rule, so a policy switch, expiry, or live denial blocks the request with BlockedError, saves no rule, and leaves sibling prompts pending. The approval extension carries coarse provenance/capabilities on requests, refuses noninteractive or one-time-violating replies while leaving the request pending, and revalidates scope/resources/revision (including a forced policy refresh) immediately before committing an approval; stale or reused approvals cannot execute and failures carry a coarse refusal code."
     },
     "packages/plugin/src/effect/permission.ts": {
       "rung": 3,
-      "seam": "Optional read-only `rules`, `configuredAllowed` and `unattended` fields on PermissionEvaluation, the permission evaluate hook event that core fills. Hooks that ignore them see no change."
+      "seam": "Optional read-only `rules`, `configuredAllowed` and `unattended` fields on PermissionEvaluation, the permission evaluate hook event that core fills. Hooks that ignore them see no change. Optional `revalidate` asks hooks to force a policy refresh before committing an approval, and hooks return a coarse `approval` plan (cause/human/oneTime/revision/internal scope) and `refusal` reason without exposing policy patterns or contents."
     },
     "packages/schema/src/config/flag.ts": {
       "rung": 4,
@@ -705,17 +705,17 @@
     },
     "packages/client/src/effect/api/api.ts": {
       "rung": 3,
-      "seam": "Generated Effect client types for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
+      "seam": "Generated Effect client types for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regenerated for the additive permission approval provenance/capabilities, refusal reason, interactive reply capability, and PermissionRefusedError contract.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/client/src/effect/generated/client.ts": {
       "rung": 3,
-      "seam": "Generated Effect client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
+      "seam": "Generated Effect client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regenerated for the additive permission approval provenance/capabilities, refusal reason, interactive reply capability, and PermissionRefusedError contract.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/client/src/promise/generated/client.ts": {
       "rung": 3,
-      "seam": "Generated promise client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
+      "seam": "Generated promise client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regenerated for the additive permission approval provenance/capabilities, refusal reason, interactive reply capability, and PermissionRefusedError contract.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/core/src/tool/read-filesystem.ts": {
@@ -895,6 +895,241 @@
     "packages/protocol/src/groups/rpc.ts": {
       "rung": 4,
       "seam": "`rpc.call` declares ForbiddenError so the generated SDK surfaces the managed account dispatch's local-peer refusal as a typed error instead of an unexpected status. The refusal decision lives in the server handler; a plugin cannot extend the shared endpoint error schema."
+    },
+    "packages/cli/src/acp/permission.ts": {
+      "rung": 3,
+      "seam": "ACP permission replies identify the answer as an interactive human reply so Core can accept approvals that require a person; noninteractive automation stays refused. The ACP client has no other way to carry the human capability."
+    },
+    "packages/protocol/src/errors.ts": {
+      "rung": 3,
+      "seam": "Adds PermissionRefusedError (HTTP 409) carrying a coarse refusal reason for invalid, automated, or one-time-violating permission replies. The generated client needs the error contract to surface actionable refusal without policy details."
+    },
+    "packages/protocol/src/groups/permission.ts": {
+      "rung": 3,
+      "seam": "Adds optional approval/refusal fields to the permission create result, an optional interactive capability on the reply payload, and PermissionRefusedError on reply. Clients need coarse provenance and refusal results without receiving policy contents or allowed patterns."
+    },
+    "packages/schema/src/permission.ts": {
+      "rung": 3,
+      "seam": "Adds additive coarse Permission.Approval provenance/capabilities and Permission.RefusalReason literals plus the server-assigned optional Request.approval field. Core fills them for live and replayed requests so clients and automation can distinguish organization-policy, manual-only, and local revalidation asks without seeing policy patterns or layer identities. Requests without the field remain valid upstream input."
+    },
+    "packages/server/src/handlers/permission.ts": {
+      "rung": 3,
+      "seam": "Passes the permission reply interactive capability into Core and maps Permission.ReplyRefusedError to the protocol PermissionRefusedError while leaving refused replies pending. Upstream reply behavior is unchanged when no refusal occurs."
+    },
+    "packages/tui/src/mini/permission.shared.ts": {
+      "rung": 3,
+      "seam": "Marks human mini-TUI permission replies as interactive so human-only organization asks can be answered; automation replies remain noninteractive and no UI behavior changes."
+    },
+    "packages/tui/src/routes/session/permission.tsx": {
+      "rung": 3,
+      "seam": "Marks human session permission replies as interactive so human-only organization asks can be answered; no visual or keybinding behavior changes."
+    },
+    "packages/cli-rs/crates/acp/src/permission.rs": {
+      "rung": 3,
+      "seam": "ACP human permission replies mark human-only approvals interactive so Core accepts them; automation paths remain noninteractive."
+    },
+    "packages/cli-rs/crates/api-types/src/client.rs": {
+      "rung": 3,
+      "seam": "Generated Rust API client adds the 409 PermissionRefusedError reply status and optional interactive serialization for permission replies, plus regenerated current OpenAPI operations.",
+      "unmarked": "Generated Rust API client cannot retain manual marker comments; packages/cli-rs/script/gen/api.ts owns this file, and the change is the additive PermissionReplyInput.interactive field."
+    },
+    "packages/cli-rs/crates/api-types/src/types.rs": {
+      "rung": 3,
+      "seam": "Generated Rust API types add PermissionApproval provenance/capabilities, PermissionRefusalReason, PermissionRefusedError, and optional approval/interactive fields, plus regenerated session/integration/pty fields so native clients match the current API.",
+      "unmarked": "Generated Rust API types cannot retain manual marker comments; packages/cli-rs/script/gen/api.ts owns this file, and the additions mirror the additive permission protocol fields."
+    },
+    "packages/cli-rs/crates/cli/src/run/prompt.rs": {
+      "rung": 3,
+      "seam": "Noninteractive native CLI permission replies always send interactive:false so automation cannot satisfy a human-only approval; prompt tests assert the payload."
+    },
+    "packages/cli-rs/crates/mini/src/footers/mod.rs": {
+      "rung": 3,
+      "seam": "Mini native CLI permission replies carry approval provenance and mark human-only approvals interactive; legacy requests stay noninteractive."
+    },
+    "packages/cli-rs/crates/store/src/permissions.rs": {
+      "rung": 3,
+      "seam": "Native store retains the optional approval provenance on replayed permission requests so refreshed requests match live ones."
+    },
+    "packages/cli-rs/crates/tui/src/routes/session/permission.rs": {
+      "rung": 3,
+      "seam": "Native TUI permission replies mark human-only approvals interactive so Core accepts them; ordinary local requests stay noninteractive."
+    },
+    "packages/core/test/permission.test.ts": {
+      "rung": 4,
+      "seam": "Regression coverage for reply revalidation propagating Session.NotFoundError and refusing a pending always approval when save denial appears.",
+      "unmarked": "Test additions in the upstream permission suite; markers would fragment the added test blocks."
+    },
+    "packages/tui/src/mini/footer.permission.tsx": {
+      "rung": 3,
+      "seam": "Mini footer renders the coarse approval message and filters options from approval capabilities so one-time asks hide Allow always."
+    },
+    "packages/tui/test/cli/tui/permission.test.ts": {
+      "rung": 4,
+      "seam": "Regression coverage that full TUI availability hides Allow always for one-time approvals and marks human replies interactive.",
+      "unmarked": "Test additions in the upstream TUI permission suite; markers would fragment the added cases."
+    },
+    "packages/tui/test/mini/permission.shared.test.ts": {
+      "rung": 4,
+      "seam": "Regression coverage that mini permission options honor one-time capabilities and human replies carry interactive.",
+      "unmarked": "Test additions in the upstream mini permission suite; markers would fragment the added case."
+    },
+    "packages/cli-rs/crates/acp/src/client.rs": {
+      "rung": 3,
+      "seam": "Maps PermissionRefusedError declared replies to ACP InternalRequest errors instead of defects so refused human approvals return an actionable error."
+    },
+    "packages/cli-rs/crates/acp/tests/acp/permission.rs": {
+      "rung": 4,
+      "seam": "Covers one-time approval option filtering and interactive human reply forwarding.",
+      "unmarked": "Test additions in the upstream ACP permission suite; markers would fragment the added test."
+    },
+    "packages/cli-rs/crates/acp/tests/acp/wire.rs": {
+      "rung": 4,
+      "seam": "ACP wire test fixture carries optional approval provenance and records interactive reply fields."
+    },
+    "packages/cli-rs/crates/mini/src/footers/permission.rs": {
+      "rung": 3,
+      "seam": "Adds a mini footer helper that only marks human-only approvals interactive and tests its capability mapping."
+    },
+    "packages/cli-rs/crates/plugin/src/operations.json": {
+      "rung": 3,
+      "seam": "Generated plugin operations add permission.reply interactive plus regenerated session.interrupt steer, integration.oauth.connect reconnect/confirm, and pty.create size fields.",
+      "unmarked": "Generated plugin operations JSON cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/plugin/src/script/opencode-plugin.d.ts": {
+      "rung": 3,
+      "seam": "Generated plugin bindings expose permission approval provenance and interactive reply capability.",
+      "unmarked": "Generated plugin type declarations cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/store/tests/all/review_fixes.rs": {
+      "rung": 4,
+      "seam": "Covers that replayed permission requests retain approval provenance in the native store.",
+      "unmarked": "Test additions in the upstream store review suite; markers would fragment the added test."
+    },
+    "packages/cli-rs/crates/tui/tests/all/permission.rs": {
+      "rung": 4,
+      "seam": "Covers human-only approvals skipping autoaccept, hiding Always, and explicit replies carrying interactive.",
+      "unmarked": "Test additions in the upstream TUI permission suite; markers would fragment the added test."
+    },
+    "packages/cli/src/acp/client.ts": {
+      "rung": 3,
+      "seam": "Maps PermissionRefusedError to an ACP invalid-request error so a refused human approval is actionable instead of a defect."
+    },
+    "packages/cli/test/acp/permission.test.ts": {
+      "rung": 4,
+      "seam": "Covers ACP one-time option filtering, interactive reply forwarding, and refusal classification.",
+      "unmarked": "Test additions in the upstream ACP permission suite; markers would fragment the added tests."
+    },
+    "packages/cli/test/acp/wire-fixture.ts": {
+      "rung": 4,
+      "seam": "ACP wire fixture carries approval provenance and records the interactive reply capability.",
+      "unmarked": "Test fixture additions in the upstream ACP wire suite; markers would fragment the added fields."
+    },
+    "packages/tui/test/cli/tui/input-scope.test.tsx": {
+      "rung": 4,
+      "seam": "Renders the permission prompt with approval message and one-time capability to verify visible message and hidden Always.",
+      "unmarked": "Test additions in the upstream TUI permission suite; markers would fragment the added test."
+    },
+    "packages/tui/test/mini/blocker.responsive.test.tsx": {
+      "rung": 4,
+      "seam": "Renders the mini permission footer approval message and verifies interactive reply payload.",
+      "unmarked": "Test additions in the upstream mini footer suite; markers would fragment the added test."
+    },
+    "packages/cli-rs/crates/acp/src/turn.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at existing session interrupt calls so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/acp/src/elicitation.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/cli/src/commands/auth.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional reconnect field as None at the existing OAuth connect call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/mini/src/replay.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/composer/subagents.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/dialogs/go_upsell.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional reconnect field as None at the existing OAuth connect call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/dialogs/integration/mod.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional reconnect field as None at the existing OAuth connect call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/prompt/editor.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/prompt/metadata.rs": {
+      "rung": 3,
+      "seam": "Uses the regenerated CommandInfoModel union for config model choices so the updated generated config schema compiles without changing display behavior.",
+      "unmarked": "Mechanical rename to the regenerated CommandInfoModel union across the import and match variants; markers would fragment the match."
+    },
+    "packages/cli-rs/crates/tui/src/routes/session/actions.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/acp/tests/acp/error.rs": {
+      "rung": 4,
+      "seam": "Covers classification of PermissionRefusedError declared responses to ACP InvalidRequest failures.",
+      "unmarked": "Test addition in the upstream ACP error suite; markers would fragment the added test."
+    },
+    "packages/cli-rs/crates/api/src/generated/methods.rs": {
+      "rung": 3,
+      "seam": "Generated API facade adds the integration.oauth.confirm endpoint from the regenerated CLI-RS API surface.",
+      "unmarked": "Generated Rust API facade cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/api/src/generated/mod.rs": {
+      "rung": 3,
+      "seam": "Generated API module raises ENDPOINTS to 197 for the generated integration.oauth.confirm endpoint.",
+      "unmarked": "Generated Rust API module cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/cli/tests/fixtures/cli/errors.json": {
+      "rung": 4,
+      "seam": "Regenerated CLI usage-error fixtures include the root --model help block in root usage error records.",
+      "unmarked": "Generated CLI fixture JSON cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
+    },
+    "packages/cli-rs/crates/cli/tests/fixtures/cli/help/opencode.txt": {
+      "rung": 4,
+      "seam": "Regenerated CLI help fixture adds the root --model/-m flag line from the TypeScript CLI.",
+      "unmarked": "Generated CLI fixture text cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
+    },
+    "packages/cli-rs/crates/cli/tests/fixtures/commands.json": {
+      "rung": 4,
+      "seam": "Regenerated command table adds the root --model/-m string flag from the TypeScript CLI.",
+      "unmarked": "Generated CLI fixture JSON cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
+    },
+    "packages/cli-rs/crates/plugin/src/client-samples.json": {
+      "rung": 3,
+      "seam": "Generated client samples add integration.oauth.confirm, permission.reply interactive, session.interrupt steer, integration.oauth.connect reconnect, pty.create size, and experimental.session.import revert moved file entries plus workspace from the regenerated OpenAPI.",
+      "unmarked": "Generated client samples JSON cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/plugin/src/pipe/compat.js": {
+      "rung": 3,
+      "seam": "Generated JS-host client bundle includes the permission approval/refusal contract (interactive reply, 409 refusal) plus regenerated integration oauth confirm, session steer, and pty size fields.",
+      "unmarked": "Generated JS-host bundle cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/store/src/inbox.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional selection field as None at the existing inbox payload initializer so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/cli/src/args.rs": {
+      "rung": 3,
+      "seam": "Adds the root --model/-m flag matching the TypeScript CLI and carries it into RootArgs for the default TUI launch."
+    },
+    "packages/cli-rs/crates/cli/src/commands/default.rs": {
+      "rung": 3,
+      "seam": "Passes the parsed root --model value into the TUI startup Args, matching the TypeScript default handler."
+    },
+    "packages/cli-rs/crates/cli/src/tests/parse.rs": {
+      "rung": 4,
+      "seam": "Covers parsing of the root --model/-m TUI model override and its missing-value error."
     }
   }
 }

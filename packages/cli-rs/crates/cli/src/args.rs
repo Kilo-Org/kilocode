@@ -288,6 +288,7 @@ const DANGEROUSLY: Param = Param::Flag(boolean("dangerously-skip-permissions", "
 const CONTINUE: Param = Param::Flag(boolean("continue", "Continue the last session").alias(&["c"]));
 const SESSION: Param = Param::Flag(string("session", SESSION_TEXT).alias(&["s"]));
 const PROMPT: Param = Param::Flag(string("prompt", "Prompt to use"));
+const MODEL: Param = Param::Flag(string("model", "").alias(&["m"])); // kilocode_change - root TUI model parity
 const NO_PLUGINS: Param =
     Param::Flag(boolean("no-plugins", "Start with no external plugins (script, TypeScript)").own());
 const AGENT: Param = Param::Flag(string("agent", "Agent to use"));
@@ -321,6 +322,9 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
         CONTINUE,
         SESSION,
         PROMPT,
+        // kilocode_change start - root TUI model parity
+        MODEL,
+        // kilocode_change end
         NO_PLUGINS,
     ])
     .commands(&[
@@ -629,6 +633,7 @@ pub struct RootArgs {
     pub continue_: bool,
     pub session: Option<String>,
     pub prompt: Option<String>,
+    pub model: Option<String>, // kilocode_change - root TUI model parity
     /// `--no-plugins`: the TUI loads no external plugin.
     pub no_plugins: bool,
 }
@@ -1004,6 +1009,7 @@ impl Cli {
                 continue_: values.flag("continue"),
                 session: values.string("session"),
                 prompt: values.string("prompt"),
+                model: values.string("model"), // kilocode_change - root TUI model parity
                 no_plugins: values.flag("no-plugins"),
             },
             _ => RootArgs::default(),

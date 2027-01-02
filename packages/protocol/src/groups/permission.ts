@@ -10,6 +10,7 @@ import {
   ConflictError,
   LocationNotFoundError,
   PermissionNotFoundError,
+  PermissionRefusedError, // kilocode_change - coarse reply refusal
   PermissionSavedNotFoundError,
   SessionNotFoundError,
 } from "../errors.js"
@@ -148,9 +149,10 @@ export const makePermissionGroup = <
         payload: Schema.Struct({
           decision: Permission.Reply,
           message: Schema.String.pipe(Schema.optional),
+          interactive: Schema.Boolean.pipe(Schema.optional), // kilocode_change - interactive human reply capability
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, PermissionNotFoundError],
+        error: [SessionNotFoundError, PermissionNotFoundError, PermissionRefusedError], // kilocode_change - reply refusal
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(

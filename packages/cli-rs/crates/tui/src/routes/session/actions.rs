@@ -240,7 +240,15 @@ impl Inner {
         }
         tui.app.spawn(
             async move {
-                client.session_interrupt(&SessionInterruptInput { session_id: session.clone(), resume: None }).await?;
+                // kilocode_change start - generated steer field
+                client
+                    .session_interrupt(&SessionInterruptInput {
+                        session_id: session.clone(),
+                        resume: None,
+                        steer: None,
+                    })
+                    .await?;
+                // kilocode_change end
                 client.experimental_session_wait(&ExperimentalSessionWaitInput { session_id: session.clone() }).await?;
                 client
                     .session_revert_stage(&SessionRevertStageInput { session_id: session, message_id: id, files: None })

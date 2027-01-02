@@ -201,4 +201,18 @@ describe("what the dock offers", () => {
     expect(savable(request({ action: "shell", save: [] }))).toBe(false)
     expect(reasonOf(request({ metadata: { reason: "  " } }))).toBeUndefined()
   })
+
+  test("a one-time approval capability removes Allow always even when save rules exist", () => {
+    expect(
+      savable(
+        request({
+          approval: {
+            cause: "organization-policy",
+            revision: 3,
+            capabilities: { human: true, once: true, always: false, revalidate: true },
+          },
+        }),
+      ),
+    ).toBe(false)
+  })
 })

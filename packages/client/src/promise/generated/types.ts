@@ -311,6 +311,10 @@ export type PermissionID = string
 
 export type PermissionSource = { type: "tool"; messageID: string; id: string }
 
+export type PermissionApprovalCause = "organization-policy" | "organization-manual" | "local"
+
+export type PermissionApprovalCapabilities = { human: boolean; once: boolean; always: boolean; revalidate: boolean }
+
 export type PermissionSavedID = string
 
 export type ConfigModelShort = string
@@ -937,15 +941,10 @@ export type Project = {
   sandboxes: Array<string>
 }
 
-export type PermissionRequest = {
-  id: PermissionID
-  sessionID: SessionID
-  action: string
-  resources: Array<string>
-  save?: Array<string>
-  metadata?: { [x: string]: JsonValue }
-  source?: PermissionSource
-  message?: string
+export type PermissionApproval = {
+  cause: PermissionApprovalCause
+  revision?: number
+  capabilities: PermissionApprovalCapabilities
 }
 
 export type PermissionSavedInfo = {
@@ -1988,24 +1987,6 @@ export type ReferenceUpdated = {
   data: {}
 }
 
-export type PermissionAsked = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "permission.asked"
-  location?: LocationRef
-  data: {
-    id: PermissionID
-    sessionID: SessionID
-    action: string
-    resources: Array<string>
-    save?: Array<string>
-    metadata?: { [x: string]: any }
-    source?: PermissionSource
-    message?: string
-  }
-}
-
 export type PermissionReplied = {
   id: EventID
   created: number
@@ -2415,6 +2396,37 @@ export type VoiceSessionResponse = { data: { transport: VoiceTransport } }
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
 
 export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
+
+export type PermissionRequest = {
+  id: PermissionID
+  sessionID: SessionID
+  action: string
+  resources: Array<string>
+  save?: Array<string>
+  metadata?: { [x: string]: JsonValue }
+  source?: PermissionSource
+  message?: string
+  approval?: PermissionApproval
+}
+
+export type PermissionAsked = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "permission.asked"
+  location?: LocationRef
+  data: {
+    id: PermissionID
+    sessionID: SessionID
+    action: string
+    resources: Array<string>
+    save?: Array<string>
+    metadata?: { [x: string]: any }
+    source?: PermissionSource
+    message?: string
+    approval?: PermissionApproval
+  }
+}
 
 export type PtyCreated = {
   id: EventID
@@ -3574,6 +3586,21 @@ export type PermissionNotFoundError = {
 export const isPermissionNotFoundError = (value: unknown): value is PermissionNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "PermissionNotFoundError"
 
+export type PermissionRefusedError = {
+  readonly _tag: "PermissionRefusedError"
+  readonly requestID: string
+  readonly reason:
+    | "organization-policy"
+    | "organization-unavailable"
+    | "policy-changed"
+    | "interactive-required"
+    | "approval-required"
+    | "one-time-only"
+  readonly message: string
+}
+export const isPermissionRefusedError = (value: unknown): value is PermissionRefusedError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "PermissionRefusedError"
+
 export type FileNotFoundError = { readonly _tag: "FileNotFoundError"; readonly path: string; readonly message: string }
 export const isFileNotFoundError = (value: unknown): value is FileNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "FileNotFoundError"
@@ -4719,6 +4746,7 @@ export type PermissionReplyInput = {
   readonly requestID: string
   readonly decision: "once" | "always" | "reject"
   readonly message?: string | undefined
+  readonly interactive?: boolean | undefined
 }
 
 export type PermissionReplyOutput = void

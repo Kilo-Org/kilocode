@@ -13,6 +13,11 @@ export type PermissionBodyState = {
   selected: PermissionOption
   message: string
   submitting: boolean
+  // kilocode_change start - approval capability availability
+  canOnce: boolean
+  canAlways: boolean
+  requiresHuman: boolean
+  // kilocode_change end
 }
 
 export type PermissionStep = {
@@ -20,23 +25,40 @@ export type PermissionStep = {
   reply?: PermissionReply
 }
 
+// kilocode_change start - derive coarse approval capabilities
 export function createPermissionBodyState(
-  request: Pick<MiniPermissionRequest, "id" | "sessionID">,
+  request: Pick<MiniPermissionRequest, "id" | "sessionID" | "approval" | "save">,
 ): PermissionBodyState {
+  const capabilities = request.approval?.capabilities
+  const canOnce = capabilities?.once !== false
+  const canAlways = capabilities?.always !== false && (request.save?.length ?? 0) > 0
   return {
     requestID: request.id,
     sessionID: request.sessionID,
     stage: "permission",
-    selected: "once",
+    selected: canOnce ? "once" : canAlways ? "always" : "reject",
     message: "",
     submitting: false,
+    canOnce,
+    canAlways: capabilities?.always !== false,
+    requiresHuman: capabilities?.human === true,
   }
 }
+// kilocode_change end
 
-export function permissionOptions(stage: PermissionStage): PermissionOption[] {
+// kilocode_change start - filter options by approval capabilities
+export function permissionOptions(
+  stage: PermissionStage,
+  availability?: { canOnce?: boolean; canAlways?: boolean },
+): PermissionOption[] {
   if (stage === "permission") {
-    return ["once", "always", "reject"]
+    return [
+      ...(availability?.canOnce !== false ? (["once"] as const) : []),
+      ...(availability?.canAlways !== false ? (["always"] as const) : []),
+      "reject",
+    ]
   }
+  // kilocode_change end
 
   if (stage === "always") {
     return ["confirm", "cancel"]
@@ -76,31 +98,38 @@ export function permissionLabel(option: PermissionOption): string {
 
 export { permissionAlwaysLines }
 
+// kilocode_change start - human interactive reply capability
 function permissionReply(
   sessionID: string,
   requestID: string,
   decision: PermissionReply["decision"],
+  interactive: boolean,
   message?: string,
 ): PermissionReply {
   return {
     sessionID,
     requestID,
     decision,
+    ...(interactive ? { interactive: true } : {}),
     ...(message && message.trim() ? { message: message.trim() } : {}),
   }
 }
+// kilocode_change end
 
 export function permissionShift(
   state: PermissionBodyState,
   dir: -1 | 1,
-  list = permissionOptions(state.stage),
+  list = permissionOptions(state.stage, state), // kilocode_change - capability-aware options
 ): PermissionBodyState {
   if (list.length === 0) {
     return state
   }
 
-  const idx = Math.max(0, list.indexOf(state.selected))
-  const selected = list[(idx + dir + list.length) % list.length]
+  // kilocode_change start - normalize missing selected option
+  const current = list.indexOf(state.selected)
+  const idx = current < 0 ? (dir > 0 ? 0 : list.length - 1) : (current + dir + list.length) % list.length
+  const selected = list[idx]
+  // kilocode_change end
   return {
     ...state,
     selected,
@@ -120,6 +149,10 @@ export function permissionRun(state: PermissionBodyState, requestID: string, opt
   }
 
   if (state.stage === "permission") {
+    // kilocode_change start - refuse unavailable options
+    if (option === "once" && !state.canOnce) return { state }
+    if (option === "always" && !state.canAlways) return { state }
+    // kilocode_change end
     if (option === "always") {
       return {
         state: {
@@ -142,7 +175,7 @@ export function permissionRun(state: PermissionBodyState, requestID: string, opt
 
     return {
       state,
-      reply: permissionReply(state.sessionID, requestID, "once"),
+      reply: permissionReply(state.sessionID, requestID, "once", state.requiresHuman), // kilocode_change - human interactive reply
     }
   }
 
@@ -162,7 +195,7 @@ export function permissionRun(state: PermissionBodyState, requestID: string, opt
 
   return {
     state,
-    reply: permissionReply(state.sessionID, requestID, "always"),
+    reply: permissionReply(state.sessionID, requestID, "always", state.requiresHuman), // kilocode_change - human interactive reply
   }
 }
 
@@ -171,7 +204,7 @@ export function permissionReject(state: PermissionBodyState, requestID: string):
     return undefined
   }
 
-  return permissionReply(state.sessionID, requestID, "reject", state.message)
+  return permissionReply(state.sessionID, requestID, "reject", state.requiresHuman, state.message) // kilocode_change - human interactive reply
 }
 
 export function permissionCancel(state: PermissionBodyState): PermissionBodyState {

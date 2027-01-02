@@ -211,6 +211,9 @@ impl Drop for Permission {
 
 fn is_required(request: &PermissionRequest) -> bool {
     request.metadata.as_ref().and_then(|meta| meta.get("required")).is_some_and(|value| value == true)
+        // kilocode_change start - human-only approvals require a person
+        || request.approval.as_ref().is_some_and(|approval| approval.capabilities.human)
+    // kilocode_change end
 }
 
 /// Is this call waiting on the session's first prompted permission request? Read from the supplied state so the
@@ -246,6 +249,7 @@ impl Inner {
                 request,
                 PermissionReply::Once,
                 None,
+                false, // kilocode_change - autoaccept is never a human reply
                 Box::new(bind!(self, |inner| {
                     inner.approved.borrow_mut().remove(&id);
                 })),
@@ -413,7 +417,7 @@ impl Inner {
                 PermissionReply::Reject
             }
         };
-        reply(&tui, &request, decision, None, Box::new(|| {}));
+        reply(&tui, &request, decision, None, true, Box::new(|| {})); // kilocode_change - explicit human reply
     }
 
     fn cancel_reject(self: &Rc<Self>) {
@@ -430,7 +434,7 @@ impl Inner {
             }
             _ => return,
         };
-        reply(&tui, &request, PermissionReply::Reject, message, Box::new(|| {}));
+        reply(&tui, &request, PermissionReply::Reject, message, true, Box::new(|| {})); // kilocode_change - explicit human reply
     }
 
     fn render(self: &Rc<Self>) {
@@ -618,10 +622,21 @@ impl Inner {
 }
 
 fn choices(request: &PermissionRequest) -> Vec<Choice> {
-    if request.save.as_ref().is_some_and(|save| !save.is_empty()) {
-        return vec![Choice::Once, Choice::Always, Choice::Reject];
+    // kilocode_change start - offer only approval capabilities that are available
+    let capabilities = request.approval.as_ref().map(|approval| &approval.capabilities);
+    let once = capabilities.is_none_or(|capabilities| capabilities.once);
+    let always = capabilities.is_none_or(|capabilities| capabilities.always)
+        && request.save.as_ref().is_some_and(|save| !save.is_empty());
+    let mut choices = Vec::new();
+    if once {
+        choices.push(Choice::Once);
     }
-    vec![Choice::Once, Choice::Reject]
+    if always {
+        choices.push(Choice::Always);
+    }
+    choices.push(Choice::Reject);
+    choices
+    // kilocode_change end
 }
 
 /// Sends the reply; the store drops the request once the server took it. A failure shows as a toast.
@@ -630,6 +645,9 @@ fn reply(
     request: &PermissionRequest,
     decision: PermissionReply,
     message: Option<String>,
+    // kilocode_change start - only explicit human replies carry interactive
+    interactive: bool,
+    // kilocode_change end
     failed: Box<dyn FnOnce()>,
 ) {
     let input = PermissionReplyInput {
@@ -637,6 +655,10 @@ fn reply(
         request_id: request.id.clone(),
         decision,
         message,
+        // kilocode_change start - interactive human reply capability
+        interactive: (interactive && request.approval.as_ref().is_some_and(|approval| approval.capabilities.human))
+            .then_some(true),
+        // kilocode_change end
     };
     let weak = tui.weak();
     tui.app.spawn(tui.data.permission_reply(input), move |_, result| {

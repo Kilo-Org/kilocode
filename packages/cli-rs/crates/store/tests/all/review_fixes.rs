@@ -603,6 +603,41 @@ async fn a_permission_list_keeps_asks_and_replies_that_overtook_it() {
     assert_eq!(ids, ["per_kept", "per_new"]);
 }
 
+#[tokio::test(flavor = "local")]
+async fn a_permission_ask_retains_approval_provenance() {
+    let (data, release) = held("/api/session/ses_p/permission");
+    let task = data.permission_sync(&id("ses_p"));
+    let running = tokio::spawn(task);
+    settle().await;
+    emit(
+        &data,
+        json!({
+            "id": "evt_asked", "created": 1, "type": "permission.asked",
+            "data": {
+                "id": "per_human", "sessionID": "ses_p", "action": "bash", "resources": ["ls"],
+                "approval": {
+                    "cause": "organization-policy",
+                    "revision": 2,
+                    "capabilities": { "human": true, "once": true, "always": false, "revalidate": true },
+                },
+            },
+        }),
+    );
+    release.resolve(json!([permission("per_old")]));
+    running.await.unwrap().unwrap();
+    let approval = data.read(|state| {
+        state
+            .permissions(&id("ses_p"))
+            .unwrap()
+            .iter()
+            .find(|item| item.id.0 == "per_human")
+            .and_then(|item| item.approval.clone())
+            .expect("approval retained")
+    });
+    assert!(approval.capabilities.human);
+    assert_eq!(approval.revision, Some(2));
+}
+
 /// An overflow costs another read, never a lost permission request.
 #[tokio::test(flavor = "local")]
 async fn an_overflowed_permission_read_reads_again() {

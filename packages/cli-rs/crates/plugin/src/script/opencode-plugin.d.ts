@@ -1112,12 +1112,18 @@ declare module "opencode:plugin" {
 
   export type ArtifactUpdated = _Event1<"artifact.updated", unknown>
 
-  export type AutomationAction = AutomationActionPrompt | AutomationActionCode | AutomationActionShell
+  export type AutomationAction = AutomationActionPrompt | AutomationActionCode | AutomationActionShell | AutomationActionHook
 
   export type AutomationActionCode = {
     type: "code"
     code: string
     args?: unknown
+  }
+
+  /** An action owned by the experimental automation hook. The prompt is descriptive and is never admitted. */
+  export type AutomationActionHook = {
+    type: "hook"
+    prompt: string
   }
 
   /** What it does: { type: "prompt", prompt, to? } sends a prompt; { type: "code", code, args? } runs Code Mode; { type: "shell", command } runs a fixed shell command. */
@@ -1308,6 +1314,12 @@ declare module "opencode:plugin" {
   export type CommandInfo = {
     name: string
     description?: string
+    template?: string
+    model?: ConfigModelShort | {
+      providerID: string
+      model: string
+      variant?: string
+    }
   }
 
   export type CommandUpdated = _Event1<"command.updated", unknown>
@@ -1457,6 +1469,7 @@ declare module "opencode:plugin" {
       sqlite_fts?: boolean
       google_ai_plan?: boolean
       browser_stream_tunnel?: boolean
+      terminal_agent_activity?: boolean
       video_generate?: boolean | {
         model?: ConfigModelShort | {
           providerID: string
@@ -1724,6 +1737,7 @@ declare module "opencode:plugin" {
     additions: number
     deletions: number
     status: "added" | "deleted" | "modified"
+    moved?: boolean
     more?: true
   }
 
@@ -2196,6 +2210,13 @@ declare module "opencode:plugin" {
       expires: number | "Infinity" | "-Infinity" | "NaN"
     }
   } | {
+    status: "confirm"
+    confirmation: IntegrationManagedConfirmation
+    time: {
+      created: number | "Infinity" | "-Infinity" | "NaN"
+      expires: number | "Infinity" | "-Infinity" | "NaN"
+    }
+  } | {
     status: "complete"
     time: {
       created: number | "Infinity" | "-Infinity" | "NaN"
@@ -2259,6 +2280,11 @@ declare module "opencode:plugin" {
     command: string[]
   }
 
+  export type IntegrationConfirmation = {
+    displayName: string
+    confirmationRequired: false
+  }
+
   export type IntegrationEnvMethod = {
     type: "env"
     names: string[]
@@ -2285,6 +2311,12 @@ declare module "opencode:plugin" {
     type: "key"
     label?: string
     form?: FormFields
+  }
+
+  export type IntegrationManagedConfirmation = {
+    displayName: string
+    email: string
+    name?: string
   }
 
   export type IntegrationMethod = IntegrationOAuthMethod | IntegrationCommandMethod | IntegrationKeyMethod | IntegrationExternalMethod | IntegrationEnvMethod
@@ -2662,6 +2694,21 @@ declare module "opencode:plugin" {
     token: string
   }
 
+  export type PermissionApproval = {
+    cause: PermissionApprovalCause
+    revision?: number
+    capabilities: PermissionApprovalCapabilities
+  }
+
+  export type PermissionApprovalCapabilities = {
+    human: boolean
+    once: boolean
+    always: boolean
+    revalidate: boolean
+  }
+
+  export type PermissionApprovalCause = "organization-policy" | "organization-manual" | "local"
+
   export type PermissionAsked = _Event1<"permission.asked", {
     id: PermissionID
     sessionID: SessionID
@@ -2671,6 +2718,7 @@ declare module "opencode:plugin" {
     metadata?: Record<string, unknown>
     source?: PermissionSource
     message?: string
+    approval?: PermissionApproval
   }>
 
   export type PermissionEffect = "allow" | "deny" | "ask"
@@ -2694,6 +2742,7 @@ declare module "opencode:plugin" {
     metadata?: Record<string, unknown>
     source?: PermissionSource
     message?: string
+    approval?: PermissionApproval
   }
 
   export type PermissionRule = {
@@ -3272,6 +3321,11 @@ declare module "opencode:plugin" {
     subpath?: RelativePath
   }
 
+  export type SessionInboxSelection = {
+    agent?: AgentID
+    model?: ModelRef
+  }
+
   export type SessionInboxSynthetic = {
     id: SessionMessageID
     sessionID: SessionID
@@ -3306,6 +3360,7 @@ declare module "opencode:plugin" {
     agents?: PromptAgentAttachment[]
     skills?: PromptSkillAttachment[]
     metadata?: Record<string, unknown>
+    selection?: SessionInboxSelection
   }
 
   export type SessionInfo = {
@@ -3676,6 +3731,7 @@ declare module "opencode:plugin" {
     partID?: string
     snapshot?: SnapshotID
     files?: FileDiffInfo[]
+    workspace?: "restored" | "snapshots-disabled" | "unavailable" | "not-a-git-repo"
   }
 
   export type SessionRevertCleared = _Event2<"session.revert.cleared", {
@@ -5164,12 +5220,19 @@ declare module "opencode:plugin" {
           location?: { directory?: string }
           code?: string | null
         }) => Promise<void>
+        confirm: (input: {
+          integrationID: string
+          attemptID: string
+          location?: { directory?: string }
+          accept: true
+        }) => Promise<IntegrationConfirmation>
         connect: (input: {
           integrationID: string
           location?: { directory?: string }
           methodID: IntegrationMethodID
           answer?: FormAnswer | null
           label?: string | null
+          reconnect?: true
         }) => Promise<{
           location: LocationPublicRef
           data: IntegrationAttemptEncoded
@@ -5256,6 +5319,7 @@ declare module "opencode:plugin" {
         requestID: string
         decision: PermissionReply
         message?: string | null
+        interactive?: boolean | null
       }) => Promise<void>
       request: {
         list: (input?: {
@@ -5350,6 +5414,10 @@ declare module "opencode:plugin" {
         cwd?: string
         title?: string
         env?: Record<string, string>
+        size?: {
+          rows: number
+          cols: number
+        }
       }) => Promise<{
         location: LocationPublicRef
         data: Pty
@@ -5507,6 +5575,7 @@ declare module "opencode:plugin" {
       interrupt: (input: {
         sessionID: string
         resume?: boolean
+        steer?: boolean
       }) => Promise<SessionInterruptResponse>
       list: (input?: {
         limit?: number

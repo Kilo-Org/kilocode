@@ -5,8 +5,10 @@ import {
   permissionCancel,
   permissionEscape,
   permissionInfo,
+  permissionOptions,
   permissionReject,
   permissionRun,
+  permissionShift,
 } from "../../src/mini/permission.shared"
 import type { MiniPermissionRequest } from "../../src/mini/types"
 import { canonicalToolPart } from "./fixture/tool-part"
@@ -36,6 +38,56 @@ describe("run permission shared", () => {
       requestID: "perm-1",
       decision: "once",
     })
+  })
+
+  test("normalizes initial selection when once is unavailable", () => {
+    const state = createPermissionBodyState(
+      req({
+        save: ["src/*"],
+        approval: {
+          cause: "organization-policy",
+          revision: 2,
+          capabilities: { human: true, once: false, always: true, revalidate: true },
+        },
+      }),
+    )
+    expect(state.selected).toBe("always")
+    expect(
+      permissionShift({ ...state, selected: "once" }, 1, permissionOptions("permission", state)).selected,
+    ).toBe("always")
+    const rejectOnly = createPermissionBodyState(
+      req({
+        save: [],
+        approval: {
+          cause: "organization-policy",
+          revision: 2,
+          capabilities: { human: true, once: false, always: false, revalidate: true },
+        },
+      }),
+    )
+    expect(rejectOnly.selected).toBe("reject")
+    expect(permissionShift(rejectOnly, 1, permissionOptions("permission", rejectOnly)).selected).toBe("reject")
+  })
+
+  test("honors one-time human approval capabilities and interactive replies", () => {
+    const state = createPermissionBodyState(
+      req({
+        save: ["src/*"],
+        message: "Your organization requires a one-time approval for this action.",
+        approval: {
+          cause: "organization-policy",
+          revision: 2,
+          capabilities: { human: true, once: true, always: false, revalidate: true },
+        },
+      }),
+    )
+    expect(permissionOptions("permission", state)).toEqual(["once", "reject"])
+    expect(permissionRun(state, "perm-1", "always").state.stage).toBe("permission")
+    expect(permissionRun(state, "perm-1", "once").reply).toMatchObject({
+      decision: "once",
+      interactive: true,
+    })
+    expect(permissionReject(state, "perm-1")).toMatchObject({ decision: "reject", interactive: true })
   })
 
   test("requires confirmation for allow always", () => {

@@ -516,7 +516,14 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
       reply: (input) =>
         sessionPermission(input).pipe(
           Effect.andThen(() =>
-            permission.reply({ requestID: input.requestID, reply: input.decision, message: input.message }),
+            // kilocode_change start - forward interactive human reply capability
+            permission.reply({
+              requestID: input.requestID,
+              reply: input.decision,
+              message: input.message,
+              ...(input.interactive !== undefined ? { interactive: input.interactive } : {}),
+            }),
+            // kilocode_change end
           ),
         ),
       // Plain rejections stay defects, as for built-in tools, so they end the step.

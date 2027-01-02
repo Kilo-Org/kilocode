@@ -3,6 +3,26 @@ use serde_json::json;
 use crate::wire::{Server, WireOptions, delivered, events, start_session, text_delta};
 
 #[test]
+fn classifies_permission_refused_as_invalid_request() {
+    let error = opencode_api::error::Error::Declared(Box::new(opencode_api::error::DeclaredError::new(
+        409,
+        json!({
+            "_tag": "PermissionRefusedError",
+            "requestID": "per_1",
+            "reason": "interactive-required",
+            "message": "This approval requires an interactive reply from a person.",
+        }),
+    )));
+    match opencode_acp::client::classify(&error) {
+        opencode_acp::error::Failure::InvalidRequest { message, field } => {
+            assert_eq!(message, "This approval requires an interactive reply from a person.");
+            assert_eq!(field, None);
+        }
+        other => panic!("expected InvalidRequest, got {other:?}"),
+    }
+}
+
+#[test]
 fn wraps_unknown_defects_without_leaking_raw_details() {
     let error = opencode_acp::error::Failure::Defect {
         name: Some("Error".to_owned()),

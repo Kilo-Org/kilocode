@@ -531,6 +531,7 @@ pub(crate) fn asked(data: &PermissionAskedData) -> PermissionRequest {
         metadata: data.metadata,
         source: data.source,
         message: data.message,
+        approval: data.approval, // kilocode_change - carry approval provenance
     }
 }
 
@@ -802,7 +803,7 @@ impl Inner {
         if tab.status != Status::Running {
             return;
         }
-        let input = SessionInterruptInput { session_id: SessionID(tab.session_id), resume: None };
+        let input = SessionInterruptInput { session_id: SessionID(tab.session_id), resume: None, steer: None }; // kilocode_change - generated steer field
         self.app.spawn(async move { target.client.session_interrupt(&input).await }, |_, result| {
             if let Err(error) = result {
                 log::warn!("mini subagent interrupt failed: {error}");
@@ -1579,6 +1580,9 @@ impl Inner {
             request_id: request.info.id.clone(),
             decision: reply.decision,
             message: reply.message,
+            // kilocode_change start - interactive human reply capability
+            interactive: permission::reply_interactive(&request.info),
+            // kilocode_change end
         };
         let id = request.info.id.0.clone();
         self.app.spawn(

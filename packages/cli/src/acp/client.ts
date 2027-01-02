@@ -4,6 +4,7 @@ import {
   CommandNotFoundError,
   InvalidCursorError,
   InvalidRequestError,
+  PermissionRefusedError, // kilocode_change - permission refusal classification
   SessionNotFoundError,
 } from "@opencode/protocol/errors"
 import { Session } from "@opencode/schema/session"
@@ -28,6 +29,10 @@ export function classify(error: unknown): Effect.Effect<never, ACPError.Error> {
     return Effect.fail(new ACPError.InvalidRequestError({ message: error.message, field: "cursor" }))
   if (error instanceof CommandNotFoundError)
     return Effect.fail(new ACPError.InvalidRequestError({ message: error.message, field: "prompt" }))
+  // kilocode_change start - refused permission reply is an ACP invalid request error
+  if (error instanceof PermissionRefusedError)
+    return Effect.fail(new ACPError.InvalidRequestError({ message: error.message }))
+  // kilocode_change end
   // The message is the command's own, such as its usage, so the client shows it instead of a generic failure.
   if (error instanceof CommandExecutionError)
     return Effect.fail(

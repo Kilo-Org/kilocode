@@ -6,7 +6,14 @@ import { Session } from "@opencode/core/session"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Api } from "../api"
-import { ConflictError, PermissionNotFoundError, PermissionSavedNotFoundError } from "@opencode/protocol/errors"
+// kilocode_change start - reply refusal error
+import {
+  ConflictError,
+  PermissionNotFoundError,
+  PermissionRefusedError,
+  PermissionSavedNotFoundError,
+} from "@opencode/protocol/errors"
+// kilocode_change end
 import { locationErrors, response, sessionInfo } from "../location"
 import { missingSession } from "./session-error"
 
@@ -77,9 +84,27 @@ export const PermissionHandler = HttpApiBuilder.group(Api, "server.permission", 
         "session.permission.reply",
         Effect.fnUntraced(function* (ctx) {
           const owned = yield* requireOwnedRequest(ctx.params.sessionID, ctx.params.requestID)
+          // kilocode_change start - pass interactive capability and map coarse reply refusal
           yield* owned.permission
-            .reply({ requestID: ctx.params.requestID, reply: ctx.payload.decision, message: ctx.payload.message })
-            .pipe(Effect.catchTag("Permission.NotFoundError", () => missingRequest(ctx.params.requestID)))
+            .reply({
+              requestID: ctx.params.requestID,
+              reply: ctx.payload.decision,
+              message: ctx.payload.message,
+              interactive: ctx.payload.interactive,
+            })
+            .pipe(
+              Effect.catchTags({
+                "Permission.NotFoundError": () => missingRequest(ctx.params.requestID),
+                "Permission.ReplyRefusedError": (error) =>
+                  new PermissionRefusedError({
+                    requestID: ctx.params.requestID,
+                    reason: error.reason,
+                    message: error.message,
+                  }),
+                "Session.NotFoundError": (error) => missingSession(error),
+              }),
+            )
+          // kilocode_change end
           return HttpApiSchema.NoContent.make()
         }),
       )

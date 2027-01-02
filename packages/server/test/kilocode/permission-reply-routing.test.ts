@@ -1,5 +1,9 @@
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { Context, Effect } from "effect"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { AbsolutePath } from "@opencode/schema/schema"
+import { Location } from "@opencode/schema/location"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
 import { it } from "../../../core/test/lib/effect"
 import { ServerFetch } from "../../src/fetch"
@@ -66,5 +70,104 @@ it.live("answers a permission reply only once, and only through a session of the
     expect(yield* reply(owner, asked.id, "once")).toEqual({ status: 204, body: "" })
     expect(yield* reply(owner, asked.id, "once")).toEqual(missing(asked.id))
     expect((yield* request(`/api/session/${owner}/permission`)).body).toEqual({ data: [] })
+  }).pipe(Effect.scoped),
+)
+
+// Carries OPP62 review coverage: a human-only approval refuses noninteractive replies with the protocol 409
+// refusal error and leaves the request actionable, then accepts an interactive reply through the real handler.
+it.live("maps a noninteractive human approval refusal to 409 and keeps the request pending", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const { handler, context } = yield* ServerFetch.makeWithContext({
+      app: { version: "test" },
+      database: { path: ":memory:" },
+      fs: { filewatcher: false },
+      models: { fetch: false },
+    })
+    const request = (routePath: string, body?: unknown, method?: string) =>
+      Effect.promise(async () => {
+        const response = await handler(
+          new Request(`http://opencode.local${routePath}`, {
+            method: method ?? (body === undefined ? "GET" : "POST"),
+            headers: { "content-type": "application/json" },
+            body: body === undefined ? undefined : JSON.stringify(body),
+          }),
+        )
+        const json = response.headers.get("content-type")?.includes("json")
+        return { status: response.status, body: json ? await response.json() : await response.text() }
+      })
+    const createdSession = yield* request("/api/session", {
+      location: { directory: tmp.path },
+      permissions: [{ action: "kilo-human-test", resource: "*", effect: "ask" }],
+    })
+    const sessionID = (createdSession.body as { data: { id: string } }).data.id
+    const locations = Context.get(
+      context as unknown as Context.Context<LocationServiceMap.Service>,
+      LocationServiceMap.Service,
+    )
+    const instance = yield* locations.contextEffect(Location.Ref.make({ directory: AbsolutePath.make(tmp.path) }))
+    const hooks = Context.get(instance, PluginHooks.Service)
+    yield* hooks.register("permission", "evaluate", (event) =>
+      Effect.sync(() => {
+        if (event.action !== "kilo-human-test") return
+        event.effect = "ask"
+        event.message = "Human approval required"
+        event.approval = {
+          cause: "organization-policy",
+          human: true,
+          oneTime: true,
+          revision: 1,
+          scope: "test",
+        }
+      }),
+    )
+
+    const created = yield* request(`/api/session/${sessionID}/permission`, {
+      action: "kilo-human-test",
+      resources: ["probe"],
+    })
+    expect(created.status).toBe(200)
+    const asked = (created.body as { data: { id: string; effect: string } }).data
+    expect(asked.effect).toBe("ask")
+
+    const refused = yield* request(`/api/session/${sessionID}/permission/${asked.id}/reply`, { decision: "once" })
+    expect(refused).toEqual({
+      status: 409,
+      body: {
+        _tag: "PermissionRefusedError",
+        requestID: asked.id,
+        reason: "interactive-required",
+        message: "This approval requires an interactive reply from a person.",
+      },
+    })
+    expect((yield* request(`/api/session/${sessionID}/permission`)).body).toMatchObject({
+      data: [{ id: asked.id }],
+    })
+
+    expect(
+      yield* request(`/api/session/${sessionID}/permission/${asked.id}/reply`, { decision: "once", interactive: true }),
+    ).toEqual({ status: 204, body: "" })
+    expect((yield* request(`/api/session/${sessionID}/permission`)).body).toEqual({ data: [] })
+
+    // A session removed while its approval is pending fails closed with the protocol SessionNotFoundError.
+    const second = yield* request("/api/session", {
+      location: { directory: tmp.path },
+      permissions: [{ action: "kilo-human-test", resource: "*", effect: "ask" }],
+    })
+    const secondID = (second.body as { data: { id: string } }).data.id
+    const secondAsked = (yield* request(`/api/session/${secondID}/permission`, {
+      action: "kilo-human-test",
+      resources: ["probe-2"],
+    })).body as { data: { id: string } }
+    expect((yield* request(`/api/session/${secondID}`, undefined, "DELETE")).status).toBe(204)
+    expect(
+      yield* request(`/api/session/${secondID}/permission/${secondAsked.data.id}/reply`, {
+        decision: "once",
+        interactive: true,
+      }),
+    ).toMatchObject({
+      status: 404,
+      body: { _tag: "SessionNotFoundError", sessionID: secondID },
+    })
   }).pipe(Effect.scoped),
 )
