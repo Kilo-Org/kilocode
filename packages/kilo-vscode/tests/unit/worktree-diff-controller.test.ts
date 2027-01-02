@@ -26,6 +26,7 @@ function make(opts: Opts = {}) {
     w1: { id: "w1", path: "/wt", parentBranch: "main", remote: "origin" },
     w2: { id: "w2", path: "/wt-2", parentBranch: "main", remote: "origin" },
   }
+  const branchCalls: Array<{ override?: string; dir?: string; recorded?: string }> = []
   const catalog = {
     build: (id: string, ctx: PanelContext): DiffSource => {
       builds.push({ id, ctx })
@@ -35,6 +36,17 @@ function make(opts: Opts = {}) {
           await opts.fetch?.(++fetches)
           return { diffs: opts.diffs?.(id, ctx) ?? [] }
         },
+      }
+    },
+    listWorkspaceBranches: async (override: string | undefined, dir?: string, recorded?: string) => {
+      branchCalls.push({ override, dir, recorded })
+      return {
+        branches: [],
+        defaultBranch: "",
+        autoBase: recorded,
+        currentBase: override ?? recorded,
+        isAuto: !override,
+        currentBranch: undefined,
       }
     },
   } as unknown as DiffSourceCatalog
@@ -54,7 +66,7 @@ function make(opts: Opts = {}) {
     post: (message) => posted.push(message),
     log: () => {},
   })
-  return { controller, builds, posted }
+  return { controller, builds, posted, branchCalls }
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -72,6 +84,26 @@ function byType(items: unknown[], type: string) {
     return typeof item === "object" && item !== null && (item as { type?: unknown }).type === type
   })
 }
+
+describe("WorktreeDiffController.branches", () => {
+  it("shows the worktree's recorded base as the auto base and keeps overrides separate", async () => {
+    const { controller, branchCalls } = make({
+      trees: {
+        w1: { id: "w1", path: "/wt", parentBranch: "develop", remote: "origin" },
+      },
+    })
+
+    await controller.branches("w1#branch")
+    expect(branchCalls.at(-1)).toEqual({ override: undefined, dir: "/wt", recorded: "origin/develop" })
+
+    await controller.setBase("w1#branch", "release/1.0")
+    await controller.branches("w1#branch")
+    expect(branchCalls.at(-1)).toEqual({ override: "release/1.0", dir: "/wt", recorded: "origin/develop" })
+
+    await controller.branches("local#branch")
+    expect(branchCalls.at(-1)).toEqual({ override: undefined, dir: "/repo", recorded: undefined })
+  })
+})
 
 describe("WorktreeDiffController.setVisible", () => {
   it("defers hidden watches and resumes the latest base when shown", async () => {

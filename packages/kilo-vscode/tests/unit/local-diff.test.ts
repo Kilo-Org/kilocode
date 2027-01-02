@@ -1354,6 +1354,36 @@ describe("resolveLocalDiffTarget + revertFile", () => {
     })
   })
 
+  it("uses the recorded worktree base instead of the default branch", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "local-diff-worktree-base-"))
+    const repo = path.join(root, "repo")
+    const wt = path.join(root, "wt")
+    try {
+      await fs.mkdir(repo)
+      runSync(repo, ["init", "-b", "main"])
+      runSync(repo, ["config", "user.email", "test@example.com"])
+      runSync(repo, ["config", "user.name", "Test"])
+      runSync(repo, ["config", "commit.gpgsign", "false"])
+      await fs.writeFile(path.join(repo, "seed.txt"), "seed\n")
+      runSync(repo, ["add", "seed.txt"])
+      runSync(repo, ["commit", "-m", "seed"])
+      runSync(repo, ["branch", "develop"])
+      runSync(repo, ["worktree", "add", "-b", "feature", wt, "develop"])
+      const gitdir = runSync(wt, ["rev-parse", "--absolute-git-dir"])
+      await fs.writeFile(
+        path.join(gitdir, "kilo-agent-manager-metadata.json"),
+        JSON.stringify({ sessionId: "ses_test", parentBranch: "develop", remote: "origin" }),
+        "utf-8",
+      )
+
+      const target = await resolveLocalDiffTarget(git(), () => undefined, wt)
+
+      expect(target).toEqual({ directory: wt, baseBranch: "origin/develop" })
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("uses local diff status for reverting modified tracked files", async () => {
     await withRepo(async (dir, base) => {
       await fs.writeFile(path.join(dir, "seed.txt"), "seed\nchanged\n")

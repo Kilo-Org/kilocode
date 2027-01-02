@@ -166,6 +166,29 @@ describe("parseForEachRefOutput", () => {
     expect(dates.size).toBe(0)
   })
 
+  it("keeps remote-qualified names and non-origin remotes when requested", () => {
+    const raw = [
+      "refs/heads/main\t2025-01-15T10:00:00+00:00",
+      "refs/remotes/origin/main\t2025-01-15T10:00:00+00:00",
+      "refs/remotes/upstream/develop\t2025-01-14T09:00:00+00:00",
+      "refs/remotes/origin/HEAD\t2025-01-13T08:00:00+00:00",
+    ].join("\n")
+
+    const { locals, remotes, dates } = parseForEachRefOutput(raw, true)
+
+    expect([...locals]).toEqual(["main"])
+    expect([...remotes]).toEqual(["origin/main", "upstream/develop"])
+    expect(dates.get("origin/main")).toBe("2025-01-15T10:00:00+00:00")
+    expect(dates.get("upstream/develop")).toBe("2025-01-14T09:00:00+00:00")
+    expect(dates.has("HEAD")).toBe(false)
+  })
+
+  it("keeps branch names containing HEAD", () => {
+    const raw = "refs/heads/feature/HEADER\t2025-01-01T00:00:00+00:00"
+    const { locals } = parseForEachRefOutput(raw)
+    expect(locals.has("feature/HEADER")).toBe(true)
+  })
+
   it("local branch takes priority for date when both exist", () => {
     const raw = [
       "refs/heads/main\t2025-02-01T00:00:00+00:00",

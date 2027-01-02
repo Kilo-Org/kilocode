@@ -128,7 +128,7 @@ describe("GitOps", () => {
         if (args[0] === "symbolic-ref") throw new Error("no remote HEAD")
         if (args[0] === "branch" && args[1] === "--show-current") return "main"
         if (args[0] === "config" && args[1] === "branch.main.remote") return "origin"
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") throw new Error("no upstream")
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) throw new Error("no upstream")
         return ""
       },
     })
@@ -504,7 +504,7 @@ describe("GitStatsPoller", () => {
       log: () => undefined,
       intervalMs: 5,
       git: gitOps(async (args) => {
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") return "origin/main"
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) return "origin/main"
         if (args[0] === "rev-list" && args[1] === "--left-right") return "0\t2"
         return ""
       }),
@@ -730,7 +730,7 @@ describe("GitStatsPoller", () => {
         if (args[0] === "worktree") {
           return `worktree ${wtAPath}\nbranch refs/heads/branch-a\n`
         }
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") return "origin/main"
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) return "origin/main"
         if (args[0] === "rev-list") return "1"
         return ""
       }),
@@ -784,7 +784,7 @@ describe("GitStatsPoller", () => {
         if (args[0] === "worktree") {
           return `worktree ${real}\nbranch refs/heads/branch-a\n`
         }
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") return "origin/main"
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) return "origin/main"
         if (args[0] === "rev-list") return "1"
         return ""
       }),
@@ -831,7 +831,8 @@ describe("GitStatsPoller", () => {
       intervalMs: 5,
       git: gitOps(async (args) => {
         if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2] === "HEAD") return "feature"
-        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2] === "@{upstream}") return "origin/feature"
+        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2]?.endsWith("@{upstream}"))
+          return "origin/feature"
         if (args[0] === "rev-list" && args[1] === "--left-right") return "0\t3"
         if (args[0] === "branch") return "feature"
         if (args[0] === "config") return "origin"
@@ -873,9 +874,9 @@ describe("GitStatsPoller", () => {
       git: gitOps(async (args) => {
         if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2] === "HEAD") return "my-feature"
         // no upstream configured (used by resolveTrackingBranch and resolveRemote)
-        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2] === "@{upstream}")
+        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2]?.endsWith("@{upstream}"))
           throw new Error("no upstream")
-        if (args[0] === "rev-parse" && args[3] === "@{upstream}") throw new Error("no upstream")
+        if (args[0] === "rev-parse" && args[3]?.endsWith("@{upstream}")) throw new Error("no upstream")
         // branch.my-feature.remote = myfork
         if (args[0] === "config" && args[1] === "branch.my-feature.remote") return "myfork"
         // myfork/my-feature does not exist
@@ -898,6 +899,46 @@ describe("GitStatsPoller", () => {
     expect(bases[0]).toBe("myfork/develop")
   })
 
+  it("uses the recorded worktree base for local stats", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-local-stats-worktree-"))
+    const bases: string[] = []
+    try {
+      fs.mkdirSync(path.join(root, ".git"))
+      fs.writeFileSync(
+        path.join(root, ".git", "kilo-agent-manager-metadata.json"),
+        JSON.stringify({ sessionId: "ses_test", parentBranch: "develop", remote: "origin" }),
+      )
+      const emitted: Array<{ files: number; additions: number; deletions: number; ahead: number; behind: number }> = []
+      const poller = new GitStatsPoller({
+        getWorktrees: () => [],
+        getWorkspaceRoot: () => root,
+        source: source(async (_dir, base) => {
+          bases.push(base)
+          return diff(2, 1)
+        }, "feature"),
+        onStats: () => undefined,
+        onLocalStats: (stats) => emitted.push(stats),
+        log: () => undefined,
+        intervalMs: 500,
+        git: gitOps(async (args) => {
+          if (args[0] === "rev-list" && args[1] === "--left-right") return "1\t2"
+          if (args[0] === "rev-parse") throw new Error("no upstream")
+          if (args[0] === "ls-remote") return "ref: refs/heads/main\tHEAD\nabc123\tHEAD"
+          return ""
+        }),
+      })
+
+      poller.setEnabled(true)
+      await waitFor(() => emitted.length >= 1)
+      poller.stop()
+
+      expect(bases[0]).toBe("origin/develop")
+      expect(emitted[0]).toEqual({ branch: "feature", files: 1, additions: 2, deletions: 1, ahead: 2, behind: 1 })
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("falls back to workingTreeStats when no tracking, no default branch, and no remote refs exist", async () => {
     const emitted: Array<{
       branch: string
@@ -918,7 +959,7 @@ describe("GitStatsPoller", () => {
       intervalMs: 500,
       git: gitOps(async (args) => {
         if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2] === "HEAD") return "orphan-branch"
-        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2] === "@{upstream}")
+        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2]?.endsWith("@{upstream}"))
           throw new Error("no upstream")
         if (args[0] === "rev-parse" && args[1] === "--verify" && args[2] === "origin/orphan-branch")
           throw new Error("no ref")

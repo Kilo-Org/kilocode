@@ -281,9 +281,12 @@ export class WorktreeDiffController {
   public async branches(id: string) {
     await this.ready("stateReady rejected, continuing diff branches resolve:")
     const { ctx } = parseDiffId(id)
-    const target = await this.resolve(ctx)
-    if (!target) return undefined
-    return await this.ctx.catalog.listWorkspaceBranches(this.baseOverrides.get(ctx), target.directory)
+    if (ctx === LOCAL_DIFF_ID) {
+      return await this.ctx.catalog.listWorkspaceBranches(this.baseOverrides.get(ctx), this.ctx.getRoot())
+    }
+    const worktree = this.ctx.getState()?.getWorktree(ctx)
+    if (!worktree) return undefined
+    return await this.ctx.catalog.listWorkspaceBranches(this.baseOverrides.get(ctx), worktree.path, remoteRef(worktree))
   }
 
   private async activate(id: string, poll: boolean, fetch: boolean): Promise<void> {

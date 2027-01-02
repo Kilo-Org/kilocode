@@ -1,4 +1,7 @@
 import { describe, it, expect } from "bun:test"
+import * as fs from "fs/promises"
+import * as os from "os"
+import * as path from "path"
 import type { KiloConnectionService } from "../../src/services/cli-backend"
 import { DiffSourceCatalog } from "../../src/diff/sources/catalog"
 import { sessionDescriptor } from "../../src/diff/sources/session"
@@ -157,6 +160,37 @@ describe("initial worktree preview", () => {
     expect(calls).toHaveLength(2)
     source.dispose?.()
     git.dispose()
+  })
+})
+
+describe("DiffSourceCatalog.listWorkspaceBranches", () => {
+  it("uses the recorded worktree base for auto and current base", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kilo-diff-branches-"))
+    try {
+      Bun.spawnSync(["git", "init", "-b", "main"], { cwd: dir })
+      Bun.spawnSync(["git", "config", "user.email", "test@example.com"], { cwd: dir })
+      Bun.spawnSync(["git", "config", "user.name", "Test"], { cwd: dir })
+      Bun.spawnSync(["git", "config", "commit.gpgsign", "false"], { cwd: dir })
+      await fs.writeFile(path.join(dir, "seed.txt"), "seed\n")
+      Bun.spawnSync(["git", "add", "seed.txt"], { cwd: dir })
+      Bun.spawnSync(["git", "commit", "-m", "seed"], { cwd: dir })
+      Bun.spawnSync(["git", "checkout", "-b", "feature"], { cwd: dir })
+
+      const cat = makeCatalog()
+      const auto = await cat.listWorkspaceBranches(undefined, dir, "origin/develop")
+      expect(auto?.autoBase).toBe("origin/develop")
+      expect(auto?.currentBase).toBe("origin/develop")
+      expect(auto?.isAuto).toBe(true)
+      expect(auto?.currentBranch).toBe("feature")
+
+      const override = await cat.listWorkspaceBranches("release/1.0", dir, "origin/develop")
+      expect(override?.autoBase).toBe("origin/develop")
+      expect(override?.currentBase).toBe("release/1.0")
+      expect(override?.isAuto).toBe(false)
+      cat.dispose()
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
