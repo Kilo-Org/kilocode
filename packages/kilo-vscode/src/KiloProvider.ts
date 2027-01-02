@@ -1350,7 +1350,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private trackOpenSessions(ids: string[]): void {
     const next = new Set(ids)
     for (const id of this.openSessionIds) {
-      if (!next.has(id)) this.trackedSessionIds.delete(id)
+      if (!next.has(id) && !this.syncedChildSessions.has(id)) this.trackedSessionIds.delete(id)
     }
     this.openSessionIds.clear()
     for (const id of next) {
