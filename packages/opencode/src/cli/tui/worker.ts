@@ -3,6 +3,7 @@ import { InstanceRuntime } from "@/project/instance-runtime"
 import { Rpc } from "@/util/rpc"
 import { upgrade } from "@/cli/upgrade"
 import { Config } from "@/config/config"
+import { ConfigContentFile } from "@/config/content-file" // kilocode_change
 import { GlobalBus } from "@/bus/global"
 import { ServerAuth } from "@/server/auth"
 import { writeHeapSnapshot } from "node:v8"
@@ -70,6 +71,11 @@ const runShutdown = createWorkerShutdown({
 // kilocode_change end
 
 export const rpc = {
+  // kilocode_change start - adopt file-backed config consumed by the TUI main thread
+  seedConfigContent(input: { path: string; text: string }) {
+    ConfigContentFile.seed(input)
+  },
+  // kilocode_change end
   // kilocode_change start - worker lifecycle hooks for remote exit
   tuiReady() {
     remoteExit.ready()

@@ -25,6 +25,7 @@ import {
 import type { RemoteExitBridgeClient } from "@/kilocode/cli/cmd/tui/remote-exit-bridge" // kilocode_change - runtime import deferred
 import type { Exit } from "@opencode-ai/tui/context/exit" // kilocode_change
 import { KiloRpc } from "@/kilocode/util/rpc" // kilocode_change - gates requests on worker readiness
+import { ConfigContentFile, type Loaded } from "@/config/content-file" // kilocode_change
 import { directFetch, loopbackCapableBind, loopbackUrl } from "@/kilocode/cli/cmd/tui/local-transport" // kilocode_change - loopback authority and proxy-free transport
 
 declare global {
@@ -340,6 +341,16 @@ export const TuiThreadCommand = cmd({
       // the resolved attachment is reused so no second probe can race the worktree setup
       if (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start }, attachment)) return
       // kilocode_change end
+      // kilocode_change start - consume file-backed config before the worker starts so the worker can seed it
+      let configSeed: Loaded | null = null
+      try {
+        configSeed = ConfigContentFile.consume()
+      } catch (error) {
+        UI.error(errorMessage(error))
+        process.exitCode = 1
+        return
+      }
+      // kilocode_change end
       const auth = KiloTuiThreadDaemon.workerAuth(managedAccount) // kilocode_change - protect TUI-owned HTTP routes from unauthenticated local callers
       // kilocode_change start - propagate stable run metadata and an explicit worker role
       const env = sanitizedProcessEnv({
@@ -357,6 +368,9 @@ export const TuiThreadCommand = cmd({
         console.error("TUI worker error", e.error ?? e.message)
       }
       const client = KiloRpc.client<typeof rpc>(worker) // kilocode_change - queues until the worker is ready
+      // kilocode_change start - seed the worker with the config consumed on the main thread
+      const seeded = configSeed ? client.call("seedConfigContent", configSeed) : undefined
+      // kilocode_change end
       const reload = () => {
         client.call("reload", undefined).catch((err) => console.error("TUI worker reload failed", err))
       }
@@ -451,6 +465,17 @@ export const TuiThreadCommand = cmd({
       // kilocode_change end
 
       try {
+        // kilocode_change start - wait for the worker config seed before any worker config load
+        if (seeded) {
+          try {
+            await seeded
+          } catch (error) {
+            UI.error(errorMessage(error))
+            process.exitCode = 1
+            return
+          }
+        }
+        // kilocode_change end
         // kilocode_change start - listener startup belongs to the same teardown as the TUI
         const prompt = await input(args.prompt)
         const { TuiConfig } = await import("@/config/tui")

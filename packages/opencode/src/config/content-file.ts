@@ -83,12 +83,22 @@ function consume(): Loaded | null {
   }
   const source = process.env[ENV_FILE]
   const inline = process.env[ENV_INLINE]
-  const path = source || null
+  const path = source === undefined ? null : source
   try {
-    if (source && inline) {
+    if (source !== undefined && inline !== undefined) {
       throw new ConfigContentFileError(`${ENV_INLINE} and ${ENV_FILE} are both set; configure only one`)
     }
-    const value = source ? { path: source, text: readSource(source) } : null
+    if (source === "") {
+      throw new ConfigContentFileError(`${ENV_FILE} is set to an empty value`)
+    }
+    let value: Loaded | null = null
+    if (source !== undefined) {
+      const text = readSource(source)
+      if (text.length === 0) {
+        throw new ConfigContentFileError(`${ENV_FILE} at ${source} is empty`)
+      }
+      value = { path: source, text }
+    }
     cached = { ok: true, path, value }
     return value
   } catch (error) {
@@ -103,14 +113,18 @@ function consume(): Loaded | null {
 /** Whether this process was configured through KILO_CONFIG_CONTENT_FILE. */
 function provided(): boolean {
   if (cached) return cached.path !== null
-  return Boolean(process.env[ENV_FILE])
+  return process.env[ENV_FILE] !== undefined
 }
 
 /** The configured file or descriptor path, without reading its content. */
 function sourcePath(): string | undefined {
   if (cached) return cached.path ?? undefined
-  const source = process.env[ENV_FILE]
-  return source || undefined
+  return process.env[ENV_FILE]
+}
+
+/** Adopt content consumed on another thread (the TUI main thread hands it to its worker). */
+function seed(value: Loaded) {
+  cached = { ok: true, path: value.path, value: { path: value.path, text: value.text } }
 }
 
 /** Test-only: allow a fresh process-level consume in suites that mutate process.env. */
@@ -118,4 +132,4 @@ function reset() {
   cached = undefined
 }
 
-export const ConfigContentFile = { consume, provided, sourcePath, reset }
+export const ConfigContentFile = { consume, provided, sourcePath, seed, reset }

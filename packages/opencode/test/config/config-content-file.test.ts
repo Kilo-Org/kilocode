@@ -9,6 +9,8 @@ import { Npm } from "@opencode-ai/core/npm"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Config } from "@/config/config"
 import { ConfigContentFile } from "@/config/content-file"
+import { KiloRpc } from "@/kilocode/util/rpc"
+import { sanitizedProcessEnv } from "@opencode-ai/core/util/opencode-process"
 import { Auth } from "../../src/auth"
 import { Account } from "../../src/account/account"
 import { Env } from "../../src/env"
@@ -152,15 +154,81 @@ it.instance("fails closed when the numeric fd is missing", () =>
   }),
 )
 
-it.instance("fails closed when the config file contains invalid JSON", () =>
+it.instance("fails closed when KILO_CONFIG_CONTENT_FILE is set to an empty value", () =>
+  Effect.gen(function* () {
+    yield* withProcessEnvs({ KILO_CONFIG_CONTENT_FILE: "" }, Effect.gen(function* () {
+      expect(ConfigContentFile.provided()).toBe(true)
+      const exit = yield* Config.use.get().pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(errorText(failureOf(exit))).toContain("empty value")
+      expect(ConfigContentFile.provided()).toBe(true)
+      expect(process.env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
+    }))
+  }),
+)
+
+it.instance("fails closed when KILO_CONFIG_CONTENT_FILE is empty and inline config is also set", () =>
+  Effect.gen(function* () {
+    yield* withProcessEnvs(
+      { KILO_CONFIG_CONTENT: JSON.stringify({ username: "inline-user" }), KILO_CONFIG_CONTENT_FILE: "" },
+      Effect.gen(function* () {
+        const exit = yield* Config.use.get().pipe(Effect.exit)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(errorText(failureOf(exit))).toContain("both set")
+        expect(process.env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
+      }),
+    )
+  }),
+)
+
+it.instance("fails closed when the config file is zero bytes", () =>
   Effect.gen(function* () {
     const instance = yield* TestInstance
-    const file = path.join(instance.directory, "invalid.jsonc")
-    yield* FSUtil.use.writeWithDirs(file, "{invalid")
+    const file = path.join(instance.directory, "empty.jsonc")
+    yield* FSUtil.use.writeWithDirs(file, "")
     yield* withProcessEnvs({ KILO_CONFIG_CONTENT_FILE: file }, Effect.gen(function* () {
       const exit = yield* Config.use.get().pipe(Effect.exit)
       expect(Exit.isFailure(exit)).toBe(true)
-      expect(errorText(failureOf(exit))).toContain("Failed to load config from KILO_CONFIG_CONTENT_FILE")
+      expect(errorText(failureOf(exit))).toContain("is empty")
+      expect(process.env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
+    }))
+  }),
+)
+
+it.instance("fails closed when the config file contains invalid JSON without echoing raw config text", () =>
+  Effect.gen(function* () {
+    const instance = yield* TestInstance
+    const file = path.join(instance.directory, "invalid.jsonc")
+    yield* FSUtil.use.writeWithDirs(file, '{ "username": "super-secret-token", invalid }')
+    yield* withProcessEnvs({ KILO_CONFIG_CONTENT_FILE: file }, Effect.gen(function* () {
+      const exit = yield* Config.use.get().pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      const text = errorText(failureOf(exit))
+      expect(text).toContain("Failed to load config from KILO_CONFIG_CONTENT_FILE")
+      expect(text).toMatch(/at offset \d+/)
+      expect(text).not.toContain("super-secret-token")
+      expect(text).not.toContain("JSONC Input")
+      expect(process.env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
+    }))
+  }),
+)
+
+it.instance("fails closed on invalid config schema with issue paths and no raw config text", () =>
+  Effect.gen(function* () {
+    const instance = yield* TestInstance
+    const file = path.join(instance.directory, "invalid-schema.jsonc")
+    yield* FSUtil.use.writeWithDirs(
+      file,
+      JSON.stringify({ username: "ok", model: 123, provider: { apiKey: "raw-secret-credential" } }),
+    )
+    yield* withProcessEnvs({ KILO_CONFIG_CONTENT_FILE: file }, Effect.gen(function* () {
+      const exit = yield* Config.use.get().pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      const text = errorText(failureOf(exit))
+      expect(text).toContain("Failed to load config from KILO_CONFIG_CONTENT_FILE")
+      expect(text).toContain("model")
+      expect(text).not.toContain("raw-secret-credential")
+      expect(text).not.toContain("JSONC Input")
       expect(process.env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
     }))
   }),
@@ -182,6 +250,40 @@ it.instance("fails closed when both inline and file config env vars are set", ()
     )
   }),
 )
+
+test("hands consumed config content to a worker after main-thread consume", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "kilo-config-seed-"))
+  const file = path.join(root, "config.jsonc")
+  const text = JSON.stringify({ username: "worker-user", model: "worker/model" })
+  await fs.writeFile(file, text)
+  const previous = process.env.KILO_CONFIG_CONTENT_FILE
+  ConfigContentFile.reset()
+  let worker: Worker | undefined
+  try {
+    process.env.KILO_CONFIG_CONTENT_FILE = file
+    const loaded = ConfigContentFile.consume()
+    if (!loaded) throw new Error("expected config content to load")
+    expect(loaded).toEqual({ path: file, text })
+    expect(process.env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
+    const env = sanitizedProcessEnv()
+    expect("KILO_CONFIG_CONTENT_FILE" in env).toBe(false)
+    worker = new Worker(new URL("./fixtures/config-seed-worker.ts", import.meta.url), { env })
+    const client = KiloRpc.client<{
+      seedConfigContent: (input: { path: string; text: string }) => void
+      loaded: (input: undefined) => { content: { path: string; text: string } | null; env: string | null }
+    }>(worker)
+    const seeding = client.call("seedConfigContent", loaded)
+    expect(await client.ready).toBe(true)
+    await seeding
+    expect(await client.call("loaded", undefined)).toEqual({ content: { path: file, text }, env: null })
+  } finally {
+    worker?.terminate()
+    ConfigContentFile.reset()
+    if (previous === undefined) delete process.env.KILO_CONFIG_CONTENT_FILE
+    else process.env.KILO_CONFIG_CONTENT_FILE = previous
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}, 20_000)
 
 function childEnv(root: string) {
   const env: Record<string, string> = {}

@@ -8,6 +8,7 @@ import { Global } from "@opencode-ai/core/global"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import * as Log from "@opencode-ai/core/util/log"
 import { ConfigParse } from "@/config/parse"
+import { ConfigContentFile } from "@/config/content-file"
 import { ConfigMarkdown } from "@/config/markdown"
 import { KilocodeConfig } from "./config"
 import { BUILTIN_SKILLS } from "../skills/builtin"
@@ -124,13 +125,16 @@ export namespace ClaudeMigration {
   }
 
   export function unsupportedContext() {
-    return [
-      "CLAUDE_CONFIG_DIR",
-      "KILO_CONFIG_DIR",
-      "KILO_CONFIG",
-      "KILO_CONFIG_CONTENT",
-      "KILO_CONFIG_CONTENT_FILE",
-    ].some((key) => (process.env[key] ?? "").trim() !== "")
+    return (
+      ConfigContentFile.provided() ||
+      [
+        "CLAUDE_CONFIG_DIR",
+        "KILO_CONFIG_DIR",
+        "KILO_CONFIG",
+        "KILO_CONFIG_CONTENT",
+        "KILO_CONFIG_CONTENT_FILE",
+      ].some((key) => (process.env[key] ?? "").trim() !== "")
+    )
   }
 
   export async function readReceipt(input?: Partial<Roots>): Promise<Receipt | undefined> {
