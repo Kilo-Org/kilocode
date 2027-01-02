@@ -24,6 +24,26 @@ const offenders = (node: unknown, path = "$"): string[] => {
   return [...own, ...Object.entries(obj).flatMap(([key, value]) => offenders(value, `${path}.${key}`))]
 }
 
+describe("gemini schema - property names", () => {
+  for (const [name, model] of Object.entries(models)) {
+    test(`${name}: keeps keyword-named parameters and still sanitizes their schemas`, () => {
+      const arg = {
+        type: "object",
+        properties: {
+          type: { type: "string" },
+          required: { type: "boolean" },
+          properties: { type: "array" },
+        },
+        required: ["type", "required", "properties"],
+      }
+      expect(run(model, arg).properties.arg).toEqual({
+        ...arg,
+        properties: { ...arg.properties, properties: { type: "array", items: { type: "string" } } },
+      })
+    })
+  }
+})
+
 describe("gemini schema - typed nodes beside combiners", () => {
   for (const [name, model] of Object.entries(models)) {
     test(`${name}: pushes an array type into anyOf branches so each gets items`, () => {
