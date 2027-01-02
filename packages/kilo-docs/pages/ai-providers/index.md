@@ -52,6 +52,7 @@ Route requests through unified APIs with additional features:
 - **[DaoXE](/docs/ai-providers/daoxe)** - Connect multiple model families through one API
 - **[Cloudflare AI Gateway](/docs/ai-providers/cloudflare)** - Route providers through your Cloudflare account
 - **[Eden AI](/docs/ai-providers/edenai)** - EU-based gateway with one key across vendors
+- **[GetAPI](/docs/ai-providers/getapi)** - Unified USD gateway with native OpenAI, Responses, and Anthropic Messages pass-through plus per-call `/v1/generation` receipts
 
 ## Choosing a Provider
 
