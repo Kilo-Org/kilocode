@@ -732,10 +732,13 @@ export const ShellTool = Tool.define(
       const code: number | null = yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Effect.addFinalizer(closeSink)
-          // kilocode_change start - POSIX provides an owned process group after the shell exits
+          // kilocode_change start - settle on the shell exit on every platform.
+          // Waiting for close on Windows hangs until a descendant that inherited
+          // the pipes exits or the timeout fires, then reports a termination
+          // that never happened.
           if (ctx.recheck) yield* ctx.recheck()
           const child = cmd(input.shell, input.command, input.cwd, input.env)
-          const handle = yield* spawner.spawn(process.platform === "win32" ? child : SpawnExit.attach(child))
+          const handle = yield* spawner.spawn(SpawnExit.attach(child))
           // kilocode_change end
 
           const reader = yield* Effect.forkScoped(
