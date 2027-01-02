@@ -1,6 +1,6 @@
 # Kilo CLI Configuration Reference
 
-All config lives in `kilo.json` (or `kilo.jsonc`). Precedence low-to-high: remote well-known, global (`~/.config/kilo/kilo.json`), env `KILO_CONFIG`, project `./kilo.json`, `.kilo/kilo.json`, `KILO_CONFIG_CONTENT`, managed (see Config File Locations). Deep-merged; later wins.
+All config lives in `kilo.json` (or `kilo.jsonc`). Precedence low-to-high: remote well-known, global (`~/.config/kilo/kilo.json`), env `KILO_CONFIG`, project `./kilo.json`, `.kilo/kilo.json`, `KILO_CONFIG_CONTENT` / `KILO_CONFIG_CONTENT_FILE`, managed (see Config File Locations). Deep-merged; later wins.
 
 This also covers where Kilo looks for config files, commands, agents, and skills across project, global, and legacy paths such as `.kilo/`, `.kilocode/`, and `~/.config/kilo/`, plus Agent Manager setup/run scripts in the VS Code extension.
 
@@ -376,4 +376,5 @@ Example: `~/.config/kilo/command/*.md` (global), `~/.kilocode/command/*.md` (leg
 | `KILO_CONFIG` | Path to an additional config file (loaded after global) |
 | `KILO_CONFIG_DIR` | Path to an additional config directory (appended to search list) |
 | `KILO_CONFIG_CONTENT` | Inline JSON config string (high precedence, after project dirs) |
+| `KILO_CONFIG_CONTENT_FILE` | Path to a file containing the JSON config, or a numeric fd path like `/proc/self/fd/3` (same precedence as `KILO_CONFIG_CONTENT`; set only one) |
 | `KILO_DISABLE_PROJECT_CONFIG` | Skip all project-level config (files and directories) |

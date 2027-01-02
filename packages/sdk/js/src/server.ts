@@ -33,6 +33,21 @@ export function buildConfigEnv(config?: Config): string {
   const merged = mergeConfig(parseExistingConfig(), config)
   return JSON.stringify(merged)
 }
+
+export function buildSpawnEnv(config?: Config): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  if (process.env.KILO_CONFIG_CONTENT_FILE !== undefined) {
+    if (config !== undefined) {
+      throw new Error(
+        "KILO_CONFIG_CONTENT_FILE is set; do not also pass options.config because it would set KILO_CONFIG_CONTENT",
+      )
+    }
+    delete env.KILO_CONFIG_CONTENT
+    return env
+  }
+  env.KILO_CONFIG_CONTENT = buildConfigEnv(config)
+  return env
+}
 // kilocode_change end
 
 export type ServerOptions = {
@@ -67,10 +82,7 @@ export async function createKiloServer(options?: ServerOptions) {
 
   const proc = launch(`kilo`, args, {
     // kilocode_change
-    env: {
-      ...process.env,
-      KILO_CONFIG_CONTENT: buildConfigEnv(options.config), // kilocode_change
-    },
+    env: buildSpawnEnv(options.config), // kilocode_change
   })
   let clear = () => {}
 
@@ -155,10 +167,7 @@ export function createKiloTui(options?: TuiOptions) {
     // kilocode_change
     stdio: "inherit",
     windowsHide: true,
-    env: {
-      ...process.env,
-      KILO_CONFIG_CONTENT: buildConfigEnv(options?.config), // kilocode_change
-    },
+    env: buildSpawnEnv(options?.config), // kilocode_change
   })
 
   const clear = bindAbort(proc, options?.signal)

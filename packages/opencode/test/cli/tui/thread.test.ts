@@ -22,6 +22,8 @@ describe("tui thread", () => {
 
     expect(source).toMatch(/const env = sanitizedProcessEnv\(/)
     expect(source).toMatch(/new Worker\(file, \{[\s\S]*env,/)
+    expect(source).toContain("ConfigContentFile.consume()")
+    expect(source).toContain('client.call("seedConfigContent", configSeed)')
   })
   // kilocode_change end
 

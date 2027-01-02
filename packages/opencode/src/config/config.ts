@@ -11,7 +11,17 @@ import { Flag } from "@opencode-ai/core/flag/flag"
 import { notices } from "@opencode-ai/core/kilocode/fff" // kilocode_change
 import { Auth } from "../auth"
 import { Env } from "../env"
-import { applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser" // kilocode_change - parseTree/findNodeAtLocation used in patchJsonc
+// kilocode_change start - parseTree/findNodeAtLocation used in patchJsonc; parse/printParseErrorCode for safe diagnostics
+import {
+  applyEdits,
+  findNodeAtLocation,
+  modify,
+  parse as parseJsonc,
+  parseTree,
+  printParseErrorCode,
+  type ParseError,
+} from "jsonc-parser"
+// kilocode_change end
 import { InstallationLocal, InstallationVersion } from "@opencode-ai/core/installation/version"
 import { existsSync } from "fs"
 // kilocode_change start
@@ -28,11 +38,12 @@ import { HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@opencode-ai/core/util/effect-flock"
 import { containsPath, type InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@opencode-ai/core/v1/config/config"
-import { RemoteAuthError } from "@opencode-ai/core/v1/config/error"
+import { InvalidError, JsonError, RemoteAuthError } from "@opencode-ai/core/v1/config/error" // kilocode_change
 import { ConfigPermissionV1 } from "@opencode-ai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
 import { ConfigCommand } from "./command"
+import { ConfigContentFile } from "./content-file" // kilocode_change
 import { ConfigManaged } from "./managed"
 import { ConfigParse } from "./parse"
 import { ConfigPaths } from "./paths"
@@ -68,6 +79,42 @@ import { withTransientReadRetry } from "@/util/effect-http-client"
 import * as Log from "@opencode-ai/core/util/log" // kilocode_change
 
 const log = Log.create({ service: "config" }) // kilocode_change
+
+// kilocode_change start - safe config diagnostics without raw config text
+function safeConfigIssueMessage(message: string) {
+  if (message.startsWith("Invalid data ")) return "Invalid data"
+  const markers = [", got ", " with value ", " match the input "]
+  const cut = markers.map((marker) => message.indexOf(marker)).filter((index) => index >= 0)
+  return cut.length ? message.slice(0, Math.min(...cut)) : message
+}
+
+function configContentErrorDetail(err: unknown, text: string) {
+  if (InvalidError.isInstance(err)) {
+    if (err.data.issues?.length) {
+      return err.data.issues
+        .map((issue) => {
+          const location = issue.path.map(String).join(".")
+          const detail = safeConfigIssueMessage(issue.message)
+          return location ? `${location}: ${detail}` : detail
+        })
+        .join("; ")
+    }
+    return err.data.message || err.name
+  }
+  if (JsonError.isInstance(err)) {
+    const errors: ParseError[] = []
+    parseJsonc(text, errors, { allowTrailingComma: true })
+    if (errors.length) {
+      return errors
+        .slice(0, 3)
+        .map((error) => `${printParseErrorCode(error.error)} at offset ${error.offset}`)
+        .join(", ")
+    }
+    return "invalid JSON(C)"
+  }
+  return err instanceof Error ? err.message : String(err)
+}
+// kilocode_change end
 
 // Custom merge function that concatenates array fields instead of replacing them
 // Keep remeda's deep conditional merge type out of hot config-loading paths; TS profiling showed it dominates here.
@@ -459,7 +506,7 @@ const layer = Layer.effect(
       let result: Info = {}
       // Seed the default global config with the schema for editor completion, but avoid writing when the user
       // explicitly routes config through env-provided paths or content.
-      if (!Flag.KILO_CONFIG && !Flag.KILO_CONFIG_DIR && !Flag.KILO_CONFIG_CONTENT) {
+      if (!Flag.KILO_CONFIG && !Flag.KILO_CONFIG_DIR && !Flag.KILO_CONFIG_CONTENT && !ConfigContentFile.provided()) { // kilocode_change
         const file = globalConfigFile()
         if (!existsSync(file)) {
           yield* fs
@@ -580,6 +627,9 @@ const layer = Layer.effect(
 
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
       function* (ctx: InstanceContext) {
+        // kilocode_change start - consume file-backed env config once before any loader runs
+        const contentFile = yield* Effect.sync(() => ConfigContentFile.consume())
+        // kilocode_change end
         // kilocode_change start - warning accumulator and legacy Kilo config
         const warnings: Warning[] = notices(ctx.directory)
         // Untrusted project config may only read files inside this root (worktree, or directory for non-git projects).
@@ -618,7 +668,7 @@ const layer = Layer.effect(
 
         const pluginScopeForSource = Effect.fnUntraced(function* (source: string) {
           if (source.startsWith("http://") || source.startsWith("https://")) return "global"
-          if (source === "KILO_CONFIG_CONTENT") return "local"
+          if (source === "KILO_CONFIG_CONTENT" || source === "KILO_CONFIG_CONTENT_FILE") return "local" // kilocode_change
           if (containsPath(source, ctx)) return "local"
           return "global"
         })
@@ -909,7 +959,39 @@ const layer = Layer.effect(
           // kilocode_change end
         }
 
-        if (process.env.KILO_CONFIG_CONTENT) {
+        if (contentFile) { // kilocode_change
+          // kilocode_change start - fail closed on invalid file-backed config
+          const source = "KILO_CONFIG_CONTENT_FILE"
+          yield* merge(
+            source,
+            yield* loadConfig(
+              contentFile.text,
+              {
+                dir: ctx.directory,
+                source,
+              },
+              undefined,
+              true,
+              undefined,
+              warnings,
+            ).pipe(
+              Effect.tap(() =>
+                Effect.logDebug("loaded custom config from KILO_CONFIG_CONTENT_FILE", { path: contentFile.path }),
+              ),
+              Effect.catchDefect((err: unknown) =>
+                Effect.die(
+                  new Error(
+                    `Failed to load config from KILO_CONFIG_CONTENT_FILE ${contentFile.path}: ${configContentErrorDetail(err, contentFile.text)}`,
+                    { cause: err },
+                  ),
+                ),
+              ),
+            ),
+            "local",
+            true,
+          )
+          // kilocode_change end
+        } else if (process.env.KILO_CONFIG_CONTENT) { // kilocode_change
           // kilocode_change start - capture KILO_CONFIG_CONTENT parse failures as warnings
           const source = "KILO_CONFIG_CONTENT"
           yield* merge(

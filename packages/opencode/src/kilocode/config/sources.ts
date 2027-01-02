@@ -5,6 +5,7 @@ import z from "zod"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Global } from "@opencode-ai/core/global"
 import { Auth } from "@/auth"
+import { ConfigContentFile } from "@/config/content-file"
 import { ConfigManaged } from "@/config/managed"
 import { Filesystem } from "@/util/filesystem"
 import { KilocodeConfig } from "./config"
@@ -170,6 +171,19 @@ export namespace KilocodeConfigSources {
 
   function envContentSources(): Pending[] {
     const sources: Pending[] = []
+    const contentFile = ConfigContentFile.sourcePath()
+    if (contentFile) {
+      sources.push({
+        kind: "env-content",
+        scope: "env",
+        label: "KILO_CONFIG_CONTENT_FILE",
+        source: "KILO_CONFIG_CONTENT_FILE",
+        path: contentFile,
+        exists: true,
+        editable: false,
+        reason: "File-backed config content from the process environment; file contents are not exposed.",
+      })
+    }
     if (process.env.KILO_CONFIG_CONTENT) {
       sources.push({
         kind: "env-content",

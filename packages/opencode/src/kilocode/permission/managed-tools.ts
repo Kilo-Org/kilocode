@@ -64,7 +64,12 @@ export async function plugin(ctx: Context, hooks: Hooks[], hook: Hooks): Promise
     return "project"
   }
   // A local declaration pointing outside the checkout does not establish either source.
-  if (item.origin.scope === "global" || item.origin.source === "KILO_CONFIG_CONTENT") return "plugin"
+  if (
+    item.origin.scope === "global" ||
+    item.origin.source === "KILO_CONFIG_CONTENT" ||
+    item.origin.source === "KILO_CONFIG_CONTENT_FILE"
+  )
+    return "plugin"
   return undefined
 }
 

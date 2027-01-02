@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Global } from "@opencode-ai/core/global"
+import { ConfigContentFile } from "@/config/content-file"
 import { ClaudeMigration } from "@/kilocode/config/claude-migration"
 import { tmpdir } from "../../fixture/fixture"
 
@@ -248,7 +249,13 @@ describe("Claude global configuration migration", () => {
   })
 
   test("does not claim an attempt when disabled or custom-routed", async () => {
-    const keys = ["CLAUDE_CONFIG_DIR", "KILO_CONFIG_DIR", "KILO_CONFIG", "KILO_CONFIG_CONTENT"]
+    const keys = [
+      "CLAUDE_CONFIG_DIR",
+      "KILO_CONFIG_DIR",
+      "KILO_CONFIG",
+      "KILO_CONFIG_CONTENT",
+      "KILO_CONFIG_CONTENT_FILE",
+    ]
     await using tmp = await tmpdir()
     const roots = {
       home: path.join(tmp.path, "home"),
@@ -271,6 +278,25 @@ describe("Claude global configuration migration", () => {
         if (previous === undefined) delete process.env[key]
         else process.env[key] = previous
       }
+    }
+  })
+
+  test("stays custom-routed after ConfigContentFile.consume deletes the env var", async () => {
+    await using tmp = await tmpdir()
+    const file = path.join(tmp.path, "config.jsonc")
+    const text = JSON.stringify({ username: "file-user" })
+    await fs.writeFile(file, text)
+    const previous = process.env.KILO_CONFIG_CONTENT_FILE
+    ConfigContentFile.reset()
+    process.env.KILO_CONFIG_CONTENT_FILE = file
+    try {
+      expect(ConfigContentFile.consume()?.text).toBe(text)
+      expect(process.env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
+      expect(ClaudeMigration.unsupportedContext()).toBe(true)
+    } finally {
+      ConfigContentFile.reset()
+      if (previous === undefined) delete process.env.KILO_CONFIG_CONTENT_FILE
+      else process.env.KILO_CONFIG_CONTENT_FILE = previous
     }
   })
 
