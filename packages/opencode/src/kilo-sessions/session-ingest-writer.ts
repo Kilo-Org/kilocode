@@ -9,6 +9,15 @@ import type { IngestQueue } from "./ingest-queue"
 
 type Credential = { token: string; owner: string; isCurrent: () => boolean }
 
+function configuredOrigin(configured: string | undefined): string | undefined {
+  if (configured === undefined) return undefined
+  try {
+    return new URL(configured).origin
+  } catch {
+    return configured
+  }
+}
+
 export function createSessionIngestWriter(options: {
   credential: (owner: string) => Promise<Credential | undefined>
   notice: (message: string) => void
@@ -31,7 +40,8 @@ export function createSessionIngestWriter(options: {
         notify("Session sync is unavailable in staging.")
         return undefined
       }
-      if (configured !== undefined && configured !== url) {
+      const expected = configuredOrigin(configured)
+      if (expected !== undefined && expected !== url) {
         notify("Session sync is unavailable: the configured Session Ingest URL does not match this Kilo account.")
         return undefined
       }

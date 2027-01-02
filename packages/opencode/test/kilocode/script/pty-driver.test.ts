@@ -412,6 +412,10 @@ setInterval(() => {}, 1000)
     )
     expect(parseCli(["--binary", "kilo", "--flow", "tui.input", "--timeout-ms", "600000"]).timeoutMs).toBe(600_000)
     expect(() => parseCli(["--binary", "kilo", "--flow", "tui.input", "--bogus"])).toThrow("Unknown option")
+    expect(() => parseCli(["--binary", "kilo", "--flow", "tui.lifecycle"])).toThrow("--distribution")
+    expect(
+      parseCli(["--binary", "kilo", "--flow", "tui.lifecycle", "--replay", "recording.json"]),
+    ).toMatchObject({ flow: "tui.lifecycle", replay: "recording.json" })
     const profile = {
       root: "/tmp/profile",
       project: "/tmp/profile/project",

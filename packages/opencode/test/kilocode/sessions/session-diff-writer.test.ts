@@ -1,6 +1,23 @@
 import { expect, test } from "bun:test"
 import { createSessionIngestWriter } from "@/kilo-sessions/session-ingest-writer"
 
+test("normalizes configured session ingest origins before comparing", async () => {
+  const notices: string[] = []
+  const writer = createSessionIngestWriter({
+    credential: async () => ({ token: "fixture-uts", owner: "fixture-owner", isCurrent: () => true }),
+    notice: (message) => {
+      notices.push(message)
+    },
+  })
+  const client = await writer.client("development", "http://localhost:8821/", "fixture-owner")
+  expect(client?.url).toBe("http://localhost:8821")
+  expect(notices).toEqual([])
+  expect(await writer.client("development", "http://localhost:9999/", "fixture-owner")).toBeUndefined()
+  expect(notices).toHaveLength(1)
+  expect(await writer.client("development", "not a url", "fixture-owner")).toBeUndefined()
+  expect(notices).toHaveLength(1)
+})
+
 test("an upload lease cannot authorize other session operations or survive an account switch", async () => {
   let current = true
   const requests: string[] = []

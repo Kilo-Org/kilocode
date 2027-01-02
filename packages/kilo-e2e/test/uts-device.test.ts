@@ -123,6 +123,16 @@ describe("local UTS device sign-in adapter", () => {
     expect(forms[0]?.action).toBe("http://localhost:3200/device")
     expect(forms[0]?.fields.map((field) => field.name)).toEqual(["user_code", "organization", "go"])
     expect(forms[0]?.fields[1]?.value).toBe("personal")
+    expect(forms[0]?.fields[2]?.type).toBe("submit")
+    const typed = parseForms(
+      `<form method="post" action="/device"><button type="button" name="resend" value="1">Resend</button><button type="reset" name="clear" value="1">Clear</button><button type="submit" name="go" value="1">Go</button></form>`,
+      new URL("http://localhost:3200/device"),
+    )
+    expect(typed[0]?.fields.map((field) => [field.name, field.type])).toEqual([
+      ["resend", "button"],
+      ["clear", "reset"],
+      ["go", "submit"],
+    ])
   })
 
   test("completes device sign-in through email verification and approval", async () => {
@@ -232,6 +242,44 @@ describe("local UTS device sign-in adapter", () => {
       getCode: async () => EMAIL_CODE,
     })
     expect(received).toEqual([{ choice: "checked", confirmation: "yes" }])
+  })
+
+  test("does not submit named non-submit or secondary controls", async () => {
+    const received: Record<string, string>[] = []
+    const issuer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const url = new URL(request.url)
+        if (request.method === "GET" && url.pathname === "/device") {
+          return page(
+            `<form method="post" action="/device">
+            <button type="button" name="resend" value="1">Resend</button>
+            <button type="submit" name="cancel" value="1">Cancel</button>
+            <input name="user_code">
+            <button type="submit">Continue</button></form>`,
+          )
+        }
+        if (request.method === "POST" && url.pathname === "/device") {
+          received.push(Object.fromEntries(new URLSearchParams(await request.text()).entries()))
+          return page(
+            `<span id="device-user-code" data-user-code="${USER_CODE}" data-code-source="typed" data-approval-session="sess-1" data-device-code-id="dev-1" data-approval-binding="bind-1">${USER_CODE}</span>`,
+          )
+        }
+        if (request.method === "POST" && url.pathname === "/device/decision") {
+          return Response.json({ outcome: "approved" })
+        }
+        return new Response("not found", { status: 404 })
+      },
+    })
+    servers.push(issuer)
+    await completeLocalUtsDeviceSignIn({
+      issuer: issuer.url.origin,
+      userCode: USER_CODE,
+      email: "tui@example.test",
+      getCode: async () => EMAIL_CODE,
+    })
+    expect(received).toEqual([{ user_code: USER_CODE }])
   })
 
   test("rejects redirects and form actions that leave the issuer origin", async () => {

@@ -55,9 +55,9 @@ export function parseForms(html: string, page: URL): Form[] {
     const fields: Field[] = []
     for (const input of body.matchAll(/<input\b([^>]*?)\/?>/gi)) {
       const tag = input[1] ?? ""
-      const name = attribute(tag, "name")
-      if (!name) continue
+      const name = attribute(tag, "name") ?? ""
       const type = (attribute(tag, "type") ?? "text").toLowerCase()
+      if (!name && type !== "submit") continue
       fields.push({
         name,
         type,
@@ -91,9 +91,11 @@ export function parseForms(html: string, page: URL): Form[] {
     }
     for (const button of body.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)) {
       const tag = button[1] ?? ""
-      const name = attribute(tag, "name")
-      if (!name) continue
-      fields.push({ name, type: "submit", value: attribute(tag, "value") ?? "", checked: false })
+      const name = attribute(tag, "name") ?? ""
+      const raw = (attribute(tag, "type") ?? "submit").toLowerCase()
+      const type = raw === "button" || raw === "reset" ? raw : "submit"
+      if (!name && type !== "submit") continue
+      fields.push({ name, type, value: attribute(tag, "value") ?? "", checked: false })
     }
     forms.push({
       action,
@@ -184,6 +186,19 @@ function elementAttributes(html: string, id: string): Record<string, string> | u
   return attrs
 }
 
+function chooseSubmit(form: Form, preferred: string[] = []): string | undefined {
+  const submits = form.fields.filter((field) => field.type === "submit")
+  for (const name of preferred) {
+    const match = submits.find((field) => field.name === name)
+    if (match) return match.name
+  }
+  if (submits.length === 1) {
+    const only = submits[0]
+    if (only && only.name !== "") return only.name
+  }
+  return undefined
+}
+
 function selectForm(input: SignInFlow, forms: Form[]): Submission | undefined {
   const posts = forms.filter((form) => form.method === "POST")
   const withField = (...names: string[]) =>
@@ -193,12 +208,14 @@ function selectForm(input: SignInFlow, forms: Form[]): Submission | undefined {
   )
   if (device) {
     const linked = device.fields.find((field) => field.name === "linked_code")
+    const submit = chooseSubmit(device)
     return {
       form: device,
       fields: {
         user_code: input.userCode,
         ...(linked ? { linked_code: "" } : {}),
       },
+      ...(submit ? { submit } : {}),
     }
   }
   const consent = withField("decision", "confirmation")
@@ -210,16 +227,26 @@ function selectForm(input: SignInFlow, forms: Form[]): Submission | undefined {
         fields.organization = "personal"
       }
     }
-    const submits = consent.fields.filter((field) => field.type === "submit")
-    const submit =
-      submits.find((field) => field.name === "confirmation") ?? submits.find((field) => field.name === "decision")
-    return { form: consent, fields, includeAllCheckboxes: true, ...(submit ? { submit: submit.name } : {}) }
+    const submit = chooseSubmit(consent, ["confirmation", "decision"])
+    return { form: consent, fields, includeAllCheckboxes: true, ...(submit ? { submit } : {}) }
   }
   const code = withField("code")
-  if (code) return { form: code, fields: { code: () => input.getCode(input.email, input.signal) } }
+  if (code) {
+    const submit = chooseSubmit(code)
+    return {
+      form: code,
+      fields: { code: () => input.getCode(input.email, input.signal) },
+      ...(submit ? { submit } : {}),
+    }
+  }
   const signup = posts.find((form) => new URL(form.action).pathname.endsWith("/signin/create")) ?? withField("id")
   if (signup) {
-    return { form: signup, fields: { "cf-turnstile-response": "local-action:create-account" } }
+    const submit = chooseSubmit(signup)
+    return {
+      form: signup,
+      fields: { "cf-turnstile-response": "local-action:create-account" },
+      ...(submit ? { submit } : {}),
+    }
   }
   const email = withField("email")
   if (email) {
@@ -228,7 +255,8 @@ function selectForm(input: SignInFlow, forms: Form[]): Submission | undefined {
       "cf-turnstile-response": "local-action:email-sign-in",
     }
     if (email.fields.some((field) => field.name === "device_code")) fields.device_code = input.userCode
-    return { form: email, fields }
+    const submit = chooseSubmit(email)
+    return { form: email, fields, ...(submit ? { submit } : {}) }
   }
   return undefined
 }
@@ -244,11 +272,9 @@ async function formBody(
   const body = new URLSearchParams()
   const submits = input.form.fields.filter((field) => field.type === "submit")
   const submit =
-    submits.find((field) => field.name === input.submit) ??
-    submits.find((field) => input.fields?.[field.name] !== undefined) ??
-    submits.at(0)
+    input.submit === undefined ? undefined : submits.find((field) => field.name === input.submit && field.name !== "")
   for (const field of input.form.fields) {
-    if (field.type === "submit") continue
+    if (field.type === "submit" || field.type === "button" || field.type === "reset") continue
     if (field.type === "checkbox") {
       if (field.checked || input.includeAllCheckboxes === true) body.append(field.name, field.value)
       continue

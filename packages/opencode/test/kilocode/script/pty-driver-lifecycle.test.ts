@@ -300,6 +300,75 @@ describe("lifecycle command helpers", () => {
     }
   })
 
+  test("replay forwards lifecycle options to runSession after CLI validation", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-lifecycle-replay-forward-"))
+    const recording = join(root, "recording.json")
+    const connection = join(root, "connection.json")
+    try {
+      const digest = await sha256(process.execPath)
+      writeFileSync(
+        recording,
+        JSON.stringify({
+          schemaVersion: 1,
+          flow: "tui.lifecycle",
+          binary: { sha256: digest, target: { os: process.platform, arch: process.arch } },
+          initial: { cols: 100, rows: 40 },
+          events: [],
+          final: {
+            cols: 100,
+            rows: 40,
+            cursor: { x: 0, y: 0 },
+            text: "",
+            cells: [],
+            digest: "0".repeat(64),
+          },
+          exit: { code: null, signal: null },
+          cleanup: { profileRemoved: true },
+        }),
+      )
+      writeFileSync(
+        connection,
+        JSON.stringify({
+          version: 1,
+          instanceId: "iso-1",
+          origins: {
+            web: "http://localhost:39999",
+            aiGateway: "http://localhost:39998",
+            uts: "http://localhost:39997",
+            eventService: "http://localhost:39996",
+            sessionIngest: "http://localhost:39995",
+          },
+          deviations: ["loopback-endpoints-only"],
+        }),
+      )
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          DRIVER,
+          "--binary",
+          process.execPath,
+          "--flow",
+          "tui.lifecycle",
+          "--replay",
+          recording,
+          "--connection",
+          connection,
+          "--email",
+          "tui@example.test",
+          "--email-code-command",
+          "printf 448822",
+        ],
+        { stdout: "ignore", stderr: "pipe" },
+      )
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+      expect(code).toBe(1)
+      expect(stderr).toContain("Lifecycle daemon start failed")
+      expect(stderr).not.toContain("requires lifecycle options")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 20_000)
+
   test("runBinary timeout escalates to SIGKILL, closes inherited streams, and rejects", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-run-binary-timeout-"))
     try {

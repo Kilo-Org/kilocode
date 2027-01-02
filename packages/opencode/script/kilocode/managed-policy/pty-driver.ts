@@ -1532,7 +1532,7 @@ export function usage() {
     "  --distribution           Require a complete CLI distribution beside the binary",
     "  --cols <n> --rows <n>    Initial terminal size (default 100x40)",
     "  --out <file>             Write the recording or replay result JSON",
-    "  --evidence <file>        Write lifecycle evidence JSON (required for tui.lifecycle)",
+    "  --evidence <file>        Write lifecycle evidence JSON (required for tui.lifecycle runs)",
     '  --events <file|->        Write sanitized events as JSON lines ("-" for stdout)',
     "  --keep-profile           Keep the temporary isolated profile and print its path",
     "  --timeout-ms <n>         Overall session timeout (default 120000, max 600000)",
@@ -1676,7 +1676,7 @@ export function parseCli(argv: string[]): CliOptions {
   const lifecycleFlags = [options.connection, options.email, options.emailCodeCommand, options.evidence].some(
     (value) => value !== undefined,
   )
-  if (!options.help && options.flow === "tui.lifecycle") {
+  if (!options.help && !options.replay && options.flow === "tui.lifecycle") {
     if (!options.distribution) throw new UsageError("--flow tui.lifecycle requires --distribution")
     if (!options.connection) throw new UsageError("--flow tui.lifecycle requires --connection <file>")
     if (!options.email) throw new UsageError("--flow tui.lifecycle requires --email <address>")

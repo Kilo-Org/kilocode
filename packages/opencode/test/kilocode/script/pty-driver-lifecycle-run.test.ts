@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { runSession } from "../../../script/kilocode/managed-policy/pty-driver"
+import { replaySession, runSession } from "../../../script/kilocode/managed-policy/pty-driver"
 
 const USER_CODE = "ABCD-EFGH"
 const EMAIL_CODE = "448822"
@@ -268,17 +268,18 @@ describe("tui.lifecycle harness run", () => {
         },
         deviations: ["loopback-endpoints-only"],
       }
+      const lifecycle = {
+        connection,
+        email: "tui@example.test",
+        getCode: async () => EMAIL_CODE,
+      }
       const result = await runSession({
         binary: process.execPath,
         args: ["-e", tuiScript(uts.server.url.origin)],
         flow: "tui.lifecycle",
         cwd: project,
         timeoutMs: 60_000,
-        lifecycle: {
-          connection,
-          email: "tui@example.test",
-          getCode: async () => EMAIL_CODE,
-        },
+        lifecycle,
       })
       expect(result.recording.flow).toBe("tui.lifecycle")
       expect(result.recording.final.text).toContain("interrupted")
@@ -313,9 +314,22 @@ describe("tui.lifecycle harness run", () => {
       expect(evidence?.environment.fixtureKeysPresent).toEqual([])
       expect(evidence?.environment.keys).not.toContain("KILO_TEST_HOME")
       expect(uts.state.decision).toMatchObject({ user_code: USER_CODE, approve: true })
+      uts.state.approved = false
+      uts.state.decision = undefined
+      const replay = await replaySession(result.recording, {
+        binary: process.execPath,
+        args: ["-e", tuiScript(uts.server.url.origin)],
+        flow: "tui.lifecycle",
+        cwd: project,
+        timeoutMs: 60_000,
+        lifecycle,
+      })
+      expect(replay.matched).toBe(true)
+      expect(replay.flow).toBe("tui.lifecycle")
+      expect(uts.state.decision).toMatchObject({ user_code: USER_CODE, approve: true })
     } finally {
       uts.server.stop(true)
       rmSync(root, { recursive: true, force: true })
     }
-  }, 90_000)
+  }, 120_000)
 })
