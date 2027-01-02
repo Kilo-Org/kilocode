@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { SystemPrompt } from "../../src/session/system"
 import { environmentDetails } from "../../src/kilocode/editor-context"
+import { KilocodeSystemPrompt } from "../../src/kilocode/system-prompt"
 import { KiloSessionPrompt } from "../../src/kilocode/session/prompt"
 import { MessageV2 } from "../../src/session/message-v2"
 import { SessionID, MessageID, PartID } from "../../src/session/schema"
@@ -165,6 +166,22 @@ describe("Ask diagram guidance", () => {
       if (previous === undefined) delete process.env.KILO_CLIENT
       if (previous !== undefined) process.env.KILO_CLIENT = previous
     }
+  })
+})
+
+describe("KilocodeSystemPrompt.environment", () => {
+  test("does not embed the current date, so the cached prefix survives midnight", () => {
+    const result = KilocodeSystemPrompt.environment({
+      ctx: { project: { vcs: "git" } } as unknown as Parameters<typeof KilocodeSystemPrompt.environment>[0]["ctx"],
+      model: ProviderTest.model(),
+    })[0]
+
+    // The date belongs in the per-message <environment_details> block
+    // ("Message time"), not in the cacheable system prompt prefix.
+    expect(result).not.toContain("Today's date")
+    expect(result).not.toContain(new Date().toDateString())
+    expect(result).toContain("Platform:")
+    expect(result).toContain("Is directory a git repo: yes")
   })
 })
 
