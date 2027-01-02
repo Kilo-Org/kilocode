@@ -1056,7 +1056,8 @@
     "lint": "cd ../.. && oxlint packages/kilo-vscode/src packages/kilo-vscode/webview-ui packages/kilo-vscode/script packages/kilo-vscode/test",
     "knip": "knip --treat-config-hints-as-errors",
     "test": "bun test --timeout 30000",
-    "test:accessibility": "bun test ./test/browser/accessibility.ts"
+    "test:accessibility": "bun test ./test/browser/accessibility.ts",
+    "e2e:vscode": "bun script/managed-policy-e2e.ts"
   },
   "dependencies": {
     "@kilocode/caffeination": "workspace:*",
@@ -1091,6 +1092,7 @@
   "devDependencies": {
     "@babel/core": "7.29.7",
     "@babel/preset-typescript": "7.27.1",
+    "@kilocode/kilo-e2e": "workspace:*",
     "@tsconfig/bun": "catalog:",
     "@types/babel__core": "7.20.5",
     "@types/bun": "catalog:",

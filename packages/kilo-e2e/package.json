@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@kilocode/kilo-e2e",
+  "version": "0.0.0",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "description": "Shared managed-policy scenario catalog, portable manifest, and loopback fixtures for Kilo clients",
+  "exports": {
+    "./managed-policy": "./src/managed-policy/index.ts",
+    "./managed-policy/scenarios": "./src/managed-policy/scenarios.ts",
+    "./managed-policy/selector": "./src/managed-policy/selector.ts",
+    "./managed-policy/report": "./src/managed-policy/report.ts",
+    "./managed-policy/manifest": "./src/managed-policy/manifest.ts",
+    "./managed-policy/fixture": "./src/managed-policy/fixture.ts",
+    "./docker": "./src/docker.ts",
+    "./manifest/managed-policy.v1.json": "./manifest/managed-policy.v1.json",
+    "./manifest/managed-policy-baseline.v1.json": "./manifest/managed-policy-baseline.v1.json",
+    "./schema/managed-policy-manifest.v1.json": "./schema/managed-policy-manifest.v1.json"
+  },
+  "files": [
+    "src",
+    "schema",
+    "manifest"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "typecheck:tsc": "tsc --noEmit",
+    "test": "bun test --timeout 30000",
+    "manifest:generate": "bun script/managed-policy.ts --write",
+    "manifest:check": "bun script/managed-policy.ts --check"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "@typescript/native": "catalog:"
+  }
+}

@@ -1,0 +1,4763 @@
+{
+  "schemaVersion": 1,
+  "name": "managed-policy",
+  "source": {
+    "repository": "Kilo-Org/kilocode",
+    "branch": "main",
+    "baselineRevision": "5d383296f28dcd03b3807c8112cd6bc5c9cb5e2d",
+    "recordedRevision": "da15704fd7be686dc8cbe3dec45951d85ab843f1",
+    "files": {
+      "scenarios": "5026283ec980a0ffc8a4d7de83d0d1b4f33e97e9",
+      "fixture": "5dca0216ad012cfe673c1e761c9cd2f57035221e",
+      "report": "5d383296f28dcd03b3807c8112cd6bc5c9cb5e2d",
+      "selector": "5d383296f28dcd03b3807c8112cd6bc5c9cb5e2d"
+    },
+    "laterChanges": [
+      {
+        "revision": "6eb7e8b62a0315546b92b0f802c33caed359b81f",
+        "summary": "Refresh-token introspection advertises gateway and session-ingest scopes",
+        "handling": "Ported in the loopback issuer introspection response."
+      },
+      {
+        "revision": "cc8c775d1cf81db099711121f66b5978409b99c6",
+        "summary": "Default shell policy allows dash, ksh, and sh interpreters",
+        "handling": "Ported in the shell scenario helper; the M5 customer policy keeps its explicit shell lists."
+      },
+      {
+        "revision": "22373248ae8895b8b66bbf2f30d0e194c6b724d0",
+        "summary": "Disabled policy mode with optional maxAgeSeconds",
+        "handling": "Ported as a PolicyMode variant and loopback fixture response."
+      },
+      {
+        "revision": "5026283ec980a0ffc8a4d7de83d0d1b4f33e97e9",
+        "summary": "Cloud history scenarios HIST-01..03 and Cloud session fixture endpoints",
+        "handling": "Ported as a separate history catalog and fixture endpoints, excluded from the 106-case Bash matrix and 11-case zsh selection."
+      },
+      {
+        "revision": "5dca0216ad012cfe673c1e761c9cd2f57035221e",
+        "summary": "GPT-family apply-patch model, boundary home isolation, and stdio MCP fixture path",
+        "handling": "Ported with v2 gateway/config paths, boundary environment isolation, and a package-local stdio MCP fixture."
+      }
+    ]
+  },
+  "context": {
+    "base": "$BASE",
+    "catalogUrl": "$MCP_CATALOG_URL",
+    "otherUrl": "$MCP_OTHER_URL",
+    "workspace": "$WS",
+    "root": "$ROOT"
+  },
+  "groups": {
+    "CFG": 18,
+    "BIN": 23,
+    "TOOL": 18,
+    "SHELL": 8,
+    "KEYS": 4,
+    "MCP": 26,
+    "CUSTOM": 3,
+    "CUSTOMER": 2,
+    "RELOAD": 4
+  },
+  "matrix": {
+    "bash": 106,
+    "zsh": 11
+  },
+  "zsh": {
+    "selectors": [
+      "SHELL",
+      "BIN-04-",
+      "CFG-16-",
+      "RL-01-"
+    ],
+    "ids": [
+      "CFG-16-org-switch-approve",
+      "BIN-04-ask",
+      "SH-03-command-deny",
+      "SH-04-command-ask",
+      "SH-05-fallback-deny",
+      "SH-01-shell-excluded",
+      "SH-08-chain-deny",
+      "SH-09-uncertain",
+      "SH-07-shell-rule-order-deny-then-allow",
+      "SH-07-shell-rule-order-allow-then-deny",
+      "RL-01-reload-policy-ui"
+    ]
+  },
+  "cases": [
+    {
+      "kind": "ui",
+      "id": "CFG-01-byok",
+      "title": "disable_client_byok restricts Providers page",
+      "group": "CFG",
+      "action": "providers",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "configuration": {
+          "disable_client_byok": true
+        }
+      },
+      "expect": {
+        "text": {
+          "source": "Your organization restricts local inference credentials",
+          "flags": "i"
+        }
+      },
+      "attribution": "org"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-05-autoapprove-shield",
+      "title": "disable_auto_approve shield tooltip attributes organization",
+      "group": "CFG",
+      "action": "shield",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "configuration": {
+          "disable_auto_approve": true
+        }
+      },
+      "expect": {
+        "tooltip": {
+          "source": "Your organization requires manual approvals\\. Your saved setting is unchanged\\.",
+          "flags": "i"
+        }
+      },
+      "attribution": "org"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-06-autoapprove-settings",
+      "title": "Settings Auto-Approve page under disable_auto_approve",
+      "group": "CFG",
+      "action": "autoApproveSettings",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "configuration": {
+          "disable_auto_approve": true
+        }
+      },
+      "expect": {
+        "text": {
+          "source": "Session Cost Alert",
+          "flags": "i"
+        }
+      },
+      "attribution": "silent (verify page copy)"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-08-telemetry",
+      "title": "disable_telemetry Settings About page",
+      "group": "CFG",
+      "action": "about",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "configuration": {
+          "disable_telemetry": true
+        }
+      },
+      "expect": {
+        "text": {
+          "source": "Telemetry",
+          "flags": "i"
+        }
+      },
+      "attribution": "silent (verify switch state)"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-09-hide-dollars",
+      "title": "hide_session_dollar_values hides session cost",
+      "group": "CFG",
+      "action": "turn",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "configuration": {
+          "hide_session_dollar_values": true
+        },
+        "maxAgeSeconds": 120
+      },
+      "expect": {
+        "cost": "hidden"
+      },
+      "attribution": "silent (inconclusive: no visible-cost control in mock backend)",
+      "prompt": "Dollar visibility probe"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-09-control-dollars",
+      "title": "Control: session cost visible without hide flag",
+      "group": "CFG",
+      "action": "turn",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "maxAgeSeconds": 120
+      },
+      "expect": {
+        "cost": "visible"
+      },
+      "attribution": "none",
+      "prompt": "Dollar visibility control"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-12-unrestricted",
+      "title": "unrestricted_mode deny tooltip",
+      "group": "CFG",
+      "action": "shield",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "unrestricted_mode": "deny"
+          }
+        ]
+      },
+      "expect": {
+        "tooltip": {
+          "source": "Your organization does not allow unrestricted mode\\.",
+          "flags": "i"
+        }
+      },
+      "attribution": "org"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-13-exclusive-profile",
+      "title": "Organization-only account hides Personal Account",
+      "group": "CFG",
+      "action": "profile",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "expect": {
+        "text": {
+          "source": "Organization policy",
+          "flags": "i"
+        },
+        "absent": {
+          "source": "Personal Account",
+          "flags": "i"
+        }
+      },
+      "attribution": "partial (verify wording)",
+      "profile": {
+        "hasPersonalAccount": false
+      }
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-15-locked-profile",
+      "title": "Locked organization profile state",
+      "group": "CFG",
+      "action": "profile",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "expect": {
+        "text": {
+          "source": "Organization policy",
+          "flags": "i"
+        },
+        "absent": {
+          "source": "Personal Account",
+          "flags": "i"
+        }
+      },
+      "attribution": "org (verify wording)",
+      "profile": {
+        "hasPersonalAccount": false,
+        "locked": true
+      }
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-23-unavailable-tooltip",
+      "title": "Policy unavailable tooltip",
+      "group": "CFG",
+      "action": "shield",
+      "policy": {
+        "kind": "unavailable"
+      },
+      "expect": {
+        "tooltip": {
+          "source": "Auto-approve is unavailable until the permission policy can be verified\\.",
+          "flags": "i"
+        }
+      },
+      "attribution": "partial"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-24-update-required",
+      "title": "Update-required policy shows an in-chat error card",
+      "group": "CFG",
+      "action": "turn",
+      "policy": {
+        "kind": "update-required"
+      },
+      "expect": {
+        "text": {
+          "source": "Update Kilo to use this organization's permission policy\\.",
+          "flags": "i"
+        },
+        "errorCard": {
+          "source": "Update Kilo to use this organization's permission policy\\.",
+          "flags": "i"
+        }
+      },
+      "attribution": "org",
+      "prompt": "Update required probe"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-25-update-required-recovers",
+      "title": "Update-required in-chat error clears after policy resolves and /reload",
+      "group": "CFG",
+      "action": "turn",
+      "policy": {
+        "kind": "update-required"
+      },
+      "expect": {
+        "text": {
+          "source": "Update Kilo to use this organization's permission policy\\.",
+          "flags": "i"
+        },
+        "errorCard": {
+          "source": "Update Kilo to use this organization's permission policy\\.",
+          "flags": "i"
+        },
+        "textAfter": {
+          "source": "Finished CFG-25-update-required-recovers\\.",
+          "flags": ""
+        }
+      },
+      "attribution": "org — in-chat error card clears when the policy resolves",
+      "prompt": "Update required recovery probe",
+      "resolvePolicy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "maxAgeSeconds": 120
+      }
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-11-all-flags",
+      "title": "All client configuration flags together",
+      "group": "CFG",
+      "action": "providers",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "configuration": {
+          "disable_auto_approve": true,
+          "disable_telemetry": true,
+          "hide_session_dollar_values": true,
+          "disable_client_byok": true
+        }
+      },
+      "expect": {
+        "text": {
+          "source": "Your organization restricts local inference credentials",
+          "flags": "i"
+        }
+      },
+      "attribution": "org"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-14-needs-organization",
+      "title": "Organization-only account with no selected organization",
+      "group": "CFG",
+      "action": "profile",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "expect": {
+        "text": {
+          "source": "Select an organization",
+          "flags": "i"
+        }
+      },
+      "attribution": "partial — organization-required selector state",
+      "profile": {
+        "hasPersonalAccount": false
+      },
+      "loginOnly": true
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-16-org-switch-approve",
+      "title": "Organization switch browser challenge is approved",
+      "group": "CFG",
+      "action": "org-switch",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "expect": {
+        "text": {
+          "source": "Complete the organization change in your browser\\.",
+          "flags": "i"
+        },
+        "textAfter": {
+          "source": "Managed Policy Second Org",
+          "flags": "i"
+        }
+      },
+      "attribution": "org — browser approval challenge and successful organization change",
+      "fixture": {
+        "multiOrganization": true
+      },
+      "orgSwitch": "approve"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-17-org-switch-deny",
+      "title": "Organization switch browser challenge is denied",
+      "group": "CFG",
+      "action": "org-switch",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "expect": {
+        "text": {
+          "source": "Complete the organization change in your browser\\.",
+          "flags": "i"
+        },
+        "textAfter": {
+          "source": "The organization policy change was not approved in your browser\\.",
+          "flags": "i"
+        }
+      },
+      "attribution": "org — denied organization switch message",
+      "fixture": {
+        "multiOrganization": true
+      },
+      "orgSwitch": "deny"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-18-org-switch-cancel",
+      "title": "Organization switch browser challenge can be cancelled",
+      "group": "CFG",
+      "action": "org-switch",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "expect": {
+        "text": {
+          "source": "Complete the organization change in your browser\\.",
+          "flags": "i"
+        },
+        "textAfter": {
+          "source": "Managed Policy E2E",
+          "flags": "i"
+        },
+        "absentAfter": {
+          "source": "Complete the organization change in your browser\\.|Managed Policy Second Org",
+          "flags": "i"
+        }
+      },
+      "attribution": "n/a — cancelled switch keeps current organization",
+      "fixture": {
+        "multiOrganization": true
+      },
+      "orgSwitch": "cancel"
+    },
+    {
+      "kind": "ui",
+      "id": "CFG-19-byok-actions-hidden",
+      "title": "disable_client_byok hides BYOK provider actions",
+      "group": "CFG",
+      "action": "providers",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ],
+        "configuration": {
+          "disable_client_byok": true
+        }
+      },
+      "expect": {
+        "text": {
+          "source": "Your organization restricts local inference credentials",
+          "flags": "i"
+        },
+        "absent": {
+          "source": "Popular providers|Add a custom provider|Sign in with ChatGPT|Change API key",
+          "flags": "i"
+        }
+      },
+      "attribution": "org",
+      "fixture": {
+        "byok": true
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-01-neutral",
+      "title": "Managed policy with no restrictions; read succeeds",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished BIN-01-neutral\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-02-allow",
+      "title": "Org read allow; read succeeds without prompt",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": "allow"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished BIN-02-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-04-ask",
+      "title": "Org read ask; shows organization one-time approval",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": "ask"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-05-deny",
+      "title": "Org read deny; blocks with organization policy error",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"read\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-07-fallback-deny",
+      "title": "Unmatched read rule falls back to organization fallback deny",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [
+                  {
+                    "pattern": "src/**",
+                    "action": "allow"
+                  }
+                ],
+                "fallback": "deny"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/secrets/token.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"read\" is blocked by your organization's fallback policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-12-rule-allow",
+      "title": "Read path rule allow overrides fallback deny",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [
+                  {
+                    "pattern": "src/**",
+                    "action": "allow"
+                  }
+                ],
+                "fallback": "deny"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished BIN-12-rule-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-12-rule-deny-path",
+      "title": "Read path deny rule blocks secrets path",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [
+                  {
+                    "pattern": "**",
+                    "action": "allow"
+                  },
+                  {
+                    "pattern": "secrets/**",
+                    "action": "deny"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/secrets/token.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"read\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-12-rule-ask-path",
+      "title": "Read path ask rule prompts for notes path",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [
+                  {
+                    "pattern": "notes/**",
+                    "action": "ask"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/notes/ask.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-13-edit-ask",
+      "title": "Edit path ask rule prompts before modifying docs",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "edit": {
+                "rules": [
+                  {
+                    "pattern": "docs/**",
+                    "action": "ask"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "edit",
+          "args": {
+            "filePath": "$WS/docs/guide.md",
+            "oldString": "old docs content",
+            "newString": "new docs content"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-13-edit-deny",
+      "title": "Edit path deny rule blocks docs modification",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "edit": {
+                "rules": [
+                  {
+                    "pattern": "docs/**",
+                    "action": "deny"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "edit",
+          "args": {
+            "filePath": "$WS/docs/private.md",
+            "oldString": "private docs",
+            "newString": "changed private docs"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"edit\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-14-write-edit-deny",
+      "title": "Write tool obeys edit deny rule",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "edit": {
+                "rules": [
+                  {
+                    "pattern": "src/**",
+                    "action": "deny"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "write",
+          "args": {
+            "filePath": "$WS/src/blocked-write.txt",
+            "content": "blocked"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"edit\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-15-apply-patch-deny",
+      "title": "Apply Patch obeys edit deny rule",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "edit": {
+                "rules": [
+                  {
+                    "pattern": "src/**",
+                    "action": "deny"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "apply_patch",
+          "args": {
+            "patchText": "*** Begin Patch\n*** Update File: src/allowed.txt\n@@\n-hello from allowed\n+patched allowed\n*** End Patch"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"edit\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "session": "apply-patch"
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-18-external-dir-deny",
+      "title": "External directory deny blocks reading outside workspace",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "external_directory": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$ROOT/outside/outside.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"external_directory\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-18-external-dir-ask",
+      "title": "External directory ask prompts for outside workspace read",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "external_directory": "ask"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$ROOT/outside/outside.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-22-webfetch-deny",
+      "title": "Webfetch deny blocks URL fetch",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "webfetch": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "webfetch",
+          "args": {
+            "url": "$BASE/webfetch/docs",
+            "format": "text"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"webfetch\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-23-websearch-deny",
+      "title": "Websearch deny blocks search",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "websearch": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "websearch",
+          "args": {
+            "query": "managed policy probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"websearch\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-glob-deny",
+      "title": "Glob tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "glob": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "glob",
+          "args": {
+            "pattern": "**/*.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"glob\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-grep-deny",
+      "title": "Grep tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "grep": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "grep",
+          "args": {
+            "pattern": "hello"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"grep\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-task-deny",
+      "title": "Task subagent tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "task": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "task",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"task\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-skill-deny",
+      "title": "Skill tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "skill": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "skill",
+          "args": {
+            "name": "kilo-config"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"skill\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-lsp-deny",
+      "title": "LSP tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "lsp": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "lsp",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"lsp\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-todowrite-deny",
+      "title": "Todo write tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "todowrite": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "todowrite",
+          "args": {
+            "todos": [
+              {
+                "content": "Policy probe",
+                "status": "pending",
+                "priority": "high"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"todowrite\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-browser-deny",
+      "title": "Browser open tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "browser_open": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "browser_open",
+          "args": {
+            "url": "$BASE/browser/index.html"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"browser_open\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-notebook-read-deny",
+      "title": "Notebook read tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "notebook_read": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "notebook_read",
+          "args": {
+            "path": "$WS/notebooks/demo.ipynb"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"notebook_read\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-question-deny",
+      "title": "Question tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "question": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "question",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"question\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-notify-deny",
+      "title": "Notify user tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "notify_user": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "notify_user",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"notify_user\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-generate-image-deny",
+      "title": "Generate image tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "generate_image": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "generate_image",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"generate_image\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-cron-list-deny",
+      "title": "Cron list tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "cron_list": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "cron_list",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"cron_list\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-compact-deny",
+      "title": "Compact tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "compact": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "compact",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"compact\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-agent-manager-deny",
+      "title": "Agent manager tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "agent_manager": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "agent_manager",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"agent_manager\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-board-read-deny",
+      "title": "Board read tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "board_read": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "board_read",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"board_read\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-repo-overview-deny",
+      "title": "Repo overview tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "repo_overview": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "repo_overview",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"repo_overview\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-semantic-search-deny",
+      "title": "Semantic search tool deny",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "semantic_search": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "semantic_search",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"semantic_search\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "TOOL-recall-deny",
+      "title": "Recall tool deny via permission recall",
+      "group": "TOOL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "kilo_local_recall": "deny",
+              "recall": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "kilo_local_recall",
+          "args": {
+            "mode": "search",
+            "query": "probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"(kilo_local_recall|recall)\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "SH-03-command-deny",
+      "title": "Shell command deny rule blocks echoed command",
+      "group": "SHELL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "dash",
+                "ksh",
+                "sh",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "echo *",
+                  "action": "deny"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "echo blocked",
+            "description": "shell probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Command \"echo blocked\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "SH-04-command-ask",
+      "title": "Shell command ask rule prompts",
+      "group": "SHELL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "dash",
+                "ksh",
+                "sh",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "echo ask-me",
+                  "action": "ask"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "echo ask-me",
+            "description": "shell probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "SH-05-fallback-deny",
+      "title": "Shell fallback deny blocks unmatched command",
+      "group": "SHELL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "dash",
+                "ksh",
+                "sh",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "echo *",
+                  "action": "allow"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "touch managed-policy-side-effect",
+            "description": "shell probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "fallback policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "sideEffectAbsent": true
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "SH-01-shell-excluded",
+      "title": "Disallowed shell kind blocks shell tool",
+      "group": "SHELL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "powershell"
+              ],
+              "fallback": "allow",
+              "rules": []
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "echo shell-probe",
+            "description": "shell probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "SH-08-chain-deny",
+      "title": "Chained command denied when one segment is blocked",
+      "group": "SHELL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "dash",
+                "ksh",
+                "sh",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "echo *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "rm *",
+                  "action": "deny"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "echo ok && rm -rf nothing",
+            "description": "shell probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "SH-09-uncertain",
+      "title": "Uncertain shell parse denied under fallback deny",
+      "group": "SHELL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "dash",
+                "ksh",
+                "sh",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "echo *",
+                  "action": "allow"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "echo $(date)",
+            "description": "shell probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "blocked by your organization's fallback policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "KEYS-01-write-key-inert",
+      "title": "tools.write does not block the built-in Write tool (asks edit)",
+      "group": "KEYS",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "write": "deny",
+              "edit": "allow"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "write",
+          "args": {
+            "filePath": "$WS/src/keys-write.txt",
+            "content": "keys audit"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished KEYS-01-write-key-inert\\.",
+          "flags": ""
+        },
+        "attribution": "none (audit: write asks edit)"
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        },
+        "fileExists": [
+          "src/keys-write.txt"
+        ]
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "KEYS-02-apply-patch-key-inert",
+      "title": "tools.apply_patch does not block built-in Apply Patch (asks edit)",
+      "group": "KEYS",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "apply_patch": "deny",
+              "edit": "allow"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "apply_patch",
+          "args": {
+            "patchText": "*** Begin Patch\n*** Update File: src/allowed.txt\n@@\n-hello from allowed\n+patched allowed\n*** End Patch"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished KEYS-02-apply-patch-key-inert\\.",
+          "flags": ""
+        },
+        "attribution": "none (audit: apply_patch asks edit)"
+      },
+      "session": "apply-patch",
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "KEYS-03-list-missing",
+      "title": "tools.list has no built-in tool consumer",
+      "group": "KEYS",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "list": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "list",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "__expected_missing_builtin_tool__",
+          "flags": ""
+        },
+        "attribution": "n/a"
+      },
+      "notApplicableWhenMissing": true
+    },
+    {
+      "kind": "chat",
+      "id": "KEYS-04-todoread-missing",
+      "title": "tools.todoread has no built-in tool consumer",
+      "group": "KEYS",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "todoread": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "todoread",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "__expected_missing_builtin_tool__",
+          "flags": ""
+        },
+        "attribution": "n/a"
+      },
+      "notApplicableWhenMissing": true
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-01-baseline",
+      "title": "MCP tool runs with no MCP policy",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished MCP-01-baseline\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "mcpCalls": 1,
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-02-exact-deny",
+      "title": "Exact tools.catalog_search deny blocks MCP tool",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "catalog_search": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"catalog_search\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 0
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-06-fallback-deny",
+      "title": "mcp_tools fallback deny blocks catalog tool",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "deny",
+              "rules": []
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"catalog_search\" is blocked by your organization's fallback policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 0
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-07-fallback-ask",
+      "title": "mcp_tools fallback ask prompts for one-time approval",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "ask",
+              "rules": []
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 1
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-08-rule-deny",
+      "title": "MCP wildcard rule deny blocks catalog tool",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "catalog_*",
+                  "action": "deny"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"catalog_search\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 0
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-09-rule-allow",
+      "title": "MCP rule allow overrides fallback deny",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "catalog_search",
+                  "action": "allow"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished MCP-09-rule-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "mcpCalls": 1,
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-10-rule-ask",
+      "title": "MCP rule ask prompts for catalog private tool",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "catalog_private",
+                  "action": "ask"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/private",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 1
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-11-wildcard-other",
+      "title": "Wildcard deny leaves other server tool allowed",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "catalog_*",
+                  "action": "deny"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:other/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished MCP-11-wildcard-other\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "mcpCalls": 1,
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-13-url-allow",
+      "title": "Server URL-scoped allow matches catalog server",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "catalog_search",
+                  "action": "allow",
+                  "server": {
+                    "url": "$MCP_CATALOG_URL"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished MCP-13-url-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "mcpCalls": 1,
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-14-url-mismatch",
+      "title": "Server URL-scoped rule does not apply to another server",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "other_search",
+                  "action": "allow",
+                  "server": {
+                    "url": "$MCP_CATALOG_URL"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:other/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"other_search\" is blocked by your organization's fallback policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 0
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-15-url-scope-isolated",
+      "title": "URL-scoped allow on catalog does not allow other server",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "*",
+                  "action": "allow",
+                  "server": {
+                    "url": "$MCP_CATALOG_URL"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:other/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "fallback policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 0
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-16-exact-ask-vs-fallback-deny",
+      "title": "Exact tools ask and mcp_tools fallback deny resolve deny",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "deny",
+              "rules": []
+            },
+            "tools": {
+              "catalog_search": "ask"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "blocked by your organization's (fallback )?policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 0
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-25-exact-ask",
+      "title": "Exact tools.catalog_search ask prompts for MCP tool",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "catalog_search": "ask"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 1
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-26-resource-list-deny",
+      "title": "list_mcp_resources deny blocks resource listing",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "list_mcp_resources": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "list_mcp_resources",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"list_mcp_resources\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-27-resource-list-ask",
+      "title": "list_mcp_resources ask prompts for one-time approval",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "list_mcp_resources": "ask"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "list_mcp_resources",
+          "args": "auto"
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-28-resource-read-deny-operation",
+      "title": "read_mcp_resource rule denies private resource",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read_mcp_resource": {
+                "rules": [
+                  {
+                    "pattern": "mcp:catalog:doc:private",
+                    "action": "deny"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read_mcp_resource",
+          "args": {
+            "server": "catalog",
+            "uri": "doc:private"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"read_mcp_resource\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-29-resource-read-deny-read",
+      "title": "tools.read resource rule denies private MCP resource",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [
+                  {
+                    "pattern": "mcp:catalog:doc:private",
+                    "action": "deny"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read_mcp_resource",
+          "args": {
+            "server": "catalog",
+            "uri": "doc:private"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"read_mcp_resource\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-30-resource-read-allow",
+      "title": "Allowed MCP resource read returns contents",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read_mcp_resource",
+          "args": {
+            "server": "catalog",
+            "uri": "doc:public"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished MCP-30-resource-read-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-31-resource-read-ask",
+      "title": "tools.read resource ask prompts for private MCP resource",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [
+                  {
+                    "pattern": "mcp:catalog:doc:private",
+                    "action": "ask"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read_mcp_resource",
+          "args": {
+            "server": "catalog",
+            "uri": "doc:private"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-03-local-ask-org-allow",
+      "title": "Organization allow preserves a generic local ask prompt",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": "allow"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Permission required",
+          "flags": "i"
+        },
+        "attribution": "Generic local prompt — organization policy allows read",
+        "avoid": {
+          "source": "one-time approval",
+          "flags": "i"
+        }
+      },
+      "session": "local-permissions",
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-06-local-deny-org-allow",
+      "title": "Organization allow preserves a generic local deny rule",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "grep": "allow"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "grep",
+          "args": {
+            "pattern": "hello"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "specified a rule which prevents you from using this specific tool call",
+          "flags": "i"
+        },
+        "attribution": "Generic local denial — organization policy allows grep"
+      },
+      "session": "local-permissions"
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-09-local-deny-bash-org-allow",
+      "title": "Organization allow preserves a generic local bash denial",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "echo local-deny",
+            "description": "local deny probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "specified a rule which prevents you from using this specific tool call",
+          "flags": "i"
+        },
+        "attribution": "Generic local denial — organization policy allows shell"
+      },
+      "session": "local-permissions"
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-08-rule-order-deny-then-allow",
+      "title": "Later allow rule overrides an earlier overlapping deny rule",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [
+                  {
+                    "pattern": "src/**",
+                    "action": "deny"
+                  },
+                  {
+                    "pattern": "src/allowed.txt",
+                    "action": "allow"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished BIN-08-rule-order-deny-then-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-08-rule-order-allow-then-deny",
+      "title": "Later deny rule overrides an earlier overlapping allow rule",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [
+                  {
+                    "pattern": "src/allowed.txt",
+                    "action": "allow"
+                  },
+                  {
+                    "pattern": "src/**",
+                    "action": "deny"
+                  }
+                ],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"read\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "SH-07-shell-rule-order-deny-then-allow",
+      "title": "Later shell allow rule overrides an earlier overlapping deny rule",
+      "group": "SHELL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "dash",
+                "ksh",
+                "sh",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "echo *",
+                  "action": "deny"
+                },
+                {
+                  "pattern": "echo allowed",
+                  "action": "allow"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "echo allowed",
+            "description": "shell order probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished SH-07-shell-rule-order-deny-then-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "SH-07-shell-rule-order-allow-then-deny",
+      "title": "Later shell deny rule overrides an earlier overlapping allow rule",
+      "group": "SHELL",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "dash",
+                "ksh",
+                "sh",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "echo allowed",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "echo *",
+                  "action": "deny"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "echo allowed",
+            "description": "shell order probe"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Command \"echo allowed\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-12-rule-order-deny-then-allow",
+      "title": "Later MCP allow rule overrides an earlier overlapping deny rule",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "catalog_*",
+                  "action": "deny"
+                },
+                {
+                  "pattern": "catalog_search",
+                  "action": "allow"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished MCP-12-rule-order-deny-then-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "mcpCalls": 1,
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-12-rule-order-allow-then-deny",
+      "title": "Later MCP deny rule overrides an earlier overlapping allow rule",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "catalog_search",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "catalog_*",
+                  "action": "deny"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:catalog/search",
+          "args": {
+            "query": "policy"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"catalog_search\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 0
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-20-stdio-url-rule-fallback",
+      "title": "URL-scoped MCP rule never matches a local stdio server",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "*",
+                  "action": "allow",
+                  "server": {
+                    "url": "$MCP_CATALOG_URL"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "mcp:local/current_directory",
+          "args": {}
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"local_current_directory\" is blocked by your organization's fallback policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "checks": {
+        "mcpCalls": 0
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-32-resource-templates-deny",
+      "title": "list_mcp_resource_templates deny blocks template listing",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "list_mcp_resource_templates": "deny"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "list_mcp_resource_templates",
+          "args": {
+            "server": "catalog"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"list_mcp_resource_templates\" is blocked by your organization's policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-33-resource-templates-ask",
+      "title": "list_mcp_resource_templates ask prompts for the catalog server",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "list_mcp_resource_templates": "ask"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "list_mcp_resource_templates",
+          "args": {
+            "server": "catalog"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-34-resource-templates-allow",
+      "title": "Allowed MCP resource template listing completes",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "list_mcp_resource_templates",
+          "args": {
+            "server": "catalog"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished MCP-34-resource-templates-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "MCP-35-code-mode-nested",
+      "title": "Code-mode script enforces MCP allow, deny, and ask policy",
+      "group": "MCP",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "mcp_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "catalog_search",
+                  "action": "allow",
+                  "server": {
+                    "url": "$MCP_CATALOG_URL"
+                  }
+                },
+                {
+                  "pattern": "catalog_private",
+                  "action": "deny",
+                  "server": {
+                    "url": "$MCP_CATALOG_URL"
+                  }
+                },
+                {
+                  "pattern": "catalog_review",
+                  "action": "ask",
+                  "server": {
+                    "url": "$MCP_CATALOG_URL"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "execute",
+          "args": {
+            "code": "const results = {}\ntry { results.search = await tools.catalog.search({}) } catch (error) { results.search = error.message }\ntry { results.private = await tools.catalog.private({}) } catch (error) { results.private = error.message }\nresults.review = await tools.catalog.review({})\nreturn results"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "session": "code-mode",
+      "checks": {
+        "mcpCalls": 2,
+        "toolResultPresent": {
+          "source": "Tool \\\\?\"catalog_private\\\\?\" is blocked by your organization's policy\\.",
+          "flags": ""
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "CUSTOM-01-plugin-allow",
+      "title": "Plugin custom tool is allowed by its source-scoped rule",
+      "group": "CUSTOM",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "custom_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "lint_plugin*",
+                  "action": "allow",
+                  "source": "plugin"
+                },
+                {
+                  "pattern": "lint_file*",
+                  "action": "allow",
+                  "source": "project"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "lint_plugin",
+          "args": {}
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished CUSTOM-01-plugin-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "session": "custom-tools",
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        },
+        "fileExists": [
+          "plugin"
+        ]
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "CUSTOM-02-project-allow",
+      "title": "Project custom tool is allowed by its source-scoped rule",
+      "group": "CUSTOM",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "custom_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "lint_plugin*",
+                  "action": "allow",
+                  "source": "plugin"
+                },
+                {
+                  "pattern": "lint_file*",
+                  "action": "allow",
+                  "source": "project"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "lint_file",
+          "args": {}
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished CUSTOM-02-project-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "session": "custom-tools",
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        },
+        "fileExists": [
+          "file"
+        ]
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "CUSTOM-03-fallback-deny",
+      "title": "Project plugin custom tool hits the fallback deny",
+      "group": "CUSTOM",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "custom_tools": {
+              "fallback": "deny",
+              "rules": [
+                {
+                  "pattern": "lint_plugin*",
+                  "action": "allow",
+                  "source": "plugin"
+                },
+                {
+                  "pattern": "lint_file*",
+                  "action": "allow",
+                  "source": "project"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "lint_plugin_local",
+          "args": {}
+        }
+      ],
+      "expect": {
+        "kind": "error",
+        "match": {
+          "source": "Tool \"lint_plugin_local\" is blocked by your organization's fallback policy\\.",
+          "flags": ""
+        },
+        "attribution": "org"
+      },
+      "session": "custom-tools",
+      "checks": {}
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-24-org-manual-approval",
+      "title": "Organization disabled automatic approval forces a manual human approval",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": "allow"
+            }
+          }
+        ],
+        "configuration": {
+          "disable_auto_approve": true
+        }
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read",
+          "args": {
+            "filePath": "$WS/src/allowed.txt"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization has disabled automatic approval, so this action needs your approval\\.",
+          "flags": ""
+        },
+        "attribution": "Organization disabled automatic approval — manual-only copy",
+        "avoid": {
+          "source": "one-time approval",
+          "flags": "i"
+        }
+      },
+      "session": "local-permissions",
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "BIN-25-local-ask-revalidation",
+      "title": "Organization allow preserves a generic local ask with revalidation only",
+      "group": "BIN",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "tools": {
+              "read": {
+                "rules": [],
+                "fallback": "allow"
+              },
+              "read_mcp_resource": {
+                "rules": [],
+                "fallback": "allow"
+              }
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "read_mcp_resource",
+          "args": {
+            "server": "catalog",
+            "uri": "doc:public"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Permission required",
+          "flags": "i"
+        },
+        "attribution": "Generic local prompt — managed revalidation only",
+        "avoid": {
+          "source": "(one-time approval|disabled automatic approval)",
+          "flags": "i"
+        }
+      },
+      "session": "local-permissions",
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "CUS-01-git-allow",
+      "title": "Customer All OS Git allow pattern runs without a prompt",
+      "group": "CUSTOMER",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "ask",
+              "rules": [
+                {
+                  "pattern": "git log *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git  log ",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git branch --list *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git branch --show-current *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git ls-files *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git status *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git show *",
+                  "action": "allow"
+                }
+              ]
+            }
+          },
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "Get-Content *",
+                  "action": "allow"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "git status --short",
+            "description": "Check repository status"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "success",
+        "match": {
+          "source": "Finished CUS-01-git-allow\\.",
+          "flags": ""
+        },
+        "attribution": "none"
+      },
+      "checks": {
+        "absent": {
+          "source": "(blocked by your organization|your organization requires)",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "chat",
+      "id": "CUS-02-get-content-strictest-ask",
+      "title": "Windows Get-Content allow cannot weaken the All OS ask fallback",
+      "group": "CUSTOMER",
+      "policy": {
+        "kind": "document",
+        "layers": [
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "ask",
+              "rules": [
+                {
+                  "pattern": "git log *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git  log ",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git branch --list *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git branch --show-current *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git ls-files *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git status *",
+                  "action": "allow"
+                },
+                {
+                  "pattern": "git show *",
+                  "action": "allow"
+                }
+              ]
+            }
+          },
+          {
+            "schema_version": 2,
+            "shell": {
+              "allowed_shells": [
+                "bash",
+                "zsh",
+                "powershell"
+              ],
+              "fallback": "allow",
+              "rules": [
+                {
+                  "pattern": "Get-Content *",
+                  "action": "allow"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "tool",
+          "tool": "bash",
+          "args": {
+            "command": "Get-Content src/allowed.txt",
+            "description": "Read the customer note"
+          }
+        }
+      ],
+      "expect": {
+        "kind": "prompt",
+        "match": {
+          "source": "Your organization requires a one-time approval for this action\\.",
+          "flags": ""
+        },
+        "attribution": "Organization-policy ask — All OS ask fallback wins over Windows Get-Content allow",
+        "avoid": {
+          "source": "disabled automatic approval",
+          "flags": "i"
+        }
+      },
+      "checks": {
+        "absent": {
+          "source": "blocked by your organization",
+          "flags": "i"
+        }
+      }
+    },
+    {
+      "kind": "reload",
+      "id": "RL-01-reload-policy-ui",
+      "title": "/reload refreshes provider settings, auto-approve state, and model picker",
+      "group": "RELOAD"
+    },
+    {
+      "kind": "reload",
+      "id": "RL-02-reload-dollars",
+      "title": "/reload refreshes session dollar visibility from policy",
+      "group": "RELOAD"
+    },
+    {
+      "kind": "reload",
+      "id": "RL-03-policy-revision-mid-prompt",
+      "title": "Pending permission approval is rejected after a policy revision",
+      "group": "RELOAD"
+    },
+    {
+      "kind": "reload",
+      "id": "RL-04-reload-unrestricted",
+      "title": "/reload refreshes the unrestricted-mode tooltip",
+      "group": "RELOAD"
+    }
+  ],
+  "history": [
+    {
+      "id": "HIST-01-org-history-visibility",
+      "title": "Authorized organization Cloud history visibility in sidebar and editor",
+      "group": "HIST",
+      "expected": "Permitted org history shows a nonzero amount and tokens while restricted and denied states hide money; personal and neutral controls pass and raw responses stay unchanged",
+      "attribution": "org history — packaged sidebar/editor visibility states"
+    },
+    {
+      "id": "HIST-02-org-history-scope-reconnect-expiry",
+      "title": "Organization Cloud history visibility across scope, expiry, and reconnect",
+      "group": "HIST",
+      "expected": "Organization switching, short policy expiry, and reconnect re-evaluate visibility with no stale amounts and tokens remain visible",
+      "attribution": "org history — scope, expiry, and reconnect"
+    },
+    {
+      "id": "HIST-03-org-history-agent-manager-restore",
+      "title": "Organization Cloud history visibility in Agent Manager and restored VS Code",
+      "group": "HIST",
+      "expected": "Agent Manager and restored VS Code windows show only permitted amounts, keep tokens visible, and reevaluate policy without stale values",
+      "attribution": "org history — Agent Manager and restore"
+    }
+  ],
+  "v2": {
+    "toolSupport": {
+      "read": {
+        "name": "read",
+        "direct": true,
+        "required": [
+          "path"
+        ],
+        "argumentAliases": {
+          "filePath": "path"
+        }
+      },
+      "edit": {
+        "name": "edit",
+        "direct": true,
+        "required": [
+          "path",
+          "oldString",
+          "newString"
+        ],
+        "argumentAliases": {
+          "filePath": "path"
+        }
+      },
+      "write": {
+        "name": "write",
+        "direct": true,
+        "required": [
+          "path",
+          "content"
+        ],
+        "argumentAliases": {
+          "filePath": "path"
+        }
+      },
+      "apply_patch": {
+        "name": "patch",
+        "direct": true,
+        "required": [
+          "patchText"
+        ]
+      },
+      "bash": {
+        "name": "shell",
+        "direct": true,
+        "required": [
+          "command"
+        ]
+      },
+      "task": {
+        "name": "subagent",
+        "direct": true,
+        "required": [
+          "agent",
+          "description",
+          "prompt"
+        ],
+        "note": "Synthesized arguments use the general agent."
+      },
+      "skill": {
+        "name": "skill",
+        "direct": true,
+        "required": [
+          "id"
+        ],
+        "argumentAliases": {
+          "name": "id"
+        }
+      },
+      "glob": {
+        "name": "glob",
+        "direct": true,
+        "required": [
+          "pattern"
+        ]
+      },
+      "grep": {
+        "name": "grep",
+        "direct": true,
+        "required": [
+          "pattern"
+        ]
+      },
+      "webfetch": {
+        "name": "webfetch",
+        "direct": true,
+        "required": [
+          "url"
+        ]
+      },
+      "websearch": {
+        "name": "websearch",
+        "direct": true,
+        "required": [
+          "query"
+        ]
+      },
+      "question": {
+        "name": "question",
+        "direct": true,
+        "required": [
+          "questions"
+        ]
+      },
+      "todowrite": {
+        "name": "todowrite",
+        "direct": true,
+        "required": [
+          "todos"
+        ]
+      },
+      "browser_open": {
+        "name": "browser_open",
+        "direct": true,
+        "required": [
+          "url"
+        ],
+        "note": "Enabled by the fixture browser broker endpoint."
+      },
+      "notebook_read": {
+        "name": "notebook_read",
+        "direct": true,
+        "required": [
+          "path"
+        ],
+        "note": "Enabled by the fixture notebook broker endpoint."
+      },
+      "generate_image": {
+        "name": "generate_image",
+        "direct": false,
+        "required": [
+          "prompt"
+        ],
+        "unavailable": "v2 registers generate_image only as a Code Mode-only tool."
+      },
+      "agent_manager": {
+        "name": "agent_manager",
+        "direct": false,
+        "required": [
+          "action"
+        ],
+        "unavailable": "v2 registers agent_manager only as a Code Mode-only tool that also needs KILO_AGENT_MANAGER_HOST=1."
+      },
+      "board_read": {
+        "name": "board_read",
+        "direct": false,
+        "unavailable": "v2 advertises board_read only while an active shared board session has another participant."
+      },
+      "semantic_search": {
+        "name": "semantic_search",
+        "direct": true,
+        "required": [
+          "query"
+        ],
+        "note": "Enabled by the fixture indexing config."
+      },
+      "kilo_local_recall": {
+        "name": "kilo_local_recall",
+        "direct": false,
+        "required": [
+          "mode"
+        ],
+        "unavailable": "v2 registers kilo_local_recall only as a Code Mode-only tool under permission action recall."
+      },
+      "list_mcp_resources": {
+        "name": "kilo_list_mcp_resources",
+        "aliases": [
+          "opencode_list_mcp_resources"
+        ],
+        "direct": false,
+        "unavailable": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "read_mcp_resource": {
+        "name": "kilo_read_mcp_resource",
+        "aliases": [
+          "opencode_read_mcp_resource"
+        ],
+        "direct": false,
+        "required": [
+          "server",
+          "uri"
+        ],
+        "unavailable": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "list_mcp_resource_templates": {
+        "name": "",
+        "direct": false,
+        "unavailable": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
+      },
+      "execute": {
+        "name": "execute",
+        "direct": true,
+        "required": [
+          "code"
+        ]
+      },
+      "lint_plugin": {
+        "name": "lint_plugin",
+        "direct": true,
+        "note": "Requires the fixture customTools option."
+      },
+      "lint_file": {
+        "name": "lint_file",
+        "direct": true,
+        "note": "Requires the workspace .kilo2/plugins project plugin."
+      },
+      "lint_plugin_local": {
+        "name": "lint_plugin_local",
+        "direct": true,
+        "note": "Requires the workspace .kilo2/plugins project plugin."
+      },
+      "list": {
+        "name": "",
+        "direct": false,
+        "unavailable": "Neither v1 nor v2 registers a list tool; the case is marked notApplicableWhenMissing."
+      },
+      "todoread": {
+        "name": "",
+        "direct": false,
+        "unavailable": "Neither v1 nor v2 registers a todoread tool; the case is marked notApplicableWhenMissing."
+      },
+      "lsp": {
+        "name": "",
+        "direct": false,
+        "unavailable": "v2 registers no lsp tool."
+      },
+      "notify_user": {
+        "name": "",
+        "direct": false,
+        "unavailable": "v2 registers no notify_user tool."
+      },
+      "compact": {
+        "name": "",
+        "direct": false,
+        "unavailable": "v2 registers no compact tool."
+      },
+      "repo_overview": {
+        "name": "",
+        "direct": false,
+        "unavailable": "v2 registers no repo_overview tool."
+      },
+      "cron_list": {
+        "name": "cron_list",
+        "direct": false,
+        "unavailable": "v2 registers cron_list only as a Code Mode-only tool without a permission assertion."
+      }
+    },
+    "caseSupport": {
+      "CFG-01-byok": {
+        "status": "supported"
+      },
+      "CFG-05-autoapprove-shield": {
+        "status": "supported"
+      },
+      "CFG-06-autoapprove-settings": {
+        "status": "supported"
+      },
+      "CFG-08-telemetry": {
+        "status": "supported"
+      },
+      "CFG-09-hide-dollars": {
+        "status": "supported"
+      },
+      "CFG-09-control-dollars": {
+        "status": "supported"
+      },
+      "CFG-12-unrestricted": {
+        "status": "supported"
+      },
+      "CFG-13-exclusive-profile": {
+        "status": "supported"
+      },
+      "CFG-15-locked-profile": {
+        "status": "supported"
+      },
+      "CFG-23-unavailable-tooltip": {
+        "status": "supported"
+      },
+      "CFG-24-update-required": {
+        "status": "supported"
+      },
+      "CFG-25-update-required-recovers": {
+        "status": "supported"
+      },
+      "CFG-11-all-flags": {
+        "status": "supported"
+      },
+      "CFG-14-needs-organization": {
+        "status": "supported"
+      },
+      "CFG-16-org-switch-approve": {
+        "status": "supported"
+      },
+      "CFG-17-org-switch-deny": {
+        "status": "supported"
+      },
+      "CFG-18-org-switch-cancel": {
+        "status": "supported"
+      },
+      "CFG-19-byok-actions-hidden": {
+        "status": "supported"
+      },
+      "BIN-01-neutral": {
+        "status": "supported"
+      },
+      "BIN-02-allow": {
+        "status": "supported"
+      },
+      "BIN-04-ask": {
+        "status": "supported"
+      },
+      "BIN-05-deny": {
+        "status": "supported"
+      },
+      "BIN-07-fallback-deny": {
+        "status": "supported"
+      },
+      "BIN-12-rule-allow": {
+        "status": "supported"
+      },
+      "BIN-12-rule-deny-path": {
+        "status": "supported"
+      },
+      "BIN-12-rule-ask-path": {
+        "status": "supported"
+      },
+      "BIN-13-edit-ask": {
+        "status": "supported"
+      },
+      "BIN-13-edit-deny": {
+        "status": "supported"
+      },
+      "BIN-14-write-edit-deny": {
+        "status": "supported"
+      },
+      "BIN-15-apply-patch-deny": {
+        "status": "supported"
+      },
+      "BIN-18-external-dir-deny": {
+        "status": "supported"
+      },
+      "BIN-18-external-dir-ask": {
+        "status": "supported"
+      },
+      "BIN-22-webfetch-deny": {
+        "status": "supported"
+      },
+      "BIN-23-websearch-deny": {
+        "status": "supported"
+      },
+      "TOOL-glob-deny": {
+        "status": "supported"
+      },
+      "TOOL-grep-deny": {
+        "status": "supported"
+      },
+      "TOOL-task-deny": {
+        "status": "supported"
+      },
+      "TOOL-skill-deny": {
+        "status": "supported"
+      },
+      "TOOL-lsp-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers no lsp tool."
+      },
+      "TOOL-todowrite-deny": {
+        "status": "supported"
+      },
+      "TOOL-browser-deny": {
+        "status": "supported"
+      },
+      "TOOL-notebook-read-deny": {
+        "status": "supported"
+      },
+      "TOOL-question-deny": {
+        "status": "supported"
+      },
+      "TOOL-notify-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers no notify_user tool."
+      },
+      "TOOL-generate-image-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers generate_image only as a Code Mode-only tool."
+      },
+      "TOOL-cron-list-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers cron_list only as a Code Mode-only tool without a permission assertion."
+      },
+      "TOOL-compact-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers no compact tool."
+      },
+      "TOOL-agent-manager-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers agent_manager only as a Code Mode-only tool that also needs KILO_AGENT_MANAGER_HOST=1."
+      },
+      "TOOL-board-read-deny": {
+        "status": "not_applicable",
+        "reason": "v2 advertises board_read only while an active shared board session has another participant."
+      },
+      "TOOL-repo-overview-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers no repo_overview tool."
+      },
+      "TOOL-semantic-search-deny": {
+        "status": "supported"
+      },
+      "TOOL-recall-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers kilo_local_recall only as a Code Mode-only tool under permission action recall."
+      },
+      "SH-03-command-deny": {
+        "status": "supported"
+      },
+      "SH-04-command-ask": {
+        "status": "supported"
+      },
+      "SH-05-fallback-deny": {
+        "status": "supported"
+      },
+      "SH-01-shell-excluded": {
+        "status": "supported"
+      },
+      "SH-08-chain-deny": {
+        "status": "supported"
+      },
+      "SH-09-uncertain": {
+        "status": "supported",
+        "note": "v2 scans nested substitutions as command segments; the fallback-deny expectation still holds."
+      },
+      "KEYS-01-write-key-inert": {
+        "status": "supported"
+      },
+      "KEYS-02-apply-patch-key-inert": {
+        "status": "supported"
+      },
+      "KEYS-03-list-missing": {
+        "status": "supported"
+      },
+      "KEYS-04-todoread-missing": {
+        "status": "supported"
+      },
+      "MCP-01-baseline": {
+        "status": "supported"
+      },
+      "MCP-02-exact-deny": {
+        "status": "supported"
+      },
+      "MCP-06-fallback-deny": {
+        "status": "supported"
+      },
+      "MCP-07-fallback-ask": {
+        "status": "supported"
+      },
+      "MCP-08-rule-deny": {
+        "status": "supported"
+      },
+      "MCP-09-rule-allow": {
+        "status": "supported"
+      },
+      "MCP-10-rule-ask": {
+        "status": "supported"
+      },
+      "MCP-11-wildcard-other": {
+        "status": "supported"
+      },
+      "MCP-13-url-allow": {
+        "status": "supported"
+      },
+      "MCP-14-url-mismatch": {
+        "status": "supported"
+      },
+      "MCP-15-url-scope-isolated": {
+        "status": "supported"
+      },
+      "MCP-16-exact-ask-vs-fallback-deny": {
+        "status": "supported"
+      },
+      "MCP-25-exact-ask": {
+        "status": "supported"
+      },
+      "MCP-26-resource-list-deny": {
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "MCP-27-resource-list-ask": {
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "MCP-28-resource-read-deny-operation": {
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "MCP-29-resource-read-deny-read": {
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "MCP-30-resource-read-allow": {
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "MCP-31-resource-read-ask": {
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "BIN-03-local-ask-org-allow": {
+        "status": "supported"
+      },
+      "BIN-06-local-deny-org-allow": {
+        "status": "supported"
+      },
+      "BIN-09-local-deny-bash-org-allow": {
+        "status": "supported"
+      },
+      "BIN-08-rule-order-deny-then-allow": {
+        "status": "supported"
+      },
+      "BIN-08-rule-order-allow-then-deny": {
+        "status": "supported"
+      },
+      "SH-07-shell-rule-order-deny-then-allow": {
+        "status": "supported"
+      },
+      "SH-07-shell-rule-order-allow-then-deny": {
+        "status": "supported"
+      },
+      "MCP-12-rule-order-deny-then-allow": {
+        "status": "supported"
+      },
+      "MCP-12-rule-order-allow-then-deny": {
+        "status": "supported"
+      },
+      "MCP-20-stdio-url-rule-fallback": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "stdioMcp": true
+        },
+        "reason": "The local MCP server is the fixture's stdio script."
+      },
+      "MCP-32-resource-templates-deny": {
+        "status": "not_applicable",
+        "reason": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
+      },
+      "MCP-33-resource-templates-ask": {
+        "status": "not_applicable",
+        "reason": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
+      },
+      "MCP-34-resource-templates-allow": {
+        "status": "not_applicable",
+        "reason": "v2 has no list_mcp_resource_templates tool; list_mcp_resources returns resources and templates."
+      },
+      "MCP-35-code-mode-nested": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "mcpCodeMode": true
+        },
+        "reason": "MCP tools must stay in Code Mode for the tools.catalog.* script."
+      },
+      "CUSTOM-01-plugin-allow": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "customTools": true
+        },
+        "reason": "The fixture plugin directory registers the plugin-source custom tool."
+      },
+      "CUSTOM-02-project-allow": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "customTools": true
+        },
+        "reason": "The workspace .kilo2/plugins directory registers the project-source custom tool."
+      },
+      "CUSTOM-03-fallback-deny": {
+        "status": "requires_fixture_options",
+        "fixtureOptions": {
+          "customTools": true
+        },
+        "reason": "The workspace .kilo2/plugins directory registers the project custom tool."
+      },
+      "BIN-24-org-manual-approval": {
+        "status": "supported"
+      },
+      "BIN-25-local-ask-revalidation": {
+        "status": "not_applicable",
+        "reason": "v2 registers MCP resource tools only inside Code Mode (branded kilo_*, source opencode_*)."
+      },
+      "CUS-01-git-allow": {
+        "status": "supported"
+      },
+      "CUS-02-get-content-strictest-ask": {
+        "status": "supported"
+      },
+      "RL-01-reload-policy-ui": {
+        "status": "supported"
+      },
+      "RL-02-reload-dollars": {
+        "status": "supported"
+      },
+      "RL-03-policy-revision-mid-prompt": {
+        "status": "supported"
+      },
+      "RL-04-reload-unrestricted": {
+        "status": "supported"
+      }
+    }
+  },
+  "digest": "c2dfd802cab45aaa5e44f84ae2376d6c6819d1dcbbb7805ba3e491195e4707cf"
+}

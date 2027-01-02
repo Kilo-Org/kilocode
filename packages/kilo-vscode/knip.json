@@ -54,7 +54,8 @@
     "test/fixtures/swarm-board-host.ts",
     "test/fixtures/swarm-board-status.ts",
     "test/fixtures/terminal-tab-selection.tsx",
-    "test/fixtures/worktree-command-project.ts"
+    "test/fixtures/worktree-command-project.ts",
+    "test/managed-policy-e2e/driver.ts"
   ],
   "project": ["{src,webview-ui,script,test}/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"],
   "ignore": ["script/oxlint/**"],

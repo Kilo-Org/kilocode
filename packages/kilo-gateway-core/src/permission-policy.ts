@@ -4,19 +4,17 @@ import { Option, Schema } from "effect"
 import { createHash } from "node:crypto"
 import { readBoundedJson } from "./bounded-json.js"
 
-// Port of v1 `packages/kilo-gateway/src/permission-policy.ts`, adapted to Effect Schema (this package has no Zod
-// dependency) with identical wire, strictness, evaluator, caching, and single-flight semantics.
-// Cloud b5f22944f226443780a767f9222efc38f8fe6124:
+// Cloud c791e5778d2ae7785270b6276838ac4fff356682:
 // packages/web-shared/src/lib/organizations/group-policies/permission-policy/{named-policy,permission-policy}.schema.ts
-// apps/web/src/app/api/organizations/[id]/policy/permission/route.ts
+// packages/web-shared/src/lib/organizations/group-policies/permission-policy/policy-v2.md
+const VERSION = 2
 const AGE = 300
 const BYTES = 256 * 1024
-const LAYERS = 100 + 1 // Organization groups plus the default layer.
+const LAYERS = 202 // All OS plus the matching OS for each group or default policy.
 const utf8 = new TextEncoder()
 const size = (value: unknown) => utf8.encode(JSON.stringify(value)).length
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
-
 
 const action = Schema.Literals(["allow", "ask", "deny"])
 const pattern = Schema.String.check(
@@ -24,30 +22,62 @@ const pattern = Schema.String.check(
   Schema.isMaxLength(512),
   Schema.makeFilter((value: string) => (/\S/.test(value) && !/\p{Cc}/u.test(value)) || "Invalid pattern"),
 )
-const rules = Schema.Array(Schema.Struct({ pattern, action })).check(Schema.isMaxLength(100))
-const shellProfile = Schema.Struct({ fallback: Schema.Literals(["ask", "deny"]), rules })
+const rule = Schema.Struct({ pattern, action })
+const rules = Schema.Array(rule).check(Schema.isMaxLength(100))
+const remote = pattern.check(
+  Schema.makeFilter((value: string) => {
+    const parts = /^(https?:\/\/[^/?#@*\\\s]+)(\/[A-Za-z0-9._~!$&'()*+,;=:@/%-]*)?$/i.exec(value)
+    const origin = parts?.at(1)
+    const path = parts?.at(2) ?? "/"
+    if (!origin || origin.endsWith(":") || /%(?![\da-f]{2})/i.test(value) || /\/(?:\.|%2e){1,2}(?=\/|$)/i.test(path)) {
+      return "Invalid remote URL pattern"
+    }
+    const url = URL.parse(origin)
+    return (!!url && !url.hostname.includes("*")) || "Invalid remote URL pattern"
+  }),
+)
 const tools = Schema.Record(
   Schema.String,
   Schema.Union([action, Schema.Struct({ rules, fallback: Schema.optionalKey(action) })]),
 ).check(
-  Schema.makeFilter(
-    (value: Readonly<Record<string, unknown>>) =>
-      (Object.keys(value).length <= 100 &&
-        Object.keys(value).every((key) => key.length >= 1 && key.length <= 128 && !/[^A-Za-z0-9_.*:-]/.test(key)) &&
+  Schema.makeFilter((value: Readonly<Record<string, unknown>>) => {
+    const keys = Object.keys(value)
+    return (
+      (keys.length <= 100 &&
+        keys.every((key) => key.length >= 1 && key.length <= 128 && !/[^A-Za-z0-9_.*:-]/.test(key)) &&
+        !Object.hasOwn(value, "__proto__") &&
         (value.bash === undefined || typeof value.bash === "string")) ||
-      "Invalid tools",
-  ),
+      "Invalid tools"
+    )
+  }),
 )
-const permissions = Schema.Struct({
-  schema_version: Schema.Literal(1),
+const shell = Schema.Struct({
+  allowed_shells: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,31}$/))).check(
+    Schema.isMaxLength(16),
+    Schema.makeFilter((ids: readonly string[]) => new Set(ids).size === ids.length || "Duplicate shell identifier"),
+  ),
+  fallback: action,
+  rules,
+})
+const mcpTools = Schema.Struct({
+  fallback: action,
+  rules: Schema.Array(
+    Schema.Struct({ pattern, action, server: Schema.optionalKey(Schema.Struct({ url: remote })) }),
+  ).check(Schema.isMaxLength(100)),
+})
+const customTools = Schema.Struct({
+  fallback: action,
+  rules: Schema.Array(
+    Schema.Struct({ pattern, action, source: Schema.optionalKey(Schema.Literals(["plugin", "project"])) }),
+  ).check(Schema.isMaxLength(100)),
+})
+const layer = Schema.Struct({
+  schema_version: Schema.Literal(VERSION),
   unrestricted_mode: Schema.optionalKey(Schema.Literals(["allow", "deny"])),
   tools: Schema.optionalKey(tools),
-  shell: Schema.optionalKey(
-    Schema.Struct({
-      bash: Schema.optionalKey(shellProfile),
-      powershell: Schema.optionalKey(shellProfile),
-    }),
-  ),
+  shell: Schema.optionalKey(shell),
+  mcp_tools: Schema.optionalKey(mcpTools),
+  custom_tools: Schema.optionalKey(customTools),
 }).check(Schema.makeFilter((value: unknown) => size(value) <= 32 * 1024 || "Policy layer too large"))
 
 const configuration = Schema.Struct({
@@ -55,11 +85,14 @@ const configuration = Schema.Struct({
   disable_telemetry: Schema.optionalKey(Schema.Literal(true)),
   hide_session_dollar_values: Schema.optionalKey(Schema.Literal(true)),
   disable_client_byok: Schema.optionalKey(Schema.Literal(true)),
-})
+}).check(
+  Schema.makeFilter(
+    (value: Readonly<Record<string, unknown>>) => Object.values(value).includes(true) || "Expected at least one true flag",
+  ),
+)
 const os = Schema.Literals(["linux", "macos", "windows", "other"])
 const organization = Schema.String.check(Schema.isPattern(GUID))
 const envelope = {
-  schema_version: Schema.Literal(1),
   organization_id: organization,
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   max_age_seconds: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(AGE)),
@@ -69,6 +102,7 @@ export const MemberPolicySchema = Schema.Union([
   // `Struct({})` alone passes excess keys through, so the emptiness of a disabled policy is checked explicitly.
   Schema.Struct({
     ...envelope,
+    schema_version: Schema.Literal(1),
     managed: Schema.Literal(false),
     policy: Schema.Struct({}).check(
       Schema.makeFilter((value: object) => Object.keys(value).length === 0 || "Disabled policy must be empty"),
@@ -76,11 +110,12 @@ export const MemberPolicySchema = Schema.Union([
   }),
   Schema.Struct({
     ...envelope,
+    schema_version: Schema.Literal(VERSION),
     managed: Schema.Literal(true),
     policy: Schema.Struct({
       agent_permissions: Schema.optionalKey(
         Schema.Struct({
-          layers: Schema.Array(permissions).check(Schema.isMinLength(1), Schema.isMaxLength(LAYERS)),
+          layers: Schema.Array(layer).check(Schema.isMinLength(1), Schema.isMaxLength(LAYERS)),
         }),
       ),
       client_configuration: Schema.optionalKey(configuration),
@@ -90,6 +125,8 @@ export const MemberPolicySchema = Schema.Union([
 
 export type MemberPolicy = typeof MemberPolicySchema.Type
 export type PolicyAction = typeof action.Type
+export type PolicyLayer = typeof layer.Type
+export type ClientConfiguration = typeof configuration.Type
 export interface PolicyShell {
   readonly kind: "bash" | "powershell" | "unsupported"
   readonly commands: readonly string[]
@@ -125,48 +162,27 @@ function resource(tool: string, input: string) {
   return url ? `${url.host}${url.pathname}${url.search}` : input
 }
 
-function powershell(input: string, value: string, match: PolicyMatch) {
-  // Cmdlet lookup is case-insensitive even on Unix. Do not fold paths or arguments.
-  const name = input.match(/^\S+/)?.at(0)
-  if (!name || /[\\/:.]/.test(name)) return match(input, value)
-  return match(
-    name.toLowerCase() + input.slice(name.length),
-    value.replace(/^\S+/, (part) => part.toLowerCase()),
+function enforceable(policy: MemberPolicy) {
+  // The wire reader ships ahead of the shell and tool-category evaluator: a valid policy with one of those
+  // sections must not authorize work by treating the section as absent.
+  return (
+    !policy.managed ||
+    !policy.policy.agent_permissions?.layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)
   )
 }
 
-type Layer = typeof permissions.Type
-
 function toolDecision(
-  layer: Layer,
-  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
+  layer: PolicyLayer,
+  tool: string,
   resources: readonly string[],
   match: PolicyMatch,
   decision: PolicyAction | undefined,
 ) {
-  const tool = layer.tools && Object.hasOwn(layer.tools, input.tool) ? layer.tools[input.tool] : undefined
-  if (typeof tool === "string") return restrict(decision, tool)
-  if (typeof tool !== "object") return decision
-  if (!resources.length) decision = restrict(decision, tool.fallback)
-  for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
-  return decision
-}
-
-function shellDecision(
-  layer: Layer,
-  input: { tool: string; shell?: PolicyShell },
-  match: PolicyMatch,
-  decision: PolicyAction | undefined,
-): PolicyAction | undefined {
-  if (input.tool !== "bash" || !layer.shell) return decision
-  const shell = input.shell
-  if (!shell || shell.kind === "unsupported") return "deny"
-  const profile = layer.shell[shell.kind]
-  if (!profile) return "deny"
-  const matcher: PolicyMatch = shell.kind === "powershell" ? (value, item) => powershell(value, item, match) : match
-  if (shell.uncertain || !shell.commands.length) decision = restrict(decision, profile.fallback)
-  for (const cmd of shell.commands)
-    decision = restrict(decision, evaluate(profile.rules, cmd, matcher, profile.fallback))
+  const value = layer.tools && Object.hasOwn(layer.tools, tool) ? layer.tools[tool] : undefined
+  if (typeof value === "string") return restrict(decision, value)
+  if (typeof value !== "object") return decision
+  if (!resources.length) decision = restrict(decision, value.fallback)
+  for (const path of resources) decision = restrict(decision, evaluate(value.rules, path, match, value.fallback))
   return decision
 }
 
@@ -176,11 +192,11 @@ export function decide(
   match: PolicyMatch,
 ): PolicyAction | undefined {
   if (!policy.managed) return undefined
+  if (!enforceable(policy)) return "deny"
   const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
   let decision: PolicyAction | undefined
   for (const layer of policy.policy.agent_permissions?.layers ?? []) {
-    decision = toolDecision(layer, input, resources, match, decision)
-    decision = shellDecision(layer, input, match, decision)
+    decision = toolDecision(layer, input.tool, resources, match, decision)
     if (decision === "deny") return decision
   }
   return decision
@@ -251,21 +267,30 @@ function field(value: unknown, key: string): unknown {
     : undefined
 }
 
-function version(value: unknown): unknown {
-  return field(value, "schema_version")
+function incompatible(value: unknown, expected: number) {
+  const version = field(value, "schema_version")
+  return typeof version === "number" && Number.isInteger(version) && version !== expected
 }
 
-function future(value: unknown) {
-  const top = version(value)
-  if (typeof top === "number" && Number.isInteger(top) && top > 1) return true
+function incompatibleLayer(value: unknown) {
   const layers = field(field(field(value, "policy"), "agent_permissions"), "layers")
-  return (
-    Array.isArray(layers) &&
-    layers.some((layer) => {
-      const item = version(layer)
-      return typeof item === "number" && Number.isInteger(item) && item > 1
-    })
-  )
+  return Array.isArray(layers) && layers.some((layer) => incompatible(layer, VERSION))
+}
+
+function parseBody(text: string): unknown {
+  const data: unknown = JSON.parse(text)
+  // JSON.parse validates syntax, but overwrites duplicates. Track keys per object in the original text.
+  const objects: Set<string>[] = []
+  for (const [token, property] of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}]/g)) {
+    if (token === "{") objects.push(new Set())
+    if (token === "}") objects.pop()
+    if (!property) continue
+    const keys = objects.at(-1)
+    const key: unknown = JSON.parse(token.slice(0, -property.length))
+    if (!keys || typeof key !== "string" || keys.has(key)) return undefined
+    keys.add(key)
+  }
+  return data
 }
 
 export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient {
@@ -327,10 +352,16 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
       void response.body?.cancel().catch(() => undefined)
       return undefined
     }
-    const data = await readBoundedJson(response, BYTES)
-    if (future(data)) return "unsupported-version" as const
+    const data = await readBoundedJson(response, BYTES, parseBody)
+    const managed = field(data, "managed")
+    if (typeof managed === "boolean" && incompatible(data, managed ? VERSION : 1)) {
+      return "unsupported-version" as const
+    }
     const parsed = decodePolicy(data)
-    if (Option.isNone(parsed)) return undefined
+    if (Option.isNone(parsed)) {
+      if (managed === true && incompatibleLayer(data)) return "unsupported-version" as const
+      return undefined
+    }
     return parsed.value.organization_id.toLowerCase() === org ? parsed.value : undefined
   }
 

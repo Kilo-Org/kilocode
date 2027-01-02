@@ -390,7 +390,7 @@ test("cached org grant validates live refresh, evicts without touching active or
     fetch: (request) => {
       const org = new URL(request.url).pathname.split("/")[3] ?? orgA
       return Response.json(
-        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
+        { schema_version: 2, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
         { headers: { etag: '"fixture"' } },
       )
     },
@@ -596,7 +596,7 @@ test("an in-transit expired bearer returning 401 does not evict or revoke the ca
       if (rejectBearer) return new Response(null, { status: 401 })
       const org = new URL(request.url).pathname.split("/")[3] ?? orgA
       return Response.json(
-        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
+        { schema_version: 2, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
         { headers: { etag: '"fixture"' } },
       )
     },
@@ -648,13 +648,14 @@ test("cached policy 401 and managed downgrade evict and re-acquire, without revo
     fetch: (request) => {
       const org = new URL(request.url).pathname.split("/")[3] ?? orgA
       if (mode === "unauthorized" && org === orgA) return new Response(null, { status: 401 })
+      const managed = !(mode === "unmanaged" && org === orgA)
       return Response.json(
         {
-          schema_version: 1,
+          schema_version: managed ? 2 : 1,
           organization_id: org,
           revision: 1,
           max_age_seconds: 300,
-          managed: mode === "unmanaged" && org === orgA ? false : true,
+          managed,
           policy: {},
         },
         { headers: { etag: '"fixture"' } },
@@ -763,7 +764,7 @@ test("a concurrent eviction prevents an in-flight cached validation from re-inse
     fetch: (request) => {
       const org = new URL(request.url).pathname.split("/")[3] ?? orgA
       return Response.json(
-        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
+        { schema_version: 2, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
         { headers: { etag: '"fixture"' } },
       )
     },
