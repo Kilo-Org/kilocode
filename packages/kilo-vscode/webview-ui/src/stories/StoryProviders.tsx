@@ -30,6 +30,7 @@ import { Diff } from "@kilocode/kilo-ui/diff"
 import { Code } from "@kilocode/kilo-ui/code"
 import { File } from "@kilocode/kilo-ui/file"
 import { SessionContext } from "../context/session"
+import { createQuestionDraft } from "../context/question-drafts"
 import { NotificationsContext } from "../context/notifications"
 import { LanguageContext } from "../context/language"
 import { IndexingProvider } from "../context/indexing"
@@ -234,6 +235,7 @@ export function mockSessionValue(overrides?: {
     permissions: () => permissions,
     respondingPermissions: () => new Set<string>(),
     questions: () => qs,
+    questionDraft: createQuestionDraft,
     questionErrors: () => new Set<string>(),
     suggestions: () => suggestions,
     suggestionErrors: () => new Set<string>(),

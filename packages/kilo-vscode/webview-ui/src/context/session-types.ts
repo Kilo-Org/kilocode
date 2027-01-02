@@ -29,6 +29,7 @@ import type { Activity } from "../utils/session-activity"
 import type { Timing } from "./session-timing"
 import type { MessageMutation } from "./session-utils"
 import type { TransientNotice } from "./session-transient"
+import type { QuestionDraft } from "./question-drafts"
 
 export interface SessionContextValue {
   // Current session
@@ -106,6 +107,7 @@ export interface SessionContextValue {
 
   // Pending question requests (unscoped — all tracked sessions)
   questions: Accessor<QuestionRequest[]>
+  questionDraft: (request: QuestionRequest) => QuestionDraft
   questionErrors: Accessor<Set<string>>
   suggestions: Accessor<SuggestionRequest[]>
   suggestionErrors: Accessor<Set<string>>

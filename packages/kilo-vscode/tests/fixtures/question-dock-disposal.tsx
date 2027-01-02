@@ -20,6 +20,7 @@ const { render } = await import("solid-js/web")
 const { SessionContext } = await import("../../webview-ui/src/context/session")
 const { LanguageContext } = await import("../../webview-ui/src/context/language")
 const { QuestionDock } = await import("../../webview-ui/src/components/chat/QuestionDock")
+const { createQuestionDraft } = await import("../../webview-ui/src/context/question-drafts")
 
 const request: QuestionRequest = {
   id: "question-1",
@@ -35,6 +36,7 @@ const request: QuestionRequest = {
 const [active, setActive] = createSignal<QuestionRequest | undefined>(request)
 const calls: Array<{ id: string; answers: string[][] }> = []
 const session = {
+  questionDraft: createQuestionDraft,
   questionErrors: () => new Set<string>(),
   selectedAgent: () => "code",
   selectAgent: () => {},

@@ -45,10 +45,10 @@ describe("QuestionDock explicit submit contract", () => {
 
   it("restores the optimistic agent before dismissing a question", () => {
     const reject = extractBody(source, "reject")
-    expect(reject).toContain("if (prevAgent !== undefined)")
-    expect(reject).toContain("session.selectAgent(prevAgent)")
-    expect(reject).toContain("prevAgent = undefined")
-    const reset = reject.indexOf("prevAgent = undefined")
+    expect(reject).toContain("if (draft.prevAgent !== undefined)")
+    expect(reject).toContain("session.selectAgent(draft.prevAgent)")
+    expect(reject).toContain("draft.prevAgent = undefined")
+    const reset = reject.indexOf("draft.prevAgent = undefined")
     const sending = reject.indexOf('setStore("sending", true)')
     expect(reset).toBeGreaterThan(-1)
     expect(sending).toBeGreaterThan(-1)

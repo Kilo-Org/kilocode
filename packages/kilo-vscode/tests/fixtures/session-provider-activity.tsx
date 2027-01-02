@@ -70,6 +70,7 @@ const { post } = await import("../../webview-ui/src/utils/webview-message")
 const { terminal } = await import("../../webview-ui/src/context/session-outcome")
 const { active: elapsed } = await import("../../webview-ui/src/context/session-timing")
 const { PromptInput } = await import("../../webview-ui/src/components/chat/PromptInput")
+const { QuestionDock } = await import("../../webview-ui/src/components/chat/QuestionDock")
 const { IndexingProvider } = await import("../../webview-ui/src/context/indexing")
 const { MemoryProvider } = await import("../../webview-ui/src/context/memory")
 const { SpeechToTextModelsProvider } = await import("../../webview-ui/src/context/speech-to-text-models")
@@ -122,6 +123,7 @@ const [run, setRun] = createSignal(false)
 const [inspected, setInspected] = createSignal(["task-child", "task-grand"])
 const [inspector, setInspector] = createSignal(false)
 const [composer, setComposer] = createSignal(false)
+const [questionVisible, setQuestionVisible] = createSignal(false)
 const [active, setActive] = createSignal("task-child")
 const [review, setReview] = createSignal(false)
 const [sharing, setSharing] = createSignal(false)
@@ -232,6 +234,9 @@ const Probe = () => {
             </SpeechToTextModelsProvider>
           </MemoryProvider>
         </IndexingProvider>
+      </Show>
+      <Show when={questionVisible() && session.questions().find((q) => q.id === "draft-retention")}>
+        {(request) => <QuestionDock request={request()} />}
       </Show>
     </DragDropProvider>
   )
@@ -365,6 +370,76 @@ try {
 
   const value = ref.value
   assert(value)
+  {
+    const request = {
+      id: "draft-retention",
+      sessionID: "root",
+      tool: { messageID: "draft-message", callID: "draft-tool" },
+      questions: [
+        {
+          question: "Choose checks",
+          header: "Checks",
+          options: [{ label: "Tests", description: "Run tests" }],
+          multiple: true,
+        },
+      ],
+    }
+    const dock = () => host.querySelector<HTMLElement>('[data-component="question-dock"]')
+    const input = () => dock()?.querySelector<HTMLInputElement>('[data-slot="custom-input"]')
+    await emit({ type: "questionRequest", question: request })
+    setQuestionVisible(true)
+    await settle()
+    dock()?.querySelector<HTMLButtonElement>('[data-slot="question-option"]')?.click()
+    dock()?.querySelector<HTMLButtonElement>('[data-custom="true"]')?.click()
+    const field = input()
+    assert(field)
+    field.value = "Inspect the integration logs"
+    field.dispatchEvent(new window.Event("input", { bubbles: true }))
+    assert.equal(dock()?.querySelector('[data-slot="question-option"]')?.getAttribute("data-picked"), "true")
+    await focus(false)
+    setQuestionVisible(false)
+    await settle()
+    assert.equal(dock(), null)
+    await emit({ type: "questionRequest", question: request })
+    await focus(true)
+    setQuestionVisible(true)
+    await settle()
+    assert.equal(
+      dock()?.querySelector('[data-slot="question-option"]')?.getAttribute("data-picked"),
+      "true",
+      "remount must retain selected options",
+    )
+    assert.equal(input()?.value, "Inspect the integration logs", "remount must retain unfinished custom text")
+    const form = dock()?.querySelector<HTMLFormElement>('[data-slot="custom-input-form"]')
+    assert(form)
+    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }))
+    dock()?.querySelector<HTMLButtonElement>('[data-slot="question-footer-actions"] button')?.click()
+    const submit = dock()?.querySelector<HTMLButtonElement>('[data-slot="question-footer-actions"] button:last-child')
+    assert(submit)
+    submit.click()
+    assert.deepEqual(
+      sent.findLast((message) => message.type === "questionReply"),
+      {
+        type: "questionReply",
+        requestID: request.id,
+        sessionID: request.sessionID,
+        answers: [["Tests", "Inspect the integration logs"]],
+      },
+    )
+    await emit({ type: "questionResolved", requestID: request.id })
+    assert.equal(dock(), null)
+    await emit({ type: "questionRequest", question: request })
+    await settle()
+    assert.equal(
+      dock()?.querySelector('[data-slot="question-option"]')?.getAttribute("data-picked"),
+      "false",
+      "resolved question must not retain a draft",
+    )
+    assert.equal(input(), null)
+    await emit({ type: "questionResolved", requestID: request.id })
+    setQuestionVisible(false)
+    await settle()
+  }
   {
     const original = Date.now
     const time = { now: 10_000 }
