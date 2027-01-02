@@ -42,7 +42,7 @@ jobs:
       matrix: ${{ steps.build.outputs.matrix }}
     steps:
       - name: Checkout the STS GitHub App token action
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
@@ -154,7 +154,7 @@ jobs:
     steps:
       # Before the cache restore: a checkout empties the workspace.
       - name: Checkout the kilo-credentials action
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
@@ -183,7 +183,7 @@ jobs:
           fi
 
       - id: cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/security-notified
           key: ${{ steps.key.outputs.value }}
@@ -229,7 +229,7 @@ jobs:
 
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Notify Slack
-        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           webhook: ${{ steps.creds.outputs.KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK }}
           webhook-type: incoming-webhook
@@ -240,7 +240,7 @@ jobs:
         run: mkdir -p .cache/security-notified && date -u > .cache/security-notified/marker
 
       - if: success() && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/security-notified
           key: ${{ steps.key.outputs.value }}

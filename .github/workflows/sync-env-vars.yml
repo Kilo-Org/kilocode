@@ -42,7 +42,7 @@ jobs:
   validate:
     permissions:
       contents: read
-    uses: Kilo-Org/cloud/.github/workflows/validate-env-vars.yml@1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
+    uses: Kilo-Org/cloud/.github/workflows/validate-env-vars.yml@82d54306f104ec41d3d9cfde3e1a2be67f0fd0d9
     with:
       engine_ref: 1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
       manifest_path: config/env
