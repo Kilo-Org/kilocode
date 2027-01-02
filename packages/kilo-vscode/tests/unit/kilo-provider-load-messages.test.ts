@@ -882,6 +882,46 @@ describe("KiloProvider sidebar tabs", () => {
     expect(internal.openSessionIds).toEqual(new Set(["s2"]))
     expect(internal.trackedSessionIds).toEqual(new Set(["s2"]))
   })
+
+  it("keeps synced child sessions tracked for permission prompts after their own tab closes", async () => {
+    const client = createClient({ sessionData: { ...mkSession(), id: "child" } })
+    const { internal, sent } = makeProvider(client)
+
+    internal.trackOpenSessions(["parent"])
+    await internal.handleSyncSession("child", "parent")
+
+    // Clicking "Show" on a subagent notification opens the child session in its own tab,
+    // and closing that tab removes it from openSessionIds while it remains a synced child.
+    internal.trackOpenSessions(["parent", "child"])
+    internal.trackOpenSessions(["parent"])
+
+    expect(internal.openSessionIds).toEqual(new Set(["parent"]))
+    expect(internal.syncedChildSessions.has("child")).toBe(true)
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+
+    internal.handleEvent({
+      type: "permission.asked",
+      properties: {
+        id: "perm-2",
+        sessionID: "child",
+        permission: "bash",
+        patterns: ["echo ok"],
+        metadata: {},
+        always: [],
+      },
+    })
+    expect(sent).toContainEqual(
+      expect.objectContaining({
+        type: "permissionRequest",
+        permission: expect.objectContaining({ id: "perm-2", sessionID: "child" }),
+      }),
+    )
+
+    // Once released as a synced child, tracking cleans up normally.
+    internal.releaseChildSession("child")
+    expect(internal.syncedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+  })
 })
 
 describe("KiloProvider revert ordering", () => {
