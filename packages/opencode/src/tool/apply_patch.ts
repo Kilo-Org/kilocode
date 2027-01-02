@@ -18,6 +18,7 @@ import * as EncodedIO from "../kilocode/tool/encoded-io" // kilocode_change
 import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { assertMutablePath } from "../kilocode/agent-manager/protection" // kilocode_change
+import { FilePermission } from "../kilocode/permission/file-pattern" // kilocode_change
 
 export const Parameters = Schema.Struct({
   patchText: Schema.String.annotate({ description: "The full patch text that describes all changes to be made" }),
@@ -229,13 +230,14 @@ export const ApplyPatchTool = Tool.define(
       }))
 
       // Check permissions if needed
-      const relativePaths = fileChanges.map((c) => path.relative(instance.worktree, c.filePath).replaceAll("\\", "/"))
       // kilocode_change start
+      const root = FilePermission.root(instance)
+      const relativePaths = fileChanges.map((c) => path.relative(root, c.filePath).replaceAll("\\", "/"))
       const patterns = [
         ...new Set(
           fileChanges.flatMap((change) =>
             (change.movePath ? [change.filePath, change.movePath] : [change.filePath]).map((file) =>
-              path.relative(instance.worktree, file).replaceAll("\\", "/"),
+              path.relative(root, file).replaceAll("\\", "/"),
             ),
           ),
         ),
