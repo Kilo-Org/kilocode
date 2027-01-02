@@ -214,6 +214,11 @@ function alive(pid: number): boolean {
   }
 }
 
+function shellCommand(file: string): string {
+  if (process.platform === "win32") return `${process.execPath} ${file}`
+  return `'${process.execPath.replaceAll("'", "'\\''")}' '${file.replaceAll("'", "'\\''")}'`
+}
+
 describe("lifecycle daemon helpers", () => {
   test("stops a daemon if startup fails after the daemon has started", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-daemon-start-"))
@@ -390,21 +395,30 @@ setInterval(() => {}, 1000)
   }, 10_000)
 
   test("email code command drains stderr before reading stdout", async () => {
-    const script = `process.stderr.write("x".repeat(200000)); process.stdout.write("123456\\n")`
-    const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`
-    await expect(emailCodeFromCommand(command, "tui@example.test", new AbortController().signal)).resolves.toBe(
-      "123456",
-    )
+    const name = `.kilo-email-drain-${process.pid}-${Date.now()}.js`
+    const file = join(process.cwd(), name)
+    writeFileSync(file, `process.stderr.write("x".repeat(200000)); process.stdout.write("123456\\n")`)
+    try {
+      await expect(
+        emailCodeFromCommand(shellCommand(name), "tui@example.test", new AbortController().signal),
+      ).resolves.toBe("123456")
+    } finally {
+      rmSync(file, { force: true })
+    }
   }, 10_000)
 
   test("email code command abort terminates its process tree", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-email-abort-"))
     const pidFile = join(root, "pid")
+    const name = `.kilo-email-abort-${process.pid}-${Date.now()}.js`
+    const file = join(process.cwd(), name)
     try {
-      const script = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`
-      const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`
+      writeFileSync(
+        file,
+        `const { writeFileSync } = require("node:fs")\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid))\nprocess.on("SIGTERM", () => {})\nsetInterval(() => {}, 1000)\n`,
+      )
       const controller = new AbortController()
-      const pending = emailCodeFromCommand(command, "tui@example.test", controller.signal)
+      const pending = emailCodeFromCommand(shellCommand(name), "tui@example.test", controller.signal)
       const deadline = Date.now() + 5_000
       while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(20)
       expect(existsSync(pidFile)).toBe(true)
@@ -416,6 +430,7 @@ setInterval(() => {}, 1000)
       while (alive(pid) && Date.now() < exitDeadline) await Bun.sleep(20)
       expect(alive(pid)).toBe(false)
     } finally {
+      rmSync(file, { force: true })
       rmSync(root, { recursive: true, force: true })
     }
   }, 10_000)

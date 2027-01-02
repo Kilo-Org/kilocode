@@ -68,62 +68,55 @@ function utsServer() {
   return { server, state }
 }
 
-function daemonScript() {
+function daemonServer() {
+  const sessions: unknown[] = []
+  const token = "a2lsbzp0ZXN0"
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const url = new URL(request.url)
+      if (request.headers.get("authorization") !== `Basic ${token}`) return new Response("no", { status: 401 })
+      if (url.pathname === "/session" && request.method === "GET") return Response.json(sessions)
+      if (url.pathname === "/session" && request.method === "POST") {
+        sessions.push({ id: "ses_1", title: "probe" })
+        return Response.json(sessions.at(-1))
+      }
+      return new Response("no", { status: 404 })
+    },
+  })
+  return { server, origin: `http://127.0.0.1:${server.port}`, token, sessions }
+}
+
+function daemonScript(input: { url: string; token: string; pid: number }) {
   return `
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 const dir = join(process.env.XDG_STATE_HOME, "kilo")
 const file = join(dir, "daemon.json")
-const sessions = []
-const token = "a2lsbzp0ZXN0"
 const cmd = process.argv[2]
+const state = {
+  pid: ${input.pid},
+  hostname: "127.0.0.1",
+  port: Number(new URL(${JSON.stringify(input.url)}).port),
+  url: ${JSON.stringify(input.url)},
+  username: "kilo",
+  password: "test",
+  token: ${JSON.stringify(input.token)},
+  version: "test",
+  startedAt: new Date().toISOString(),
+  log: "daemon.log",
+}
 async function main() {
-  if (cmd === "serve") {
-    const server = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch(request) {
-        const url = new URL(request.url)
-        if (request.headers.get("authorization") !== "Basic " + token) return new Response("no", { status: 401 })
-        if (url.pathname === "/session" && request.method === "GET") return Response.json(sessions)
-        if (url.pathname === "/session" && request.method === "POST") {
-          sessions.push({ id: "ses_1", title: "probe" })
-          return Response.json(sessions.at(-1))
-        }
-        return new Response("no", { status: 404 })
-      },
-    })
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(
-      file,
-      JSON.stringify({
-        pid: process.pid,
-        hostname: "127.0.0.1",
-        port: 0,
-        url: server.url.origin,
-        username: "kilo",
-        password: "test",
-        token,
-        version: "test",
-        startedAt: new Date().toISOString(),
-        log: "daemon.log",
-      }),
-    )
-    setInterval(() => {}, 1000)
-    return
-  }
   if (cmd === "start") {
     if (existsSync(file)) {
       const existing = JSON.parse(readFileSync(file, "utf8"))
       console.log(JSON.stringify({ running: true, reused: true, started: false, health: { healthy: true, version: "test" }, state: { pid: existing.pid, url: existing.url } }))
       return
     }
-    const child = Bun.spawn([process.execPath, import.meta.path, "serve"], { stdio: ["ignore", "ignore", "ignore"], env: process.env })
-    child.unref()
-    const deadline = Date.now() + 4000
-    while (!existsSync(file) && Date.now() < deadline) await Bun.sleep(20)
-    const state = JSON.parse(readFileSync(file, "utf8"))
-    console.log(JSON.stringify({ running: true, reused: false, started: true, health: { healthy: true, version: "test" }, state: { pid: state.pid, url: state.url, hostname: "127.0.0.1", port: 0, username: "kilo", version: "test", startedAt: state.startedAt, log: "daemon.log" } }))
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(file, JSON.stringify(state))
+    console.log(JSON.stringify({ running: true, reused: false, started: true, health: { healthy: true, version: "test" }, state }))
     return
   }
   if (cmd === "status") {
@@ -131,14 +124,8 @@ async function main() {
     return
   }
   if (cmd === "stop") {
-    let stopped = false
-    if (existsSync(file)) {
-      try {
-        process.kill(JSON.parse(readFileSync(file, "utf8")).pid, "SIGTERM")
-        stopped = true
-      } catch {}
-      rmSync(file, { force: true })
-    }
+    const stopped = existsSync(file)
+    rmSync(file, { force: true })
     console.log(JSON.stringify({ stopped, running: false, stale: false, file }))
   }
 }
@@ -252,17 +239,22 @@ describe("tui.lifecycle harness run", () => {
   test("drives the registered flow with daemon, local UTS sign-in, marks and evidence", async () => {
     const root = mkdtempSync(join(tmpdir(), "kilo-lifecycle-"))
     const uts = utsServer()
+    const daemon = daemonServer()
+    const issuer = `http://127.0.0.1:${uts.server.port}`
     try {
       const project = join(root, "project")
       mkdirSync(project, { recursive: true })
-      writeFileSync(join(project, "daemon"), daemonScript())
+      writeFileSync(
+        join(project, "daemon"),
+        daemonScript({ url: daemon.origin, token: daemon.token, pid: process.pid }),
+      )
       const connection = {
         version: 1 as const,
         instanceId: "iso-1",
         origins: {
           web: "http://localhost:39999",
           aiGateway: "http://localhost:39998",
-          uts: uts.server.url.origin,
+          uts: issuer,
           eventService: "http://localhost:39997",
           sessionIngest: "http://localhost:39996",
         },
@@ -275,7 +267,7 @@ describe("tui.lifecycle harness run", () => {
       }
       const result = await runSession({
         binary: process.execPath,
-        args: ["-e", tuiScript(uts.server.url.origin)],
+        args: ["-e", tuiScript(issuer)],
         flow: "tui.lifecycle",
         cwd: project,
         timeoutMs: 60_000,
@@ -318,7 +310,7 @@ describe("tui.lifecycle harness run", () => {
       uts.state.decision = undefined
       const replay = await replaySession(result.recording, {
         binary: process.execPath,
-        args: ["-e", tuiScript(uts.server.url.origin)],
+        args: ["-e", tuiScript(issuer)],
         flow: "tui.lifecycle",
         cwd: project,
         timeoutMs: 60_000,
@@ -329,6 +321,7 @@ describe("tui.lifecycle harness run", () => {
       expect(uts.state.decision).toMatchObject({ user_code: USER_CODE, approve: true })
     } finally {
       uts.server.stop(true)
+      daemon.server.stop(true)
       rmSync(root, { recursive: true, force: true })
     }
   }, 120_000)
