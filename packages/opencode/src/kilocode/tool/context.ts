@@ -107,7 +107,10 @@ export const CompactTool = Tool.define(
             return yield* Effect.fail(new Error("Cannot compact: this session has no model"))
           }
 
-          yield* compaction.create({ sessionID: ctx.sessionID, agent: ctx.agent, model, auto: false })
+          // auto: true so the compaction path sends the synthetic continue
+          // turn after summarising; with false the turn just ends and the
+          // agent never resumes its task.
+          yield* compaction.create({ sessionID: ctx.sessionID, agent: ctx.agent, model, auto: true })
 
           return {
             title: "context compaction scheduled",

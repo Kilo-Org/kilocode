@@ -199,7 +199,7 @@ describe("kilocode.tool.context", () => {
             sessionID: "ses_test",
             agent: "build",
             model: { providerID: "test", modelID: "test-model" },
-            auto: false,
+            auto: true,
           },
         ])
       }),
@@ -216,7 +216,7 @@ describe("kilocode.tool.context", () => {
             sessionID: "ses_test",
             agent: "build",
             model: { providerID: "test", modelID: "test-model" },
-            auto: false,
+            auto: true,
           },
         ])
       }),
