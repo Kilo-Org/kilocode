@@ -901,11 +901,13 @@ describe("GitStatsPoller", () => {
 
   it("uses the recorded worktree base for local stats", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-local-stats-worktree-"))
+    const gitdir = path.join(root, "gitdir")
     const bases: string[] = []
     try {
-      fs.mkdirSync(path.join(root, ".git"))
+      fs.mkdirSync(gitdir)
+      fs.writeFileSync(path.join(root, ".git"), `gitdir: ${gitdir}\n`)
       fs.writeFileSync(
-        path.join(root, ".git", "kilo-agent-manager-metadata.json"),
+        path.join(gitdir, "kilo-agent-manager-metadata.json"),
         JSON.stringify({ sessionId: "ses_test", parentBranch: "develop", remote: "origin" }),
       )
       const emitted: Array<{ files: number; additions: number; deletions: number; ahead: number; behind: number }> = []
@@ -922,6 +924,7 @@ describe("GitStatsPoller", () => {
         intervalMs: 500,
         git: gitOps(async (args) => {
           if (args[0] === "rev-list" && args[1] === "--left-right") return "1\t2"
+          if (args[0] === "rev-parse" && args[1] === "--verify") return "abc123"
           if (args[0] === "rev-parse") throw new Error("no upstream")
           if (args[0] === "ls-remote") return "ref: refs/heads/main\tHEAD\nabc123\tHEAD"
           return ""
@@ -933,6 +936,49 @@ describe("GitStatsPoller", () => {
       poller.stop()
 
       expect(bases[0]).toBe("origin/develop")
+      expect(emitted[0]).toEqual({ branch: "feature", files: 1, additions: 2, deletions: 1, ahead: 2, behind: 1 })
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("falls back to the default base when the recorded worktree base no longer resolves", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-local-stats-stale-worktree-"))
+    const gitdir = path.join(root, "gitdir")
+    const bases: string[] = []
+    try {
+      fs.mkdirSync(gitdir)
+      fs.writeFileSync(path.join(root, ".git"), `gitdir: ${gitdir}\n`)
+      fs.writeFileSync(
+        path.join(gitdir, "kilo-agent-manager-metadata.json"),
+        JSON.stringify({ sessionId: "ses_test", parentBranch: "develop", remote: "origin" }),
+      )
+      const emitted: Array<{ files: number; additions: number; deletions: number; ahead: number; behind: number }> = []
+      const poller = new GitStatsPoller({
+        getWorktrees: () => [],
+        getWorkspaceRoot: () => root,
+        source: source(async (_dir, base) => {
+          bases.push(base)
+          return diff(2, 1)
+        }, "feature"),
+        onStats: () => undefined,
+        onLocalStats: (stats) => emitted.push(stats),
+        log: () => undefined,
+        intervalMs: 500,
+        git: gitOps(async (args) => {
+          if (args[0] === "rev-list" && args[1] === "--left-right") return "1\t2"
+          if (args[0] === "rev-parse" && args[1] === "--verify") throw new Error("missing ref")
+          if (args[0] === "rev-parse") throw new Error("no upstream")
+          if (args[0] === "ls-remote") return "ref: refs/heads/main\tHEAD\nabc123\tHEAD"
+          return ""
+        }),
+      })
+
+      poller.setEnabled(true)
+      await waitFor(() => emitted.length >= 1)
+      poller.stop()
+
+      expect(bases[0]).toBe("origin/main")
       expect(emitted[0]).toEqual({ branch: "feature", files: 1, additions: 2, deletions: 1, ahead: 2, behind: 1 })
     } finally {
       fs.rmSync(root, { recursive: true, force: true })

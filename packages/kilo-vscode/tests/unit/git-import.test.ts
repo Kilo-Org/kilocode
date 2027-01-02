@@ -183,10 +183,18 @@ describe("parseForEachRefOutput", () => {
     expect(dates.has("HEAD")).toBe(false)
   })
 
-  it("keeps branch names containing HEAD", () => {
-    const raw = "refs/heads/feature/HEADER\t2025-01-01T00:00:00+00:00"
-    const { locals } = parseForEachRefOutput(raw)
+  it("keeps branch names containing HEAD and skips only remote HEAD symrefs", () => {
+    const raw = [
+      "refs/heads/feature/HEADER\t2025-01-01T00:00:00+00:00",
+      "refs/heads/feature/HEAD\t2025-01-01T00:00:00+00:00",
+      "refs/remotes/origin/HEAD\t2025-01-01T00:00:00+00:00",
+      "refs/remotes/origin/feature/HEAD\t2025-01-01T00:00:00+00:00",
+    ].join("\n")
+    const { locals, remotes } = parseForEachRefOutput(raw, true)
     expect(locals.has("feature/HEADER")).toBe(true)
+    expect(locals.has("feature/HEAD")).toBe(true)
+    expect(remotes.has("origin/HEAD")).toBe(false)
+    expect(remotes.has("origin/feature/HEAD")).toBe(true)
   })
 
   it("local branch takes priority for date when both exist", () => {

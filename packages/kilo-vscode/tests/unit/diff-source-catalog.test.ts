@@ -175,6 +175,9 @@ describe("DiffSourceCatalog.listWorkspaceBranches", () => {
       Bun.spawnSync(["git", "add", "seed.txt"], { cwd: dir })
       Bun.spawnSync(["git", "commit", "-m", "seed"], { cwd: dir })
       Bun.spawnSync(["git", "checkout", "-b", "feature"], { cwd: dir })
+      Bun.spawnSync(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: dir })
+      Bun.spawnSync(["git", "update-ref", "refs/remotes/origin/develop", "HEAD"], { cwd: dir })
+      Bun.spawnSync(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], { cwd: dir })
 
       const cat = makeCatalog()
       const auto = await cat.listWorkspaceBranches(undefined, dir, "origin/develop")
@@ -187,6 +190,10 @@ describe("DiffSourceCatalog.listWorkspaceBranches", () => {
       expect(override?.autoBase).toBe("origin/develop")
       expect(override?.currentBase).toBe("release/1.0")
       expect(override?.isAuto).toBe(false)
+
+      const stale = await cat.listWorkspaceBranches(undefined, dir, "origin/missing")
+      expect(stale?.autoBase).toBe("origin/main")
+      expect(stale?.currentBase).toBe("origin/main")
       cat.dispose()
     } finally {
       await fs.rm(dir, { recursive: true, force: true })

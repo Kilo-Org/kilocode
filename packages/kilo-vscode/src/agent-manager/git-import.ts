@@ -102,7 +102,7 @@ export function parseForEachRefOutput(
   for (const line of raw.split("\n")) {
     if (!line) continue
     const [ref, date] = line.split("\t")
-    if (ref.endsWith("/HEAD")) continue
+    if (/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue
 
     if (ref.startsWith("refs/heads/")) {
       const name = ref.slice(11)

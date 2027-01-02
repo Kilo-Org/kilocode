@@ -4,6 +4,7 @@ import * as fs from "fs/promises"
 import { spawn } from "../util/process"
 import type { GitExecutable } from "../util/git-executable"
 import { simpleGit } from "simple-git"
+import { validateGitRef } from "./git-import"
 import {
   parseWorktreeList,
   normalizePath,
@@ -227,6 +228,17 @@ export class GitOps {
   /** Return the name of the currently checked-out branch, or `"HEAD"` if detached. */
   async currentBranch(cwd: string): Promise<string> {
     return this.raw(["rev-parse", "--abbrev-ref", "HEAD"], cwd).catch(() => "")
+  }
+
+  /** Return true when `ref` resolves to a commit in `cwd`. */
+  async refExists(cwd: string, ref: string): Promise<boolean> {
+    try {
+      validateGitRef(ref, "ref")
+    } catch {
+      return false
+    }
+    const resolved = await this.raw(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd).catch(() => "")
+    return resolved.trim().length > 0
   }
 
   async root(cwd: string): Promise<string | undefined> {

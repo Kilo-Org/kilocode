@@ -14,8 +14,11 @@ export async function resolveLocalDiffTarget(
 
   const recorded = await readWorktreeBase(root)
   if (recorded) {
-    log(`Local diff: using recorded worktree base=${recorded}`)
-    return { directory: root, baseBranch: recorded }
+    if (await gitOps.refExists(root, recorded)) {
+      log(`Local diff: using recorded worktree base=${recorded}`)
+      return { directory: root, baseBranch: recorded }
+    }
+    log(`Local diff: recorded worktree base=${recorded} does not resolve, falling back`)
   }
 
   const branch = await gitOps.currentBranch(root)

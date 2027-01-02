@@ -1368,6 +1368,9 @@ describe("resolveLocalDiffTarget + revertFile", () => {
       runSync(repo, ["add", "seed.txt"])
       runSync(repo, ["commit", "-m", "seed"])
       runSync(repo, ["branch", "develop"])
+      runSync(repo, ["update-ref", "refs/remotes/origin/main", "main"])
+      runSync(repo, ["update-ref", "refs/remotes/origin/develop", "develop"])
+      runSync(repo, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
       runSync(repo, ["worktree", "add", "-b", "feature", wt, "develop"])
       const gitdir = runSync(wt, ["rev-parse", "--absolute-git-dir"])
       await fs.writeFile(
@@ -1379,6 +1382,10 @@ describe("resolveLocalDiffTarget + revertFile", () => {
       const target = await resolveLocalDiffTarget(git(), () => undefined, wt)
 
       expect(target).toEqual({ directory: wt, baseBranch: "origin/develop" })
+
+      runSync(repo, ["update-ref", "-d", "refs/remotes/origin/develop"])
+      const fallback = await resolveLocalDiffTarget(git(), () => undefined, wt)
+      expect(fallback).toEqual({ directory: wt, baseBranch: "origin/main" })
     } finally {
       await fs.rm(root, { recursive: true, force: true })
     }

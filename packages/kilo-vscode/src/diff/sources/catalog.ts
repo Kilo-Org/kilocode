@@ -146,12 +146,13 @@ export class DiffSourceCatalog implements vscode.Disposable {
     if (!root) return undefined
 
     const git = this.ensureBranchGit()
+    const recorded = recordedBase && (await git.refExists(root, recordedBase)) ? recordedBase : undefined
     const [{ branches, defaultBranch }, autoTarget, head] = await Promise.all([
       git.listBranches(root),
-      recordedBase ? undefined : resolveLocalDiffTarget(git, this.branchLog, root),
+      recorded ? undefined : resolveLocalDiffTarget(git, this.branchLog, root),
       git.currentBranch(root),
     ])
-    const autoBase = recordedBase ?? autoTarget?.baseBranch
+    const autoBase = recorded ?? autoTarget?.baseBranch
     const currentBase = override ?? autoBase
     const currentBranch = head && head !== "HEAD" ? head : undefined
     return {
