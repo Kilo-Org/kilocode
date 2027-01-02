@@ -128,6 +128,23 @@ describe("sandbox Git mutation classification", () => {
     expect(mutates("npm run git-status")).toBe(false)
   })
 
+  test("treats quoted metacharacters as argument data, not operators", () => {
+    expect(mutates("git commit -m 'Test sandbox approval' -m 'First sentence; second sentence.'")).toBe(true)
+    expect(mutates('git commit -m "a; b"')).toBe(true)
+    expect(mutates("git commit -m 'a && b | c > d'")).toBe(true)
+    expect(mutates("git commit -m a\\;b")).toBe(true)
+    expect(mutates("git branch --list 'release;*'")).toBe(false)
+    expect(mutates("git config --get 'user;name'")).toBe(false)
+    expect(mutates("git branch --list ' -d '")).toBe(false)
+    expect(mutates("git commit -m 'unbalanced; quote")).toBe(false)
+    expect(mutates("git commit -m 'line 1\nline 2'")).toBe(true)
+    expect(mutates("git commit -m 'a `b` c'")).toBe(true)
+    expect(mutates('git commit -m "a `b` c"')).toBe(true)
+    expect(mutates('git commit -m "a $(b) c"')).toBe(true)
+    expect(mutates('git commit -m "release $(date)"')).toBe(true)
+    expect(mutates('git log --format="$(date)"')).toBe(false)
+  })
+
   test("classifies Git mutations inside compound shell commands", () => {
     expect(mutates("git add .")).toBe(true)
     expect(mutates("git add . && git commit -m message")).toBe(false)
