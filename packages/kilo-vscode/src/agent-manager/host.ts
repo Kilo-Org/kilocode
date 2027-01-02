@@ -157,6 +157,9 @@ export interface Host {
   /** Whether background worktree pre-warming is enabled. */
   worktreePool(): boolean
 
+  /** Whether Kilo may write worktree patterns to .git/info/exclude. */
+  gitExclude?(): boolean
+
   /** Listen for changes to the worktree pre-warming setting. */
   onDidChangeWorktreePool(cb: (enabled: boolean) => void): Disposable
 
