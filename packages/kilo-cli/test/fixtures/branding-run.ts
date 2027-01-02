@@ -155,7 +155,7 @@ export async function temporary() {
   return { path: directory, [Symbol.asyncDispose]: () => rm(directory, { recursive: true, force: true }) }
 }
 
-export async function run(command: string[], root: string, hosted: boolean, exitCode = 0) {
+export async function run(command: string[], root: string, hosted: boolean, exitCode = 0, env: Record<string, string> = {}) {
   const child = Bun.spawn(command, {
     cwd: repo,
     env: {
@@ -175,6 +175,7 @@ export async function run(command: string[], root: string, hosted: boolean, exit
       TEMP: root,
       TMP: root,
       KILO_BRANDING_TEST_HOSTED: hosted ? "1" : "0",
+      ...env,
     },
     stdout: "pipe",
     stderr: "pipe",

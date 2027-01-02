@@ -16,15 +16,24 @@ test.each([undefined, "0", "1"])("startup defaults preserve an explicit host set
 test("KILO_ variables reach their OPENCODE_ name, and the Kilo name wins", () => {
   const env: Record<string, string | undefined> = {
     KILO_CLIENT: "kilo",
+    KILO_CONFIG_CONTENT_FILE: "/proc/self/fd/3",
     OPENCODE_CLIENT: "opencode",
     KILO_DISABLE_AUTOUPDATE: "1",
     OPENCODE_MODELS_URL: "https://models.example.test",
   }
   translate(env)
   expect(env.OPENCODE_CLIENT).toBe("kilo")
+  expect(env.OPENCODE_CONFIG_CONTENT_FILE).toBe("/proc/self/fd/3")
+  expect(env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
   expect(env.OPENCODE_TUI_KEYLESS_PROVIDER).toBe("kilo")
   expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1")
   expect(env.OPENCODE_MODELS_URL).toBe("https://models.example.test")
+})
+
+test("conflicting Kilo and OpenCode overlay paths are rejected", () => {
+  expect(() => translate({ KILO_CONFIG_CONTENT_FILE: "first", OPENCODE_CONFIG_CONTENT_FILE: "second" })).toThrow(
+    "must name the same file",
+  )
 })
 
 test("KILO_TEST_HOME overrides the home directory as OPENCODE_TEST_HOME", () => {

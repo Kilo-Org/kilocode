@@ -23,6 +23,7 @@ if (!process.env.OPENCODE_TEST_HOME) {
   process.env.OPENCODE_CONFIG_DIR = path.join(home, ".config", "opencode")
   delete process.env.OPENCODE_CONFIG
   delete process.env.OPENCODE_CONFIG_CONTENT
+  delete process.env.OPENCODE_CONFIG_CONTENT_FILE // kilocode_change
   process.env.TMPDIR = temporary
   if (process.platform === "win32") {
     process.env.USERPROFILE = home

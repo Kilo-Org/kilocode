@@ -11,6 +11,7 @@
 export const names = [
   "CLIENT",
   "CONFIG_CONTENT",
+  "CONFIG_CONTENT_FILE",
   "DISABLE_AUTOUPDATE",
   "DISABLE_CLAUDE_CODE",
   "DISABLE_CLAUDE_CODE_PROMPT",
@@ -36,13 +37,21 @@ export const storage = ["CONFIG", "CONFIG_DIR", "DB"] as const
 
 /**
  * Copies each set KILO_<NAME> of `names`, and each set KILO2_<NAME> of `storage`, to OPENCODE_<NAME>. The Kilo name
- * wins when both are set. A v1 KILO_CONFIG, KILO_CONFIG_DIR or KILO_DB has no effect.
+ * wins except for conflicting overlay paths. A v1 KILO_CONFIG, KILO_CONFIG_DIR or KILO_DB has no effect.
  */
 export function translate(env: Record<string, string | undefined>) {
+  if (
+    env.KILO_CONFIG_CONTENT_FILE !== undefined &&
+    env.OPENCODE_CONFIG_CONTENT_FILE !== undefined &&
+    env.KILO_CONFIG_CONTENT_FILE !== env.OPENCODE_CONFIG_CONTENT_FILE
+  ) {
+    throw new Error("KILO_CONFIG_CONTENT_FILE and OPENCODE_CONFIG_CONTENT_FILE must name the same file")
+  }
   for (const name of names) {
     const value = env[`KILO_${name}`]
     if (value !== undefined) env[`OPENCODE_${name}`] = value
   }
+  delete env.KILO_CONFIG_CONTENT_FILE
   for (const name of storage) {
     const value = env[`KILO2_${name}`]
     if (value !== undefined) env[`OPENCODE_${name}`] = value

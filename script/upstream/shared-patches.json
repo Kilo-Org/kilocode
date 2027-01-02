@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 217,
-    "markedLines": 5394,
+    "files": 219,
+    "markedLines": 5410,
     "unmarkedLines": 1242,
     "deletedFiles": 1
   },
@@ -222,6 +222,14 @@
       "rung": 3,
       "seam": "Add a `test:ci` script that runs the Kilo test runner (script/kilocode/test/test-runner.ts) in balanced shards for CI. Turborepo runs only package.json scripts, so the sharded task needs a script in each sharded package (core, tui, cli); the package's own `test` script stays as it is and the runner calls it with file arguments.",
       "unmarked": "JSON has no comments."
+    },
+    "packages/core/script/test.ts": {
+      "rung": 3,
+      "seam": "The core runner must clear the file-backed overlay alongside inline content before spawning tests. No host hook runs before the runner builds its environment."
+    },
+    "packages/core/test/preload.ts": {
+      "rung": 3,
+      "seam": "Direct Bun test runs bypass the runner. Clear the file-backed overlay before importing core so a test never consumes the caller's config descriptor."
     },
     "packages/core/src/config.ts": {
       "rung": 3,
