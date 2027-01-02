@@ -621,7 +621,7 @@ export function temperature(model: Provider.Model) {
     return GEMINI_MODELS_WITH_SAMPLING_DEFAULTS.some((model) => model.test(id)) ? 1.0 : undefined
   if (id.includes("glm-4.6")) return 1.0
   if (id.includes("glm-4.7")) return 1.0
-  if (id.includes("minimax-m2")) return 1.0
+  if (id.includes("minimax-m2") || id.includes("minimax-m4")) return 1.0
   if (id.includes("kimi-k2")) {
     // kimi-k2-thinking & kimi-k2.5 && kimi-k2p5 && kimi-k2-5
     if (["thinking", "k2.", "k2p", "k2-5"].some((s) => id.includes(s))) {
@@ -869,7 +869,7 @@ export function variants(model: Provider.Model): Record<string, Record<string, a
     (name) => id.includes(name) || model.api.id.toLowerCase().includes(name),
   )
   if (
-    model.api.id.toLowerCase().includes("minimax-m3") &&
+    ["minimax-m3", "minimax-m4"].some((name) => model.api.id.toLowerCase().includes(name)) &&
     ["@ai-sdk/anthropic", "@ai-sdk/openai-compatible"].includes(model.api.npm)
   ) {
     if (["nvidia", "lilac"].includes(model.providerID)) {
@@ -1584,7 +1584,7 @@ export function options(input: {
 
   const modelId = input.model.api.id.toLowerCase()
   // MiniMax's Anthropic interface defaults thinking off, unlike Chat Completions.
-  if (modelId.includes("minimax-m3") && input.model.api.npm === "@ai-sdk/anthropic") {
+  if (["minimax-m3", "minimax-m4"].some((name) => modelId.includes(name)) && input.model.api.npm === "@ai-sdk/anthropic") {
     result["thinking"] = { type: "adaptive" }
   }
 
