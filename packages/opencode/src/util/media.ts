@@ -6,7 +6,7 @@ export function isPdfAttachment(mime: string) {
 }
 
 export function isMedia(mime: string) {
-  return mime.startsWith("image/") || isPdfAttachment(mime)
+  return mime.startsWith("image/") || mime.startsWith("audio/") || isPdfAttachment(mime) // kilocode_change - audio tool results use the same media gates as images
 }
 
 // kilocode_change start

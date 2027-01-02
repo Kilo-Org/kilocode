@@ -583,6 +583,26 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 mime: contentItem.mimeType,
                 url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
               })
+            // kilocode_change start - gate MCP audio like other tool-result media: size, MIME, and model audio input
+            } else if (contentItem.type === "audio") {
+              const mime = contentItem.mimeType
+              const size = base64Size(contentItem.data)
+              if (!mime.startsWith("audio/")) {
+                textParts.push(`[Audio MCP content omitted: ${mime} is not a supported attachment type]`)
+              } else if (size > MAX_MCP_RESOURCE_BLOB_BYTES) {
+                textParts.push(
+                  `[Audio MCP content omitted: ${mime}, ${formatBytes(size)} exceeds ${formatBytes(MAX_MCP_RESOURCE_BLOB_BYTES)}]`,
+                )
+              } else if (!input.model.capabilities?.input?.audio) {
+                textParts.push("[Audio MCP content omitted: this model does not support audio input]")
+              } else {
+                attachments.push({
+                  type: "file",
+                  mime,
+                  url: `data:${mime};base64,${contentItem.data}`,
+                })
+              }
+            // kilocode_change end
             } else if (contentItem.type === "resource") {
               const { resource } = contentItem
               if (resource.text) textParts.push(resource.text)
@@ -608,7 +628,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                   filename: resource.uri,
                 })
               }
+            // kilocode_change start - resource_link is a valid MCP tool result; dropping it yields an empty success
+            } else if (contentItem.type === "resource_link") {
+              textParts.push(`${contentItem.name}: ${contentItem.uri}`)
             }
+            // kilocode_change end
           }
 
           const truncated = yield* truncate.output(textParts.join("\n\n"), {}, input.agent)
