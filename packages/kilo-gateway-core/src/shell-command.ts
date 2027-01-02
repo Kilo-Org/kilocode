@@ -137,11 +137,13 @@ function word(input: string, from: number): Word | undefined {
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/
 const PREFACE = new Set(["!", "-", "command", "builtin", "exec", "time", "env", "coproc", "noglob", "nocorrect"])
-const REDIRECT_OPERATOR = /^(?:&>>|&>|>>|>\||<<<|<<-|<<|<>|>&|<&|>|<)/
-const REDIRECT = /^(?:\d+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:&>>|&>|>>|>\||<<<|<<-|<<|<>|>&|<&|>|<)/
+const REDIRECT_OPERATOR = /(?:&>>|&>|>>|>\||<<<|<<-|<<|<>|>&|<&|>|<)/y
+const REDIRECT = /(?:\d+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:&>>|&>|>>|>\||<<<|<<-|<<|<>|>&|<&|>|<)/y
 
 function redirectAt(input: string, index: number, boundary: boolean) {
-  const match = (boundary ? REDIRECT : REDIRECT_OPERATOR).exec(input.slice(index))
+  const pattern = boundary ? REDIRECT : REDIRECT_OPERATOR
+  pattern.lastIndex = index
+  const match = pattern.exec(input)
   if (!match) return 0
   const operator = match[0]
   const raw = operator.replace(/^(?:\d+|\{[^}]*\})/, "")
@@ -187,8 +189,8 @@ function normalizeAnsi(input: string, from: number) {
 }
 
 function normalizeDouble(input: string, from: number) {
-  let output = ""
-  let index = from
+  let output = '"'
+  let index = from + 1
   while (index < input.length) {
     const char = input[index]!
     const skip = continuation(input, index)

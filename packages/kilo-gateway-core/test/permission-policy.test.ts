@@ -337,6 +337,7 @@ describe("member policy schema and evaluator", () => {
           rules: [
             { pattern: "rm *", action: "deny" },
             { pattern: "git diff *", action: "deny" },
+            { pattern: "git diff a>b *", action: "deny" },
           ],
         },
       })
@@ -345,6 +346,8 @@ describe("member policy schema and evaluator", () => {
       for (const command of [
         "FOO=bar rm -rf x",
         'FOO="a b" BAR=1 rm -rf x',
+        'FOO="a>b" rm -rf x',
+        "FOO='a>b' rm -rf x",
         "'rm' -rf x",
         '"rm" -rf x',
         "$'rm' -rf x",
@@ -367,6 +370,8 @@ describe("member policy schema and evaluator", () => {
         "rm < input -rf x",
         "git 'diff' x",
         "git d\\iff x",
+        'git diff "a>b" x',
+        'git diff $"a>b" x',
         "git \\\ndiff x",
         'git "di\\\nff" x',
         "git >out diff x",
