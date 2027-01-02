@@ -7,6 +7,24 @@ description: "New features, improvements, bug fixes, and security updates in eac
 
 Kilo Desktop updates itself automatically on macOS and Windows, and tells you when an update is available on Linux (see [Updates](/docs/desktop/installation#updates)). To check which version you're running or to install an update, open the **About** section of the [General settings](/docs/desktop/settings/general#about).
 
+## Kilo Desktop 1.0.4
+
+Released December 24, 2026
+
+**What's new**
+
+- The agent can now open agent tabs and new sessions on its own, and hand off work to them. Kilo Desktop asks for approval before the agent starts another agent, and agent-opened tabs don't move focus away from your chat.
+- Right-click an agent chat tab and choose **Rename** to give it a name of your own.
+- When an **Ask** mode reply needs file changes, select **Switch to Code and continue** to switch the chat to the **Code** agent and ask it to make the changes from your last request.
+- Each session now tracks its pull request, so you can see its state in the session list, workspace board, and chat, and open it in your browser.
+- The **Local Model Server** settings page now includes the **NVIDIA Model Catalog**. On supported NVIDIA RTX GPUs on Windows and Linux, browse and download NVIDIA models without an account; they start from NVIDIA's local inference recipes.
+- On supported NVIDIA RTX GPUs on Windows and Linux, onboarding now offers the best local coding model for your hardware and can download it in the background while you finish setup.
+
+**Improvements and bug fixes**
+
+- On Windows, Kilo Desktop's Python components are now signed, so Smart App Control no longer blocks the local model server or notebooks.
+- Worktree cleanup now protects worktrees that have an open pull request and skips worktrees with uncommitted changes.
+
 ## Kilo Desktop 1.0.3
 
 Released December 18, 2026
