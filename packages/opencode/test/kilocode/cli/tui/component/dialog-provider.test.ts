@@ -28,6 +28,15 @@ describe("failedDescription", () => {
     expect(failedDescription("kilo", ["kilo"], failures)).toBe("(Not signed in — sign in to continue)")
   })
 
+  test("points at KILO_API_KEY instead of sign-in when the key caused the failure", () => {
+    for (const failure of [
+      { providerID: "kilo", kind: "unauthenticated" as const, credential: "key" as const },
+      { providerID: "kilo", kind: "unauthorized" as const, status: 401, credential: "key" as const },
+    ]) {
+      expect(failedDescription("kilo", ["kilo"], [failure])).toBe("(KILO_API_KEY not accepted — check it)")
+    }
+  })
+
   test("reports network failures", () => {
     const failures = [{ providerID: "kilo", kind: "network" as const }]
     expect(failedDescription("kilo", ["kilo"], failures)).toBe("(Couldn't reach the provider — check your connection)")

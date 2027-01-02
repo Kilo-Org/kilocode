@@ -25,6 +25,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import z from "zod"
 import { AccountContextError, type AccountReason, type WorkDenied } from "./account-context-wire"
+import { resolveKey } from "@/kilocode/provider/static-key"
 
 type Reason = "unavailable" | "unauthorized" | "invalid" | "update-required"
 type Unavailable = { status: "unavailable"; organization: string; reason: Reason; denial?: WorkDenied; local?: true }
@@ -225,6 +226,9 @@ function readManagedPolicy(version: string) {
 }
 
 async function managedSelection(override?: string): Promise<Selection> {
+  // A run authenticated by KILO_API_KEY does not use the managed login or its organization policy.
+  const key = resolveKey().kind
+  if (key === "key" || key === "proxy") return { status: "personal" }
   const window = serveAccount.windowOrganization()
   let org = override ?? window ?? undefined
   // A failed optional account lookup must not block local work, but an unverified selection — or any unreadable

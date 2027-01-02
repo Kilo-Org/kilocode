@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import z from "zod"
 import path from "path"
 import { realpathSync } from "node:fs"
@@ -39,7 +40,7 @@ import { serveAccount } from "@/kilocode/account/serve"
 import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
 import { waitForAccount } from "@/kilocode/account/wait"
 import { MAX_RETRY_AFTER_SECONDS } from "@/kilocode/account/wire"
-import { gatewayBase } from "@/kilocode/provider/uts-gateway"
+import { gatewayBase, KeyRejected, keyGateway } from "@/kilocode/provider/uts-gateway"
 
 const log = Log.create({ service: "kilocode-indexing" })
 const consent = new Map<string, boolean>()
@@ -99,6 +100,20 @@ async function readIndexingAccount(): Promise<IndexingAccount> {
   } catch (err) {
     return { problem: accountProblem(err) }
   }
+}
+
+/**
+ * The credential a run indexes with, as a stable revision: a KILO_API_KEY run names its key, organization and
+ * gateway by hash (or its refusal), any other run names the saved login. A change restarts indexing.
+ */
+function credentialRevision() {
+  const key = keyGateway()
+  if (!key) return accountRevision()
+  const value =
+    key.kind === "key"
+      ? [key.base, process.env.KILO_API_KEY?.trim() ?? "", process.env.KILO_ORG_ID?.trim() ?? ""]
+      : [key.message]
+  return "static:" + createHash("sha256").update(JSON.stringify(value)).digest("base64url")
 }
 
 function accountRevision() {
@@ -190,13 +205,19 @@ function embedding(input: IndexingConfigInput) {
   return { local: true }
 }
 
-async function model(input: IndexingConfigInput, managedBaseURL?: string, signal?: AbortSignal) {
+async function model(
+  input: IndexingConfigInput,
+  managedBaseURL?: string,
+  signal?: AbortSignal,
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>,
+) {
   if (input.embedderProvider !== "kilo" || !input.enabled) return input
 
   const catalog = await fetchKiloEmbeddingModelCatalog(
     managedBaseURL
       ? {
           managedBaseURL,
+          fetch,
           signal,
           attempts: 1,
           onError(issue) {
@@ -456,8 +477,14 @@ export namespace KiloIndexing {
       global,
     )
     const resolved = enrichKilo(indexingConfig, auth)
+    // KILO_API_KEY, when set, is the only Kilo credential for embeddings: the saved login is not read (D14).
+    const key = resolved.enabled && resolved.embedderProvider === "kilo" ? keyGateway() : undefined
     const managedBaseURL =
-      resolved.enabled && auth.managed && resolved.embedderProvider === "kilo" ? gatewayBase() : undefined
+      resolved.enabled && auth.managed && resolved.embedderProvider === "kilo"
+        ? key?.kind === "key"
+          ? key.base
+          : gatewayBase()
+        : undefined
     const authorize = async () => {
       await AppRuntime.runPromise(
         Effect.gen(function* () {
@@ -474,9 +501,15 @@ export namespace KiloIndexing {
     let catalogDeadline: AbortSignal | undefined
     try {
       if (managedBaseURL) {
-        const managed: NonNullable<Cache["managed"]> = { revision: accountRevision(), attempt }
+        const revision = credentialRevision
+        const managed: NonNullable<Cache["managed"]> = { revision: revision(), attempt }
         hit.managed = managed
-        const account = await readIndexingAccount()
+        const account: IndexingAccount =
+          key?.kind === "refused"
+            ? { disabled: true, problem: new EmbeddingProblem(key.message) }
+            : key
+              ? { version: "static" }
+              : await readIndexingAccount()
         if ("problem" in account) {
           const { problem } = account
           rememberProblem(managed, problem)
@@ -493,9 +526,9 @@ export namespace KiloIndexing {
         }
         const checkCurrent = () => {
           lifetime.throwIfAborted()
-          const revision = accountRevision()
-          if (revision === undefined) throw capture(new AccountError("", "store_unavailable"))
-          if (revision !== managed.revision) throw capture(new EmbeddingProblem(reconnect))
+          const now = revision()
+          if (now === undefined) throw capture(new AccountError("", "store_unavailable"))
+          if (now !== managed.revision) throw capture(new EmbeddingProblem(reconnect))
           if (managed.problem) throw managed.problem
         }
         transport = {
@@ -513,21 +546,22 @@ export namespace KiloIndexing {
               preparation.throwIfAborted()
               await waitForAccount(authorize(), preparation)
               preparation.throwIfAborted()
-              const response = await serveAccount.gateway(
-                account.version,
-                endpoint,
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json", [HEADER_FEATURE]: KILO_INDEXING_FEATURE },
-                  body,
-                  signal: preparation,
-                },
-                () => {
-                  checkCurrent()
-                  receiving = AbortSignal.any([request, AbortSignal.timeout(EMBEDDING_REQUEST_TIMEOUT_MS)])
-                  return receiving
-                },
-              )
+              const init = {
+                method: "POST",
+                headers: { "Content-Type": "application/json", [HEADER_FEATURE]: KILO_INDEXING_FEATURE },
+                body,
+                signal: preparation,
+              }
+              const dispatch = () => {
+                checkCurrent()
+                receiving = AbortSignal.any([request, AbortSignal.timeout(EMBEDDING_REQUEST_TIMEOUT_MS)])
+                return receiving
+              }
+              // The preparation deadline covers only setup; the request runs under its own timeout, as on the login path.
+              const response =
+                key?.kind === "key"
+                  ? await key.fetch(endpoint, { ...init, signal: dispatch() })
+                  : await serveAccount.gateway(account.version, endpoint, init, dispatch)
               if (!response.ok && response.status !== 400 && response.status !== 422) {
                 void response.body?.cancel().catch(() => {})
                 if (response.status === 401 || response.status === 403) throw new EmbeddingProblem(reconnect)
@@ -551,7 +585,7 @@ export namespace KiloIndexing {
               return { status: response.status, body: data }
             } catch (err) {
               worker.throwIfAborted()
-              throw capture(err)
+              throw capture(err instanceof KeyRejected ? new EmbeddingProblem(err.message) : err)
             }
           },
         }
@@ -563,6 +597,7 @@ export namespace KiloIndexing {
         resolved,
         managedBaseURL,
         catalogDeadline ? AbortSignal.any([lifetime, catalogDeadline]) : undefined,
+        key?.kind === "key" ? key.fetch : undefined,
       )
     } catch (err) {
       if (!lifetime.aborted && catalogDeadline?.aborted) {
@@ -759,7 +794,7 @@ export namespace KiloIndexing {
     managed.timer = setTimeout(
       Instance.bind(async () => {
         if (hit.disposed) return
-        const revision = accountRevision()
+        const revision = credentialRevision()
         const changed = revision !== undefined && revision !== managed.revision
         if (!changed && (managed.retryAt === undefined || performance.now() < managed.retryAt)) {
           watch(dir, hit)

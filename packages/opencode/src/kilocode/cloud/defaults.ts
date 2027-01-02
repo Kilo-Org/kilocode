@@ -1,7 +1,7 @@
 import { Agent } from "@/agent/agent"
 import { Config } from "@/config/config"
 import { KilocodeModelState } from "@/kilocode/config/model-state"
-import { readCatalog } from "@/kilocode/provider/uts-gateway"
+import { readManagedCatalog } from "@/kilocode/provider/uts-gateway"
 import { Effect, Schema } from "effect"
 import z from "zod"
 import { CloudAuth } from "./auth"
@@ -85,7 +85,8 @@ export namespace CloudDefaults {
 
   const managedModels = Effect.fn("CloudDefaults.models")(function* (deps: Deps) {
     if (deps.models) return yield* attempt(deps.models)
-    const catalog = yield* attempt(() => readCatalog())
+    // Cloud Agents run as the signed-in account, so their models come from its catalog, never from KILO_API_KEY.
+    const catalog = yield* attempt(() => readManagedCatalog())
     if (catalog?.status !== "managed") return undefined
     return new Set(Object.keys(catalog.models))
   })

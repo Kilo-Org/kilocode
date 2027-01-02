@@ -1154,6 +1154,8 @@ export const Failure = Schema.Struct({
   providerID: Schema.String,
   kind: Schema.Literals(["unauthorized", "unauthenticated", "network", "schema", "http"]),
   status: optionalOmitUndefined(Schema.Int),
+  // Set when KILO_API_KEY caused the failure, so clients point at the key instead of sign-in.
+  credential: optionalOmitUndefined(Schema.Literal("key")),
 }).annotate({ identifier: "ProviderFailure" })
 export type Failure = Types.DeepMutable<Schema.Schema.Type<typeof Failure>>
 // kilocode_change end

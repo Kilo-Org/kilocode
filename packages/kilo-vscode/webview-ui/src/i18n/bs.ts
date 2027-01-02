@@ -298,6 +298,7 @@ export const dict = {
   "provider.failure.unauthorized": "Vjerodajnice su odbijene (HTTP {{status}}). Prijavite se ponovo.",
   "provider.failure.unauthorizedNoStatus": "Vjerodajnice su odbijene. Prijavite se ponovo.",
   "provider.failure.unauthenticated": "Niste prijavljeni.",
+  "provider.failure.key": "KILO_API_KEY nije prihvaćen. Provjerite ga ili ga uklonite.",
   "provider.failure.network": "Nije moguće doći do provajdera. Provjerite svoju vezu.",
   "provider.failure.http": "Greška provajdera (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Greška provajdera.",

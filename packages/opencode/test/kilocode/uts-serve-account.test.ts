@@ -30,8 +30,19 @@ import { Session } from "../../src/session/session"
 import { Storage } from "../../src/storage/storage"
 import { TestConfig } from "../fixture/config"
 import { testEffect } from "../lib/effect"
-import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
-import { AccountError, client, environment, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
+import {
+  accountStoreVersion,
+  withAccountStore,
+  type AccountRecord,
+  type AccountStore,
+} from "../../src/kilocode/account/store"
+import {
+  AccountError,
+  client,
+  environment,
+  type AccountClient,
+  type ValidatedProfile,
+} from "../../src/kilocode/account/uts"
 import { PROVIDER, provider } from "../../src/kilocode/session-hosting/kilo-cloud"
 import type { Provider } from "../../src/kilocode/session-hosting/types"
 import { testHostedEnv } from "./session-hosting/hosted-account-fixture"
@@ -41,7 +52,8 @@ import { tmpdir as workspaceFixture } from "../fixture/fixture"
 
 const sid = randomUUID()
 const sub = "fixture-subject"
-const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+const refresh =
+  "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
 const grant = { sub, sid, refresh, key: "fixture-key" }
 const profile = { email: "fixture@example.invalid", name: "Fixture" }
 const signedIn = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
@@ -67,7 +79,10 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     verify(subject) {
       storeState.pending = subject
     },
-    async read() { counts.read++; return storeState.record },
+    async read() {
+      counts.read++
+      return storeState.record
+    },
     async write(value, signal) {
       signal?.throwIfAborted()
       if (faults.write === value.phase) throw new AccountError("private keyring diagnostic", "store_unavailable")
@@ -80,16 +95,32 @@ function fixture(timeout?: number, oauth?: AccountClient) {
         storeState.pending = null
       }
     },
-    async rememberPolicy() { throw new Error("unexpected policy grant") },
-    async cachePolicy() { throw new Error("unexpected policy cache") },
-    async cachedPolicy() { return undefined },
-    latestCachedOrganization() { return undefined },
-    evictPolicy() { throw new Error("unexpected policy eviction") },
-    windowOrganization() { return undefined },
+    async rememberPolicy() {
+      throw new Error("unexpected policy grant")
+    },
+    async cachePolicy() {
+      throw new Error("unexpected policy cache")
+    },
+    async cachedPolicy() {
+      return undefined
+    },
+    latestCachedOrganization() {
+      return undefined
+    },
+    evictPolicy() {
+      throw new Error("unexpected policy eviction")
+    },
+    windowOrganization() {
+      return undefined
+    },
     rememberWindowOrganization() {},
     clearWindowOrganization() {},
-    async acknowledgePolicy() { throw new Error("unexpected policy acknowledgement") },
-    async policyRevocations() { return { grants: [], recovery: "complete", failed: false } },
+    async acknowledgePolicy() {
+      throw new Error("unexpected policy acknowledgement")
+    },
+    async policyRevocations() {
+      return { grants: [], recovery: "complete", failed: false }
+    },
     fenceRevocation() {
       if (faults.fence) throw new AccountError("private metadata diagnostic", "store_unavailable")
       events.push("revoking")
@@ -105,21 +136,36 @@ function fixture(timeout?: number, oauth?: AccountClient) {
   const issuer: AccountClient = {
     async acquire(flow, _key, display) {
       events.push(flow)
-      display(flow === "device"
-        ? { kind: "device", url: "http://localhost:8800/device", code: "BCDF-GHJK", expiresAt: Date.now() + 60_000 }
-        : { kind: "browser", url: "http://localhost:8800/authorize" })
+      display(
+        flow === "device"
+          ? { kind: "device", url: "http://localhost:8800/device", code: "BCDF-GHJK", expiresAt: Date.now() + 60_000 }
+          : { kind: "browser", url: "http://localhost:8800/authorize" },
+      )
       return issued.promise
     },
-    async acquirePolicy() { throw new Error("unexpected organization authorization") },
-    async silentPolicy() { return undefined },
-    async policy() { throw new Error("unexpected policy call") },
+    async acquirePolicy() {
+      throw new Error("unexpected organization authorization")
+    },
+    async silentPolicy() {
+      return undefined
+    },
+    async policy() {
+      throw new Error("unexpected policy call")
+    },
     async revoke(value) {
       expect(value).toBe(refresh)
       events.push("revoke")
       if (faults.revoke) throw new Error("private issuer diagnostic")
     },
-    async status() { expect(storeState.held).toBe(false); counts.status++; return true },
-    async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
+    async status() {
+      expect(storeState.held).toBe(false)
+      counts.status++
+      return true
+    },
+    async profile() {
+      counts.profile++
+      return { profile, expiresAt: clock.now + 100 }
+    },
     async organizations() {
       return {
         expiresAt: Date.now() + 60_000,
@@ -128,27 +174,62 @@ function fixture(timeout?: number, oauth?: AccountClient) {
         state: { status: "available", organizations: [], hasPersonalAccount: true, lockedOrganizationId: null },
       }
     },
-    async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false, scope: "personal" } },
-    async gateway() { throw new Error("unexpected Gateway call") },
-    async autoRouting() { throw new Error("unexpected auto-routing call") },
-    async exa() { throw new Error("unexpected Exa call") },
-    async sessionRead() { throw new Error("unexpected cloud session read") },
-    async hostedCredential() { throw new Error("unexpected hosted credential mint") },
-    async liveConnectCredential() { throw new Error("unexpected relay mint") },
-    async registerRelaySession() { throw new Error("unexpected relay registration") },
+    async balance() {
+      expect(storeState.held).toBe(false)
+      counts.balance++
+      return { balance: 17, isDepleted: false, scope: "personal" }
+    },
+    async gateway() {
+      throw new Error("unexpected Gateway call")
+    },
+    async autoRouting() {
+      throw new Error("unexpected auto-routing call")
+    },
+    async exa() {
+      throw new Error("unexpected Exa call")
+    },
+    async sessionRead() {
+      throw new Error("unexpected cloud session read")
+    },
+    async hostedCredential() {
+      throw new Error("unexpected hosted credential mint")
+    },
+    async liveConnectCredential() {
+      throw new Error("unexpected relay mint")
+    },
+    async registerRelaySession() {
+      throw new Error("unexpected relay registration")
+    },
     async ingestCredential() {
       throw new Error("unexpected Session Ingest call")
     },
-    async eventTicket() { counts.events++; return Response.json({ ticket: "fixture-ticket" }) },
-    async acquireRoster() { throw new Error("unexpected roster grant") },
-    async liveRosterCredential() { throw new Error("unexpected roster mint") },
+    async eventTicket() {
+      counts.events++
+      return Response.json({ ticket: "fixture-ticket" })
+    },
+    async acquireRoster() {
+      throw new Error("unexpected roster grant")
+    },
+    async liveRosterCredential() {
+      throw new Error("unexpected roster mint")
+    },
     forget() {},
   }
-  const create = () => managedAccount(async (run) => {
-    if (faults.locked || storeState.held) throw new AccountError("private lock location", "account_busy")
-    storeState.held = true
-    try { return await run(store, oauth ?? issuer) } finally { storeState.held = false }
-  }, store.version, () => clock.now, timeout)
+  const create = () =>
+    managedAccount(
+      async (run) => {
+        if (faults.locked || storeState.held) throw new AccountError("private lock location", "account_busy")
+        storeState.held = true
+        try {
+          return await run(store, oauth ?? issuer)
+        } finally {
+          storeState.held = false
+        }
+      },
+      store.version,
+      () => clock.now,
+      timeout,
+    )
   return { account: create(), create, issued, events, faults, store, storeState, issuer, counts, clock }
 }
 
@@ -170,7 +251,15 @@ function relayIssuer() {
       const identity = { sub, sid, iss: url.origin, client_id: "kilo-cli", exp: Math.floor(Date.now() / 1000) + 60 }
       if (url.pathname === "/api/profile") return Response.json({ user: { id: sub, ...profile } })
       if (url.pathname === "/introspect") {
-        return faults.introspect ?? Response.json({ ...identity, active: true, token_type: "refresh_token", scope: `${profileScope} ${liveScope}` })
+        return (
+          faults.introspect ??
+          Response.json({
+            ...identity,
+            active: true,
+            token_type: "refresh_token",
+            scope: `${profileScope} ${liveScope}`,
+          })
+        )
       }
       if (url.pathname === "/api/user/cli") {
         const bearer = request.headers.get("Authorization")?.slice(7)
@@ -196,8 +285,12 @@ function relayIssuer() {
       return Response.json({ ...standard, issued_tokens: [{ ...standard, audience }] })
     },
     websocket: {
-      open(ws) { current = ws },
-      message(_ws, message) { frames.push(String(message)) },
+      open(ws) {
+        current = ws
+      },
+      message(_ws, message) {
+        frames.push(String(message))
+      },
     },
   })
   const env = { ...process.env }
@@ -205,13 +298,23 @@ function relayIssuer() {
   process.env.KILO_CLI_UTS_DEV_ISSUER = server.url.origin
   process.env.KILO_CLI_UTS_DEV_PROFILE = server.url.origin + "/api/profile"
   const { account, storeState } = fixture(undefined, client("development"))
-  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey
-    .export({ type: "pkcs8", format: "der" }).toString("base64url")
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+    .privateKey.export({ type: "pkcs8", format: "der" })
+    .toString("base64url")
   storeState.record = { phase: "active", grant: { ...grant, key } }
   storeState.version = randomUUID()
   return {
-    account, storeState, liveExchanges, upgrades, frames, faults, gates, url: server.url.origin.replace("http:", "ws:"),
-    disconnect() { current?.close(4001, "fixture renewal") },
+    account,
+    storeState,
+    liveExchanges,
+    upgrades,
+    frames,
+    faults,
+    gates,
+    url: server.url.origin.replace("http:", "ws:"),
+    disconnect() {
+      current?.close(4001, "fixture renewal")
+    },
     [Symbol.dispose]() {
       server.stop(true)
       for (const name of ["KILO_CLI_UTS_ENVIRONMENT", "KILO_CLI_UTS_DEV_ISSUER", "KILO_CLI_UTS_DEV_PROFILE"]) {
@@ -302,10 +405,15 @@ test("remote HTTP preserves real issuer refusals, inactive grants, and retry gui
   using issuer = relayIssuer()
   using mint = spyOn(serveAccount, "liveConnectCredential").mockImplementation(issuer.account.liveConnectCredential)
   await using workspace = await workspaceFixture({ git: true })
-  const request = () => Server.Default().app.request("/remote/enable", {
-    method: "POST", headers: { "x-kilo-directory": workspace.path },
-  })
-  issuer.faults.introspect = Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { "Retry-After": "8" } })
+  const request = () =>
+    Server.Default().app.request("/remote/enable", {
+      method: "POST",
+      headers: { "x-kilo-directory": workspace.path },
+    })
+  issuer.faults.introspect = Response.json(
+    { error: "temporarily_unavailable" },
+    { status: 503, headers: { "Retry-After": "8" } },
+  )
   const outage = await request()
   expect(outage.status).toBe(503)
   expect(outage.headers.get("Retry-After")).toBe("8")
@@ -378,6 +486,41 @@ test("profile cache expiry does not retire an unchanged upload lease", async () 
   expect(lease?.isCurrent()).toBe(false)
 })
 
+test("a KILO_API_KEY run captures no session history owner from the saved login", async () => {
+  const { account, storeState } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  const prior = process.env.KILO_API_KEY
+  process.env.KILO_API_KEY = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+  try {
+    expect(account.captureSessionIngestOwner()).toBeUndefined()
+  } finally {
+    if (prior === undefined) delete process.env.KILO_API_KEY
+    else process.env.KILO_API_KEY = prior
+  }
+  expect(await account.captureSessionIngestOwner()?.()).toBeDefined()
+})
+
+test("a session that already has an owner does not upload while KILO_API_KEY is set", async () => {
+  const { account, issuer, storeState } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  issuer.ingestCredential = async () => "fixture-write-token"
+  const owner = await account.captureSessionIngestOwner()?.()
+  if (!owner) throw new Error("missing fixture account")
+  const prior = process.env.KILO_API_KEY
+  process.env.KILO_API_KEY = "kilo_pat_SECRETsecretSECRETsecretKW4w"
+  try {
+    expect(await account.sessionIngestCredential(owner)).toBeUndefined()
+  } finally {
+    if (prior === undefined) delete process.env.KILO_API_KEY
+    else process.env.KILO_API_KEY = prior
+  }
+  expect(await account.sessionIngestCredential(owner)).toMatchObject({ owner, token: "fixture-write-token" })
+})
+
 test("owner capture survives an issuer outage without skipping online validation at mint", async () => {
   const { account, issuer, storeState, counts } = fixture()
   storeState.record = { phase: "active", grant }
@@ -420,7 +563,9 @@ test("owner capture refuses a replacement account during the local store read", 
   expect(await pending).toBeUndefined()
 })
 
-const sessionTest = testEffect(Layer.mergeAll(AppNodeBuilder.build(CrossSpawnSpawner.node), AppNodeBuilder.build(Auth.node)))
+const sessionTest = testEffect(
+  Layer.mergeAll(AppNodeBuilder.build(CrossSpawnSpawner.node), AppNodeBuilder.build(Auth.node)),
+)
 const sessionLayer = AppNodeBuilder.build(LayerNode.group([Session.node, SessionProjector.node, Storage.node]), [
   [Config.node, TestConfig.layer({})],
 ])
@@ -477,96 +622,113 @@ for (const replacement of [false, true]) {
         }
       }).pipe(
         Effect.provide(sessionLayer),
-        Effect.ensuring(Effect.sync(() => {
-          releaseKeyring.resolve()
-          capture.mockRestore()
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            releaseKeyring.resolve()
+            capture.mockRestore()
+          }),
+        ),
       )
     },
   )
 }
 
-test.each([false, true])("owner capture waits for another account instance on a shared store (replacement=%s)", async (replacement) => {
-  const root = await mkdtemp(join(tmpdir(), "kilo-ingest-owner-lock-"))
-  const dir = join(root, "store")
-  const values = new Map<string, string>()
-  const { issuer } = fixture()
-  const native = (_env: string, handle: string) => ({
-    async read() {
-      return values.get(handle)
-    },
-    async write(value: string) {
-      values.set(handle, value)
-    },
-    async clear() {
-      return values.delete(handle)
-    },
-  })
-  const version = () => accountStoreVersion(dir, "development")
-  const readingStore = Promise.withResolvers<void>()
-  const releaseStore = Promise.withResolvers<void>()
-  const sawBusy = Promise.withResolvers<void>()
-  const operations: Promise<unknown>[] = []
-  let replaceOnRelease = replacement
-  const first = managedAccount(
-    (run) =>
-      withAccountStore(dir, "development", (store) =>
-        run({
-          ...store,
-          async read(signal) {
-            readingStore.resolve()
-            await releaseStore.promise
-            if (replaceOnRelease) {
-              replaceOnRelease = false
-              const next = { ...grant, sub: "replacement-subject" }
-              store.verify(next.sub)
-              await store.write({ phase: "active", grant: next }, signal)
-            }
-            return store.read(signal)
-          },
-        }, issuer),
-      native),
-    version,
-    () => 0,
-  )
-  const second = managedAccount(async (run) => {
-    try {
-      return await withAccountStore(dir, "development", (store) => run(store, issuer), native)
-    } catch (error) {
-      if (error instanceof AccountError && error.reason === "account_busy") sawBusy.resolve()
-      throw error
-    }
-  }, version)
+test.each([false, true])(
+  "owner capture waits for another account instance on a shared store (replacement=%s)",
+  async (replacement) => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-ingest-owner-lock-"))
+    const dir = join(root, "store")
+    const values = new Map<string, string>()
+    const { issuer } = fixture()
+    const native = (_env: string, handle: string) => ({
+      async read() {
+        return values.get(handle)
+      },
+      async write(value: string) {
+        values.set(handle, value)
+      },
+      async clear() {
+        return values.delete(handle)
+      },
+    })
+    const version = () => accountStoreVersion(dir, "development")
+    const readingStore = Promise.withResolvers<void>()
+    const releaseStore = Promise.withResolvers<void>()
+    const sawBusy = Promise.withResolvers<void>()
+    const operations: Promise<unknown>[] = []
+    let replaceOnRelease = replacement
+    const first = managedAccount(
+      (run) =>
+        withAccountStore(
+          dir,
+          "development",
+          (store) =>
+            run(
+              {
+                ...store,
+                async read(signal) {
+                  readingStore.resolve()
+                  await releaseStore.promise
+                  if (replaceOnRelease) {
+                    replaceOnRelease = false
+                    const next = { ...grant, sub: "replacement-subject" }
+                    store.verify(next.sub)
+                    await store.write({ phase: "active", grant: next }, signal)
+                  }
+                  return store.read(signal)
+                },
+              },
+              issuer,
+            ),
+          native,
+        ),
+      version,
+      () => 0,
+    )
+    const second = managedAccount(async (run) => {
+      try {
+        return await withAccountStore(dir, "development", (store) => run(store, issuer), native)
+      } catch (error) {
+        if (error instanceof AccountError && error.reason === "account_busy") sawBusy.resolve()
+        throw error
+      }
+    }, version)
 
-  try {
-    await withAccountStore(dir, "development", async (store) => {
-      store.verify(grant.sub)
-      await store.write({ phase: "active", grant })
-    }, native)
-    const reading = first.read()
-    operations.push(reading)
-    await readingStore.promise
-    const capturedOwner = second.captureSessionIngestOwner()
-    if (!capturedOwner) throw new Error("Missing fixture account snapshot")
-    const pending = capturedOwner()
-    operations.push(pending)
-    void pending.catch(() => {})
-    await sawBusy.promise
-    releaseStore.resolve()
-    const boundOwner = await pending
-    expect(await reading).toMatchObject({ state: signedIn })
-    if (replacement) {
-      expect(boundOwner).toBeUndefined()
-    } else {
-      expect(boundOwner).toEqual(expect.any(String))
-      expect(boundOwner).toBe(await second.captureSessionIngestOwner()?.())
+    try {
+      await withAccountStore(
+        dir,
+        "development",
+        async (store) => {
+          store.verify(grant.sub)
+          await store.write({ phase: "active", grant })
+        },
+        native,
+      )
+      const reading = first.read()
+      operations.push(reading)
+      await readingStore.promise
+      const capturedOwner = second.captureSessionIngestOwner()
+      if (!capturedOwner) throw new Error("Missing fixture account snapshot")
+      const pending = capturedOwner()
+      operations.push(pending)
+      void pending.catch(() => {})
+      await sawBusy.promise
+      releaseStore.resolve()
+      const boundOwner = await pending
+      expect(await reading).toMatchObject({ state: signedIn })
+      if (replacement) {
+        expect(boundOwner).toBeUndefined()
+      } else {
+        expect(boundOwner).toEqual(expect.any(String))
+        expect(boundOwner).toBe(await second.captureSessionIngestOwner()?.())
+      }
+    } finally {
+      releaseStore.resolve()
+      await Promise.allSettled(operations)
+      await rm(root, { recursive: true, force: true })
     }
-  } finally {
-    releaseStore.resolve()
-    await Promise.allSettled(operations)
-    await rm(root, { recursive: true, force: true })
-  }
-})
+  },
+)
 
 test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "invalid-policy"])(
   "fresh enrollment applies only a silently verified organization: %s",
@@ -589,7 +751,10 @@ test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "
         ...(["locked", "blocked"].includes(scenario)
           ? {
               lockedOrganizationId: first,
-              lockedOrganization: { name: first, status: scenario === "blocked" ? "access_blocked" as const : "available" as const },
+              lockedOrganization: {
+                name: first,
+                status: scenario === "blocked" ? ("access_blocked" as const) : ("available" as const),
+              },
             }
           : { lockedOrganizationId: null }),
       },
@@ -606,7 +771,14 @@ test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "
       fetch(req) {
         const org = new URL(req.url).pathname.split("/")[3]
         return Response.json(
-          { schema_version: scenario === "invalid-policy" ? 1 : 2, organization_id: org, revision: 1, max_age_seconds: 60, managed: scenario !== "invalid-policy", policy: {} },
+          {
+            schema_version: scenario === "invalid-policy" ? 1 : 2,
+            organization_id: org,
+            revision: 1,
+            max_age_seconds: 60,
+            managed: scenario !== "invalid-policy",
+            policy: {},
+          },
           { headers: { etag: '"login"' } },
         )
       },
@@ -789,11 +961,7 @@ test.each(["mismatch", "unavailable", "no-org"])(
       }
     }
     const expected =
-      fault === "mismatch"
-        ? "account_mismatch"
-        : fault === "no-org"
-          ? "organization_access_blocked"
-          : "unavailable"
+      fault === "mismatch" ? "account_mismatch" : fault === "no-org" ? "organization_access_blocked" : "unavailable"
     const challenge = await account.start("device")
     issued.resolve(grant)
     await rejects(account.complete(challenge.attemptID), { reason: expected })
@@ -811,7 +979,9 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
   const challenge = await account.start("device")
   expect(challenge).toEqual({
-    attemptID: expect.stringMatching(/^[0-9a-f-]{36}$/), url: "http://localhost:8800/device", method: "auto",
+    attemptID: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    url: "http://localhost:8800/device",
+    method: "auto",
     instructions: "Open URL and enter code: BCDF-GHJK",
   })
   await expect(account.start("loopback")).rejects.toMatchObject({ reason: "sign_in_in_progress" })
@@ -878,9 +1048,14 @@ test.each(["logout", "replace"] as const)("retires a held hosted response and op
     port: 0,
     async fetch(request) {
       if (new URL(request.url).pathname === "/kilo/event") {
-        return new Response(new ReadableStream({
-          start(controller) { controller.enqueue(new TextEncoder().encode("data: connected\n\n")) },
-        }), { headers: { "content-type": "text/event-stream" } })
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("data: connected\n\n"))
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        )
       }
       held.resolve()
       await release.promise
@@ -888,20 +1063,25 @@ test.each(["logout", "replace"] as const)("retires a held hosted response and op
     },
   })
   const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
-  const response = await Effect.runPromise(cloud.route!({
-    session: { providerID: PROVIDER, sessionID: "ses_00000000000000000000000001" },
-    method: "GET",
-    path: "/event",
-    query: new URLSearchParams(),
-    headers: new Headers(),
-  }))
+  const response = await Effect.runPromise(
+    cloud.route!({
+      session: { providerID: PROVIDER, sessionID: "ses_00000000000000000000000001" },
+      method: "GET",
+      path: "/event",
+      query: new URLSearchParams(),
+      headers: new Headers(),
+    }),
+  )
   const reader = response.body?.getReader()
   if (!reader) throw new Error("Expected event stream")
   try {
     expect(await reader.read()).toMatchObject({ done: false })
     const old = Effect.runPromise(Effect.flip(cloud.list()))
     await held.promise
-    const tail = reader.read().then((event) => event.done, () => true)
+    const tail = reader.read().then(
+      (event) => event.done,
+      () => true,
+    )
     if (action === "logout") await account.logout()
     else storeState.version = randomUUID()
     expect(await old).toMatchObject({ code: "signed_out" })
@@ -1105,7 +1285,9 @@ test.each(["caller", "deadline"])("managed Exa stops when the %s cancels the req
   const caller = new AbortController()
   const deadline = new AbortController()
   const timeout = AbortSignal.timeout.bind(AbortSignal)
-  using timer = spyOn(AbortSignal, "timeout").mockImplementation((ms) => (ms === 25_000 ? deadline.signal : timeout(ms)))
+  using timer = spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+    ms === 25_000 ? deadline.signal : timeout(ms),
+  )
   const reason = new Error(source)
   issuer.exa = async (_grant, _org, _body, signal) => {
     expect(signal.aborted).toBe(false)
@@ -1262,7 +1444,10 @@ test("keeps durable verifying state while the profile is held and revokes it aft
   const { account, create, issued, issuer, store, storeState, events } = fixture()
   const entered = Promise.withResolvers<void>()
   const held = Promise.withResolvers<ValidatedProfile>()
-  issuer.profile = async () => { entered.resolve(); return held.promise }
+  issuer.profile = async () => {
+    entered.resolve()
+    return held.promise
+  }
   const challenge = await account.start("device")
   const callback = account.complete(challenge.attemptID).catch((error: unknown) => error)
   issued.resolve(grant)
@@ -1373,7 +1558,9 @@ test("an inactive introspection evicts scoped tokens even with no cached snapsho
     ...grant,
     sid,
     refresh:
-      "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url"),
+      "kilo_rt_" +
+      Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url"),
     org: randomUUID(),
   }
   store.verify(grant.sub)
@@ -1394,7 +1581,9 @@ test("a signed-in read carries the snapshot organization", async () => {
     ...grant,
     sid,
     refresh:
-      "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url"),
+      "kilo_rt_" +
+      Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url"),
     org: randomUUID(),
   }
   store.verify(grant.sub)
@@ -1550,47 +1739,52 @@ test("ties the public version to the active record, not the account identity or 
   expect((await account.read()).state).toEqual(next.state)
 })
 
-test.each(["profile", "balance"] as const)("retries an inactive %s read after another account is published", async (operation) => {
-  const { account, create, store, issuer, clock } = fixture()
-  store.verify(grant.sub)
-  await store.write({ phase: "active", grant })
-  const first = await account.read()
-  if (!("profile" in first)) throw new Error("Expected the original account")
+test.each(["profile", "balance"] as const)(
+  "retries an inactive %s read after another account is published",
+  async (operation) => {
+    const { account, create, store, issuer, clock } = fixture()
+    store.verify(grant.sub)
+    await store.write({ phase: "active", grant })
+    const first = await account.read()
+    if (!("profile" in first)) throw new Error("Expected the original account")
 
-  const replacement = { ...grant, sub: "replacement-subject" }
-  const nextProfile = { email: "replacement@example.invalid", name: "Replacement" }
-  const entered = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
-  async function inactive(): Promise<never> {
-    entered.resolve()
-    await release.promise
-    throw new AccountError("Fixture grant became inactive", "inactive")
-  }
-  issuer.profile = async (current) => current.sub === grant.sub
-    ? inactive()
-    : { profile: nextProfile, expiresAt: clock.now + 100 }
-  issuer.balance = async (current) => current.sub === grant.sub ? inactive() : { balance: 23, isDepleted: false, scope: "personal" }
-  if (operation === "profile") clock.now = 100
+    const replacement = { ...grant, sub: "replacement-subject" }
+    const nextProfile = { email: "replacement@example.invalid", name: "Replacement" }
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    async function inactive(): Promise<never> {
+      entered.resolve()
+      await release.promise
+      throw new AccountError("Fixture grant became inactive", "inactive")
+    }
+    issuer.profile = async (current) =>
+      current.sub === grant.sub ? inactive() : { profile: nextProfile, expiresAt: clock.now + 100 }
+    issuer.balance = async (current) =>
+      current.sub === grant.sub ? inactive() : { balance: 23, isDepleted: false, scope: "personal" }
+    if (operation === "profile") clock.now = 100
 
-  const reading = account.read(operation === "balance")
-  try {
-    await entered.promise
-    store.verify(replacement.sub)
-    await store.write({ phase: "active", grant: replacement })
-    const expected = await create().read(true)
-    if (!("profile" in expected)) throw new Error("Expected the replacement account")
-    expect(expected.state.version).not.toBe(first.state.version)
-    expect(expected.profile).toEqual(nextProfile)
-    expect(expected.balance).toBe(23)
+    const reading = account.read(operation === "balance")
+    try {
+      await entered.promise
+      store.verify(replacement.sub)
+      await store.write({ phase: "active", grant: replacement })
+      const expected = await create().read(true)
+      if (!("profile" in expected)) throw new Error("Expected the replacement account")
+      expect(expected.state.version).not.toBe(first.state.version)
+      expect(expected.profile).toEqual(nextProfile)
+      expect(expected.balance).toBe(23)
 
-    release.resolve()
-    expect(await reading).toEqual(operation === "balance" ? expected : { state: expected.state, profile: nextProfile })
-    expect(await account.read(true)).toEqual(expected)
-  } finally {
-    release.resolve()
-    await reading
-  }
-})
+      release.resolve()
+      expect(await reading).toEqual(
+        operation === "balance" ? expected : { state: expected.state, profile: nextProfile },
+      )
+      expect(await account.read(true)).toEqual(expected)
+    } finally {
+      release.resolve()
+      await reading
+    }
+  },
+)
 
 test("held balance cannot delay logout or return a stale profile after it", async () => {
   const { account, issued, issuer } = fixture()
@@ -1599,7 +1793,10 @@ test("held balance cannot delay logout or return a stale profile after it", asyn
   await account.complete(challenge.attemptID)
   const entered = Promise.withResolvers<void>()
   const held = Promise.withResolvers<{ balance: number; isDepleted: boolean; scope: "personal" }>()
-  issuer.balance = async () => { entered.resolve(); return held.promise }
+  issuer.balance = async () => {
+    entered.resolve()
+    return held.promise
+  }
   const reading = account.read(true)
   await entered.promise
   await account.logout()
@@ -1640,11 +1837,15 @@ test("logout refuses a store lock held by a separate process", async () => {
   const { issuer, events } = fixture()
   try {
     await withAccountStore(dir, "development", async () => {})
-    const holder = Bun.spawn([
-      process.execPath, "-e",
-      'import { Database } from "bun:sqlite"; const db = new Database(process.argv.at(-1)); db.run("BEGIN IMMEDIATE"); console.log("ready"); await Bun.stdin.text()',
-      join(dir, "development.lock.sqlite"),
-    ], { stdin: "pipe", stdout: "pipe", stderr: "inherit" })
+    const holder = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        'import { Database } from "bun:sqlite"; const db = new Database(process.argv.at(-1)); db.run("BEGIN IMMEDIATE"); console.log("ready"); await Bun.stdin.text()',
+        join(dir, "development.lock.sqlite"),
+      ],
+      { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
+    )
     try {
       const { value } = await holder.stdout.getReader().read()
       expect(new TextDecoder().decode(value).trim()).toBe("ready")
@@ -1697,8 +1898,12 @@ test("SQLite retains the revoking pointer until native deletion is confirmed", a
   const values = new Map<string, string>()
   let refuseDelete = true
   const native = (_env: string, handle: string) => ({
-    async read() { return values.get(handle) },
-    async write(value: string) { values.set(handle, value) },
+    async read() {
+      return values.get(handle)
+    },
+    async write(value: string) {
+      values.set(handle, value)
+    },
     async clear() {
       if (refuseDelete) throw new Error("private deletion diagnostic")
       return values.delete(handle)
@@ -1731,7 +1936,10 @@ async function policyAccount() {
   const labels = new Map([[refresh, "personal"]])
   const makePolicy = (label: string) => {
     const sid = randomUUID()
-    const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    const refresh =
+      "kilo_rt_" +
+      Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url")
     labels.set(refresh, label)
     return { ...grant, sid, refresh, org }
   }
@@ -1751,21 +1959,36 @@ async function policyAccount() {
     attempts.push(label)
     if (refused.has(label)) throw new Error("Issuer unavailable")
   }
-  const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, issuer), (env, handle) => {
-    const item = custody(env, handle)
-    return {
-      ...item,
-      async write(value, signal) {
-        if (handle === faults.remember || (faults.publish && value.startsWith("{") && value.includes(pending.sid))) {
-          throw new AccountError("Fixture credential write stopped", "store_unavailable")
+  const run: LocalAccount = (use) =>
+    withAccountStore(
+      dir,
+      env,
+      (store) => use(store, issuer),
+      (env, handle) => {
+        const item = custody(env, handle)
+        return {
+          ...item,
+          async write(value, signal) {
+            if (
+              handle === faults.remember ||
+              (faults.publish && value.startsWith("{") && value.includes(pending.sid))
+            ) {
+              throw new AccountError("Fixture credential write stopped", "store_unavailable")
+            }
+            await item.write(value, signal)
+          },
         }
-        await item.write(value, signal)
       },
-    }
-  })
+    )
   const select = (policy = current) => {
     next = policy
-    return selectPolicyOrganization(run, org, () => {}, async () => {}, AbortSignal.timeout(5_000))
+    return selectPolicyOrganization(
+      run,
+      org,
+      () => {},
+      async () => {},
+      AbortSignal.timeout(5_000),
+    )
   }
   const logout = () => run((store) => revokeAccount(store, issuer, AbortSignal.timeout(5_000)))
   await run(async (store) => {
@@ -1773,7 +1996,23 @@ async function policyAccount() {
     store.verify(grant.sub)
     await store.write({ phase: "active", grant })
   })
-  return { root, dir, env, custody, issuer, org, run, select, logout, makePolicy, current, pending, attempts, refused, faults }
+  return {
+    root,
+    dir,
+    env,
+    custody,
+    issuer,
+    org,
+    run,
+    select,
+    logout,
+    makePolicy,
+    current,
+    pending,
+    attempts,
+    refused,
+    faults,
+  }
 }
 
 test("logout recovers current and pending organization revocations independently of the active item", async () => {
@@ -1824,14 +2063,16 @@ test("the organization picker verifies account context and policy before replaci
   await using tmp = await workspaceFixture()
   const dir = join(tmp.path, "account")
   const custody = fileCredentials(dir)
-  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey
-    .export({ type: "pkcs8", format: "der" })
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+    .privateKey.export({ type: "pkcs8", format: "der" })
     .toString("base64url")
   const personal = { ...grant, key }
   const policy = (org: string) => {
     const sid = randomUUID()
     const refresh =
-      "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+      "kilo_rt_" +
+      Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url")
     return { ...personal, org, sid, refresh }
   }
   const choice = { id: randomUUID(), name: "Verified Organization", role: "member" }
@@ -1872,7 +2113,10 @@ test("the organization picker verifies account context and policy before replaci
           hasPersonalAccount: true,
           clientContext: {
             status: "available",
-            organizations: [{ id: choice.id, managed: true }, { id: previous.org, managed: true }],
+            organizations: [
+              { id: choice.id, managed: true },
+              { id: previous.org, managed: true },
+            ],
             lockedOrganizationId: fault === "lock" ? previous.org : null,
             ...(fault === "lock" && { lockedOrganization: { name: "Required Organization", status: "available" } }),
           },
@@ -1886,7 +2130,14 @@ test("the organization picker verifies account context and policy before replaci
           await release.promise
         }
         return Response.json(
-          { schema_version: 2, organization_id: choice.id, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+          {
+            schema_version: 2,
+            organization_id: choice.id,
+            revision: 1,
+            max_age_seconds: 60,
+            managed: true,
+            policy: {},
+          },
           { headers: { etag: '"picker"' } },
         )
       }
@@ -2018,7 +2269,9 @@ test("the organization picker verifies account context and policy before replaci
   candidate = policy(choice.id)
   const cancelled = candidate.sid
   const abort = new AbortController()
-  const pending = select(true, AbortSignal.any([abort.signal, AbortSignal.timeout(5_000)])).catch((error: unknown) => error)
+  const pending = select(true, AbortSignal.any([abort.signal, AbortSignal.timeout(5_000)])).catch(
+    (error: unknown) => error,
+  )
   try {
     await Promise.race([
       checking.promise,
@@ -2053,7 +2306,10 @@ test("logout revokes recoverable grants even when a journal credential is absent
   try {
     const interrupted = makePolicy("interrupted")
     faults.remember = interrupted.sid
-    await rejects(run((store) => store.rememberPolicy(interrupted)), { reason: "store_unavailable" })
+    await rejects(
+      run((store) => store.rememberPolicy(interrupted)),
+      { reason: "store_unavailable" },
+    )
     await rejects(select(), { reason: "revocation_pending" })
     await custody(env, current.sid).clear()
     await run((store) => store.rememberPolicy(pending))
@@ -2095,9 +2351,23 @@ test("publishes an issued policy grant after a competing store operation release
       throw error
     }
   }
-  const selection = selectPolicyOrganization(concurrent, org, () => {}, async () => {}, AbortSignal.timeout(5_000))
+  const selection = selectPolicyOrganization(
+    concurrent,
+    org,
+    () => {},
+    async () => {},
+    AbortSignal.timeout(5_000),
+  )
   try {
-    expect(await Promise.race([contended.promise.then(() => true), selection.then(() => false, () => false)])).toBe(true)
+    expect(
+      await Promise.race([
+        contended.promise.then(() => true),
+        selection.then(
+          () => false,
+          () => false,
+        ),
+      ]),
+    ).toBe(true)
     release.resolve()
     await selection
     expect(attempts).toEqual([])
@@ -2126,7 +2396,13 @@ test("logout recovers an issued policy grant after publication times out and rev
   }
   try {
     refused.add("current")
-    const selection = selectPolicyOrganization(run, org, () => {}, async () => {}, AbortSignal.timeout(10_000))
+    const selection = selectPolicyOrganization(
+      run,
+      org,
+      () => {},
+      async () => {},
+      AbortSignal.timeout(10_000),
+    )
     // Keep holding the actual mutation lock until publication times out and the issuer has refused cleanup.
     await rejects(selection, { reason: "revocation_pending" })
     expect(attempts).toEqual(["current"])
@@ -2182,17 +2458,31 @@ test("when no credential survives, explicit logout reports a local reset", async
   const values = new Map<string, string>()
   const { issuer, events } = fixture()
   const native = (_env: string, handle: string) => ({
-    async read() { return values.get(handle) },
-    async write(value: string) { values.set(handle, value) },
-    async clear() { return values.delete(handle) },
+    async read() {
+      return values.get(handle)
+    },
+    async write(value: string) {
+      values.set(handle, value)
+    },
+    async clear() {
+      return values.delete(handle)
+    },
   })
   const version = () => accountStoreVersion(dir, "development")
-  const account = managedAccount((run) => withAccountStore(dir, "development", (store) => run(store, issuer), native), version)
+  const account = managedAccount(
+    (run) => withAccountStore(dir, "development", (store) => run(store, issuer), native),
+    version,
+  )
   try {
-    await withAccountStore(dir, "development", async (store) => {
-      store.verify(grant.sub)
-      await store.write({ phase: "active", grant })
-    }, native)
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        store.verify(grant.sub)
+        await store.write({ phase: "active", grant })
+      },
+      native,
+    )
     const published = version()
     values.clear()
     expect(await account.read()).toEqual({ state: { state: "failed", reason: "store_inconsistent" } })
@@ -2214,16 +2504,23 @@ test("logout uses the retained enrollment credential and keeps it until issuer r
   const values = new Map<string, string>()
   const { issuer, issued, faults, events } = fixture()
   const native = (_env: string, handle: string) => ({
-    async read() { return values.get(handle) },
-    async write(value: string) { values.set(handle, value) },
-    async clear() { return values.delete(handle) },
+    async read() {
+      return values.get(handle)
+    },
+    async write(value: string) {
+      values.set(handle, value)
+    },
+    async clear() {
+      return values.delete(handle)
+    },
   })
   const version = () => accountStoreVersion(dir, "development")
-  const create = () => managedAccount(
-    (run) => withAccountStore(dir, "development", (store) => run(store, issuer), native),
-    version,
-    () => 0,
-  )
+  const create = () =>
+    managedAccount(
+      (run) => withAccountStore(dir, "development", (store) => run(store, issuer), native),
+      version,
+      () => 0,
+    )
   try {
     const enrollment = create()
     const started = await enrollment.start("device")
@@ -2268,24 +2565,43 @@ test.each(["native-first", "issuer-first"] as const)("late cancel fences double 
     }
   }
   const native = (_env: string, handle: string) => ({
-    async read() { return values.get(handle) },
+    async read() {
+      return values.get(handle)
+    },
     async write(value: string) {
       if (blockWrites) throw new Error("private native write diagnostic")
       values.set(handle, value)
     },
-    async clear() { return values.delete(handle) },
+    async clear() {
+      return values.delete(handle)
+    },
   })
   const version = () => accountStoreVersion(dir, "development")
-  const create = (holdCommit = false) => managedAccount((run) => withAccountStore(dir, "development", (store) => run({
-    ...store,
-    async write(record, signal) {
-      await store.write(record, signal)
-      if (holdCommit && record.phase === "active") {
-        published.resolve()
-        await held.promise
-      }
-    },
-  }, issuer), native), version, () => 0)
+  const create = (holdCommit = false) =>
+    managedAccount(
+      (run) =>
+        withAccountStore(
+          dir,
+          "development",
+          (store) =>
+            run(
+              {
+                ...store,
+                async write(record, signal) {
+                  await store.write(record, signal)
+                  if (holdCommit && record.phase === "active") {
+                    published.resolve()
+                    await held.promise
+                  }
+                },
+              },
+              issuer,
+            ),
+          native,
+        ),
+      version,
+      () => 0,
+    )
   try {
     const account = create(true)
     const started = await account.start("device")
@@ -2632,7 +2948,9 @@ function switchable(server: { url: URL }) {
   const consented = () => {
     const policySid = randomUUID()
     const refresh =
-      "kilo_rt_" + Buffer.from(policySid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+      "kilo_rt_" +
+      Buffer.from(policySid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url")
     return { ...owner, org, sid: policySid, refresh }
   }
   // The published selection: an organization, undefined for Personal, or null when no account is active.
@@ -2738,10 +3056,16 @@ test("a remote stepped switch answers with the prefilled device code and finishe
   })
   if (start.status !== "pending") throw new Error("expected a pending switch")
   // One switch at a time: a second start or a legacy selection waits for this one.
-  await rejects(managed.startOrganization(null, "auto", async () => {}, AbortSignal.timeout(5_000)), {
-    reason: "account_busy",
-  })
-  await rejects(managed.organization(null, async () => {}, AbortSignal.timeout(5_000)), { reason: "account_busy" })
+  await rejects(
+    managed.startOrganization(null, "auto", async () => {}, AbortSignal.timeout(5_000)),
+    {
+      reason: "account_busy",
+    },
+  )
+  await rejects(
+    managed.organization(null, async () => {}, AbortSignal.timeout(5_000)),
+    { reason: "account_busy" },
+  )
   expect(selected()).toBeUndefined()
 
   approved.resolve()
@@ -2757,7 +3081,11 @@ test("a local auto switch falls back to a device code when the browser cannot op
   const { managed, issuer, storeState, org, consented } = switchable(server)
   const policy = consented()
   issuer.acquirePolicy = client("development", deviceIssuer(org, policy), async () => {}).acquirePolicy
-  const saved = { DISPLAY: process.env.DISPLAY, SSH_CONNECTION: process.env.SSH_CONNECTION, SSH_TTY: process.env.SSH_TTY }
+  const saved = {
+    DISPLAY: process.env.DISPLAY,
+    SSH_CONNECTION: process.env.SSH_CONNECTION,
+    SSH_TTY: process.env.SSH_TTY,
+  }
   process.env.DISPLAY = ":0"
   delete process.env.SSH_CONNECTION
   delete process.env.SSH_TTY
@@ -2846,8 +3174,9 @@ test("an abandoned pending switch times out and releases the organization switch
   const start = await managed.startOrganization(org, "device", async () => {}, AbortSignal.timeout(5_000))
   if (start.status !== "pending") throw new Error("expected a pending switch")
   await stopped.promise
-  await rejects(managed.completeOrganization(start.attemptID, AbortSignal.timeout(5_000)), (error: unknown) =>
-    error instanceof AccountError && ["cancelled", "invalid_request"].includes(error.reason),
+  await rejects(
+    managed.completeOrganization(start.attemptID, AbortSignal.timeout(5_000)),
+    (error: unknown) => error instanceof AccountError && ["cancelled", "invalid_request"].includes(error.reason),
   )
   issuer.silentPolicy = async (target, owner) => ({ ...owner, org: target })
   expect(await managed.startOrganization(org, "auto", async () => {}, AbortSignal.timeout(5_000))).toEqual({
@@ -2900,8 +3229,9 @@ test.each(["cancel", "disconnect", "logout"] as const)(
     if (ending === "cancel") {
       expect(managed.cancelOrganization(start.attemptID)).toBe(true)
       await stopped.promise
-      await rejects(managed.completeOrganization(start.attemptID, AbortSignal.timeout(5_000)), (error: unknown) =>
-        error instanceof AccountError && ["cancelled", "invalid_request"].includes(error.reason),
+      await rejects(
+        managed.completeOrganization(start.attemptID, AbortSignal.timeout(5_000)),
+        (error: unknown) => error instanceof AccountError && ["cancelled", "invalid_request"].includes(error.reason),
       )
     } else if (ending === "disconnect") {
       const host = new AbortController()
@@ -2932,7 +3262,9 @@ test("accountFailure preserves AccountContextError reasons instead of collapsing
     ),
   ).toEqual({ state: "failed", reason: "organization_access_blocked" })
   expect(
-    accountFailure(new AccountContextError({ reason: "lock_conflict", message: "Multiple organizations restrict this account" })),
+    accountFailure(
+      new AccountContextError({ reason: "lock_conflict", message: "Multiple organizations restrict this account" }),
+    ),
   ).toEqual({ state: "failed", reason: "organization_access_blocked" })
   expect(
     accountFailure(new AccountContextError({ reason: "credential_rejected", message: "Credential rejected" })),
@@ -2977,7 +3309,11 @@ test("non-interactive serve sign-in for a locked SSO org commits fail-closed unt
     ingestCalls++
     return "ingest-token"
   }
-  base.issuer.policy = async () => ({ access: "policy-token", expiresAt: Date.now() + 60_000, origin: server.url.origin })
+  base.issuer.policy = async () => ({
+    access: "policy-token",
+    expiresAt: Date.now() + 60_000,
+    origin: server.url.origin,
+  })
   base.issuer.acquirePolicy = async (_target, _owner, display, _open, _signal, receive) => {
     display({
       kind: "device",
@@ -3024,7 +3360,9 @@ test("non-interactive serve sign-in for a locked SSO org commits fail-closed unt
   expect(current.state.state).toBe("signed_in")
   const ver = current.state.state === "signed_in" ? current.state.version! : ""
   const owner = ingestOwnerId(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), grant.sub)
-  await rejects(managed.gateway(ver, "http://localhost:3010/api/v1/models", {}), { reason: "organization_access_blocked" })
+  await rejects(managed.gateway(ver, "http://localhost:3010/api/v1/models", {}), {
+    reason: "organization_access_blocked",
+  })
   await rejects(managed.readSessions([], AbortSignal.timeout(5_000)), { reason: "organization_access_blocked" })
   await rejects(managed.hostedAccount({ personal: true }), { reason: "organization_access_blocked" })
   expect(await managed.sessionIngestCredential(owner)).toBeUndefined()
@@ -3132,7 +3470,11 @@ test("selecting Personal after an admin lifts an org lock clears organizationReq
   const switched = await managed.startOrganization(null, "auto", async () => {}, AbortSignal.timeout(5_000))
   expect(switched).toEqual({ status: "completed" })
   expect(storeState.record).toMatchObject({ phase: "active" })
-  expect(storeState.record && "organizationRequired" in storeState.record ? storeState.record.organizationRequired : undefined).toBeUndefined()
+  expect(
+    storeState.record && "organizationRequired" in storeState.record
+      ? storeState.record.organizationRequired
+      : undefined,
+  ).toBeUndefined()
 
   const after = await managed.read(true)
   const afterVer = after.state.state === "signed_in" ? after.state.version! : ""

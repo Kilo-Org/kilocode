@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { createManagedKilo, fetchKiloModels, type KiloModelsResult } from "@kilocode/kilo-gateway"
+import {
+  createManagedKilo,
+  fetchKiloModels,
+  HEADER_ORGANIZATIONID,
+  type KiloModelsResult,
+} from "@kilocode/kilo-gateway"
 import { Provider as CatalogProvider } from "@opencode-ai/core/models-dev"
 import { APICallError } from "ai"
 import { Option, Schema } from "effect"
@@ -22,6 +27,7 @@ import { serveAccount, type AccountRead } from "../account/serve"
 import { resolveScope, type ScopeProvider } from "./catalog"
 import { retryable } from "./catalog-recovery"
 import { buildTimeoutSignal, requestTimeout, wrapFirstByte } from "./provider"
+import { messages as keyMessages, refusal, resolveKey, type Resolved } from "./static-key"
 
 const CATALOG_TTL_MS = 60_000
 // While the Gateway is failing, the last valid catalog keeps serving and a refresh retries on this interval.
@@ -54,6 +60,8 @@ export type AnonymousCatalog = { status: "anonymous"; models: Provider["models"]
 export type CatalogFailure = {
   kind: "unauthorized" | "unauthenticated" | "network" | "schema" | "http"
   status?: number
+  /** Set when KILO_API_KEY caused the failure: signing in cannot fix it while the key is set. */
+  credential?: "key"
 }
 
 type CatalogResult =
@@ -62,13 +70,26 @@ type CatalogResult =
   | { status: "unavailable"; message: string; failure?: CatalogFailure }
 type Entry = { key: string; expires: number; retry?: number; pending: Promise<CatalogResult | undefined> }
 type Identity = { subject: string; organization: string | null }
-type Provenance = { kind: "managed"; stamp: string } | { kind: "anonymous" }
+type Provenance = { kind: "managed"; stamp: string } | { kind: "anonymous" } | { kind: "static"; stamp: string }
+type Keyed = Extract<Resolved, { kind: "key" | "proxy" }>
 let catalog: Entry | undefined
 let timer: NodeJS.Timeout | undefined
 // The last valid catalog and the account and organization it belongs to.
 let previous: { scope: string; catalog: ManagedCatalog } | undefined
 // The last valid public catalog fetched while signed out.
 let anon: { base: string; catalog: AnonymousCatalog } | undefined
+// The last catalog KILO_API_KEY served, by key stamp: kept through transient refresh failures, never through a refusal.
+let keyed: { stamp: string; catalog: ManagedCatalog } | undefined
+// The KILO_API_KEY catalog entry and its refresh timer, kept apart from the signed-in catalog so neither evicts the other.
+let keyEntry: Entry | undefined
+let keyTimer: NodeJS.Timeout | undefined
+
+function clearKey() {
+  if (keyTimer !== undefined) clearTimeout(keyTimer)
+  keyTimer = undefined
+  keyEntry = undefined
+  keyed = undefined
+}
 const stale = new WeakSet<ManagedCatalog | AnonymousCatalog>()
 const provenance = new WeakMap<object, Provenance>()
 // Snapshot keys whose on-disk file may still hold pre-refusal models, keyed by monotonic refusal generation.
@@ -97,6 +118,15 @@ export function gatewayBase() {
 }
 
 export function invalidateCatalog() {
+  clearTimer()
+  catalog = undefined
+  previous = undefined
+  anon = undefined
+  clearKey()
+}
+
+// Forget the signed-in and anonymous catalogs only; the KILO_API_KEY catalog is separate.
+function invalidateManaged() {
   clearTimer()
   catalog = undefined
   previous = undefined
@@ -133,7 +163,10 @@ function snapshot(identity: Identity) {
   const key = createHash("sha256")
     .update(JSON.stringify([env, identity.subject, identity.organization]))
     .digest("base64url")
-  return { root, file: fileCredentials(root, { name: (_env, name) => name + ".json", max: MAX_CATALOG_BYTES })(env, key) }
+  return {
+    root,
+    file: fileCredentials(root, { name: (_env, name) => name + ".json", max: MAX_CATALOG_BYTES })(env, key),
+  }
 }
 
 async function saveSnapshot(identity: Identity, models: Provider["models"], entry: Entry) {
@@ -373,21 +406,193 @@ function anonymous(provider?: ScopeProvider): Promise<CatalogResult | undefined>
   return pending
 }
 
+// The stamp of a catalog fetched with KILO_API_KEY: gateway, key (by hash, never by value) and organization.
+function keyStamp(key: Keyed) {
+  return (
+    "static:" +
+    createHash("sha256")
+      .update(JSON.stringify([key.base, key.value, process.env.KILO_ORG_ID?.trim() ?? ""]))
+      .digest("base64url")
+  )
+}
+
+// A refusal body that is not JSON carries no reason.
+function parsed(body: string) {
+  return Option.isSome(parseJson(body)) ? refusal(body) : undefined
+}
+
+// The key is the only credential on the request: SDK placeholders (`x-api-key: anonymous`) and other credential
+// headers are dropped, and the organization header comes only from KILO_ORG_ID.
+function keyHeaders(key: Keyed, input?: HeadersInit) {
+  const headers = new Headers(input)
+  for (const name of ["x-api-key", "proxy-authorization", "cookie", HEADER_ORGANIZATIONID]) headers.delete(name)
+  headers.set("authorization", `Bearer ${key.value}`)
+  const org = process.env.KILO_ORG_ID?.trim()
+  if (org) headers.set(HEADER_ORGANIZATIONID, org)
+  return headers
+}
+
+export type KeyGateway =
+  | { kind: "key"; base: string; fetch: (url: string, init?: RequestInit) => Promise<Response> }
+  | { kind: "refused"; message: string }
+
+/**
+ * The Kilo Gateway transport for a KILO_API_KEY run, for features beyond chat (images, transcription, embeddings).
+ * Undefined when no key is set, so callers fall back to the saved login. A 401/403 throws the key's rejection message.
+ */
+export function keyGateway(): KeyGateway | undefined {
+  const env = resolveKey()
+  if (env.kind === "none") return undefined
+  if (env.kind === "legacy" || env.kind === "invalid" || env.kind === "url")
+    return { kind: "refused", message: keyMessages[env.kind] }
+  const key = env
+  return {
+    kind: "key",
+    base: key.base,
+    fetch: async (url, init) => {
+      if (!pinned(url, key.base)) throw new Error("Kilo Gateway request targeted an unexpected endpoint.")
+      const response = await fetch(url, { ...init, headers: keyHeaders(key, init?.headers), redirect: "error" })
+      if (response.status !== 401 && response.status !== 403) return response
+      throw new KeyRejected(keyMessages.rejected(key.value, parsed(await response.text()), response.status))
+    },
+  }
+}
+
+/** A gateway refusal of KILO_API_KEY. Signing in cannot fix it while the key is set. */
+export class KeyRejected extends Error {}
+
+/**
+ * The catalog for a run authenticated by KILO_API_KEY. No managed account state is read, and nothing falls back to the
+ * managed login. A transient refresh failure serves the last catalog this same key fetched, marked stale.
+ */
+function keyCatalog(key: Keyed): Promise<CatalogResult | undefined> {
+  const stamp = keyStamp(key)
+  if (keyEntry && keyEntry.key !== stamp) clearKey()
+  const known = () => {
+    if (!keyed) return undefined
+    stale.add(keyed.catalog)
+    return keyed.catalog
+  }
+  if (keyEntry?.key === stamp && keyEntry.expires > Date.now()) return keyEntry.pending
+  const entry: Entry = { key: stamp, expires: Date.now() + CATALOG_TTL_MS, pending: Promise.resolve(undefined) }
+  const refused = { reason: undefined as string | undefined, status: undefined as number | undefined }
+  const pending = fetchKiloModels({
+    managed: {
+      baseURL: key.base,
+      fetch: async (url, init) => {
+        const res = await fetch(url, { ...init, headers: keyHeaders(key, init.headers), redirect: "error" })
+        if (res.status !== 401 && res.status !== 403) return res
+        // A refusal counts even when its body cannot be read.
+        refused.status = res.status
+        refused.reason = parsed(await res.text().catch(() => ""))
+        return new Response(null, { status: res.status, statusText: res.statusText })
+      },
+    },
+  }).then(
+    (result): CatalogResult | undefined => {
+      if (keyEntry !== entry) return undefined
+      if (!result.error) {
+        if (keyed && isDeepStrictEqual(keyed.catalog.models, result.models)) {
+          stale.delete(keyed.catalog)
+          return keyed.catalog
+        }
+        const next: ManagedCatalog = { status: "managed", stamp, models: result.models }
+        keyed = { stamp, catalog: next }
+        return next
+      }
+      entry.retry = result.error.retryAfter
+      if (result.error.kind === "unauthorized" || refused.status !== undefined) keyed = undefined
+      const fallback = retryable(result) && refused.status === undefined ? known() : undefined
+      if (fallback) return fallback
+      return {
+        status: "unavailable",
+        message:
+          result.error.kind === "unauthorized" || refused.status !== undefined
+            ? keyMessages.rejected(key.value, refused.reason, refused.status)
+            : "The Kilo model catalog is unavailable.",
+        failure:
+          result.error.kind === "unauthorized" || refused.status !== undefined
+            ? { kind: "unauthorized", status: refused.status ?? result.error.status, credential: "key" }
+            : failure(result.error),
+      }
+    },
+    (error: unknown): CatalogResult | undefined => {
+      if (keyEntry !== entry) return undefined
+      if (refused.status !== undefined) {
+        keyed = undefined
+        return {
+          status: "unavailable",
+          message: keyMessages.rejected(key.value, refused.reason, refused.status),
+          failure: { kind: "unauthorized", status: refused.status, credential: "key" },
+        }
+      }
+      const fallback = transient(error) ? known() : undefined
+      if (fallback) return fallback
+      return { status: "unavailable", message: "The Kilo model catalog is unavailable.", failure: reason(error) }
+    },
+  )
+  entry.pending = pending
+  if (keyTimer !== undefined) clearTimeout(keyTimer)
+  keyTimer = undefined
+  keyEntry = entry
+  void pending.then((value) => {
+    if (keyEntry !== entry) return
+    const retry = entry.retry === undefined ? undefined : Math.min(Math.max(entry.retry, 1), MAX_RETRY_AFTER_SECONDS)
+    if (value?.status !== "managed") {
+      entry.expires = Date.now() + (retry ?? 1) * 1_000
+      return
+    }
+    if (!stale.has(value)) return
+    // Keep the key's models while the gateway recovers, and refresh again in the background.
+    entry.expires = Date.now() + Math.max(STALE_RETRY_MS, (retry ?? 0) * 1_000)
+    keyTimer = setTimeout(
+      () => {
+        if (keyEntry !== entry) return
+        keyTimer = undefined
+        entry.expires = 0
+        void readCatalog().catch(() => undefined)
+      },
+      Math.max(STALE_RETRY_MS, (retry ?? 0) * 1_000),
+    )
+    keyTimer.unref?.()
+  })
+  return pending
+}
+
 export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResult | undefined> {
+  // KILO_API_KEY, when set, is the only credential for the kilo provider.
+  const env = resolveKey()
+  if (env.kind === "legacy" || env.kind === "invalid" || env.kind === "url") {
+    invalidateCatalog()
+    return {
+      status: "unavailable",
+      message: keyMessages[env.kind],
+      failure: { kind: "unauthenticated", credential: "key" },
+    }
+  }
+  if (env.kind !== "none") return keyCatalog(env)
+  return readManagedCatalog(provider)
+}
+
+/**
+ * The signed-in account's catalog, ignoring KILO_API_KEY. For features that always run as the saved login, such as
+ * Cloud Agents.
+ */
+export async function readManagedCatalog(provider?: ScopeProvider): Promise<CatalogResult | undefined> {
   const { state } = await serveAccount.read()
   if (state.state === "signed_out") {
     const restricted = orgRequired(provider)
     if (restricted) {
       // Invalidate process-wide cache for process-wide org constraints or stale signed-in entries,
       // but never cancel another personal workspace's public anonymous catalog.
-      if (orgRequired() || !catalog?.key.startsWith("anonymous\n")) invalidateCatalog()
+      if (orgRequired() || !catalog?.key.startsWith("anonymous\n")) invalidateManaged()
       else previous = undefined
       return restricted
     }
     return anonymous(provider)
   }
   if (state.state !== "signed_in" || state.version === undefined) {
-    invalidateCatalog()
+    invalidateManaged()
     return blocked(state)
   }
   anon = undefined
@@ -468,6 +673,10 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
 }
 
 export function recordModel(model: Model, version: string) {
+  if (version.startsWith("static:")) {
+    provenance.set(model, { kind: "static", stamp: version })
+    return
+  }
   provenance.set(model, { kind: "managed", stamp: version })
 }
 
@@ -478,7 +687,7 @@ export function recordAnonymous(model: Model) {
 /** The verified account projection a catalog model was recorded under, if any. */
 export function modelVersion(model: Model) {
   const item = provenance.get(model)
-  return item?.kind === "managed" ? item.stamp : undefined
+  return item?.kind === "managed" || item?.kind === "static" ? item.stamp : undefined
 }
 
 export function isAnonymous(model: object) {
@@ -498,7 +707,9 @@ function pinned(url: string, base: string) {
 export function languageModel(model: Model, denyTraining: boolean, options: Record<string, unknown> = model.options) {
   const source = provenance.get(model)
   if (source === undefined) throw new Error("Select a Kilo model from the active Kilo catalog.")
-  const base = gatewayBase()
+  const key = source.kind === "static" ? resolveKey() : undefined
+  const keyed = key?.kind === "key" || key?.kind === "proxy" ? key : undefined
+  const base = keyed?.base ?? gatewayBase()
   const gateway = createManagedKilo({
     baseURL: base,
     dataCollection:
@@ -520,6 +731,47 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
       )
       const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals)
       const guarded = () => timeout.signal?.aborted === true || firstByte?.signal.aborted === true
+      if (source.kind === "static") {
+        const fail = (message: string, status?: number) => {
+          timeout.clear()
+          return new APICallError({
+            message,
+            url: req.url,
+            requestBodyValues: undefined,
+            statusCode: status,
+            isRetryable: false,
+          })
+        }
+        // The key that built this catalog must still be the one in the environment.
+        if (!keyed || keyStamp(keyed) !== source.stamp)
+          throw fail("KILO_API_KEY or KILO_ORG_ID changed since this model was selected. Select the model again.")
+        if (!pinned(req.url, base)) throw fail("Kilo Gateway request targeted an unexpected endpoint.")
+        try {
+          const init: RequestInit & { duplex?: "half"; timeout?: false } = {
+            method: req.method,
+            body: req.body,
+            headers: keyHeaders(keyed, req.headers),
+            redirect: "error",
+            signal,
+            timeout: false,
+            ...(req.body ? { duplex: "half" } : {}),
+          }
+          const response = await fetch(req.url, init)
+          if (response.status === 401 || response.status === 403) {
+            // Still under the request deadline and cancellation: a stalled error body must not hang the turn.
+            const reason = parsed(await response.text())
+            throw fail(keyMessages.rejected(keyed.value, reason, response.status), response.status)
+          }
+          timeout.clear()
+          const remaining = deadline === undefined ? undefined : deadline - Date.now()
+          return remaining !== undefined && firstByte
+            ? wrapFirstByte(response, Math.max(remaining, 1), firstByte)
+            : response
+        } catch (cause) {
+          timeout.clear()
+          throw cause
+        }
+      }
       if (source.kind === "anonymous") {
         if (!pinned(req.url, base)) {
           timeout.clear()
@@ -612,7 +864,9 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
         })
         timeout.clear()
         const remaining = deadline === undefined ? undefined : deadline - Date.now()
-        return remaining !== undefined && firstByte ? wrapFirstByte(response, Math.max(remaining, 1), firstByte) : response
+        return remaining !== undefined && firstByte
+          ? wrapFirstByte(response, Math.max(remaining, 1), firstByte)
+          : response
       } catch (cause) {
         timeout.clear()
         if (req.signal.aborted || guarded()) throw cause

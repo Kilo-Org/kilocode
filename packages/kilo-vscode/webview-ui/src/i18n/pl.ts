@@ -299,6 +299,7 @@ export const dict = {
   "provider.failure.unauthorized": "Poświadczenia zostały odrzucone (HTTP {{status}}). Zaloguj się ponownie.",
   "provider.failure.unauthorizedNoStatus": "Poświadczenia zostały odrzucone. Zaloguj się ponownie.",
   "provider.failure.unauthenticated": "Nie jesteś zalogowany.",
+  "provider.failure.key": "KILO_API_KEY nie został zaakceptowany. Sprawdź go lub usuń.",
   "provider.failure.network": "Nie można połączyć się z dostawcą. Sprawdź swoje połączenie.",
   "provider.failure.http": "Błąd dostawcy (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Błąd dostawcy.",

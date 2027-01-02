@@ -296,6 +296,7 @@ export const dict = {
   "provider.failure.unauthorized": "Loginoplysninger blev afvist (HTTP {{status}}). Log ind igen.",
   "provider.failure.unauthorizedNoStatus": "Loginoplysninger blev afvist. Log ind igen.",
   "provider.failure.unauthenticated": "Ikke logget ind.",
+  "provider.failure.key": "KILO_API_KEY blev ikke accepteret. Kontrollér den, eller fjern den.",
   "provider.failure.network": "Kunne ikke nå udbyderen. Tjek din forbindelse.",
   "provider.failure.http": "Udbyderfejl (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Udbyderfejl.",

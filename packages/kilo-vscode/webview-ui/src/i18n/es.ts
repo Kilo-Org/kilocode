@@ -301,6 +301,7 @@ export const dict = {
   "provider.failure.unauthorized": "Credenciales rechazadas (HTTP {{status}}). Vuelve a iniciar sesión.",
   "provider.failure.unauthorizedNoStatus": "Credenciales rechazadas. Vuelve a iniciar sesión.",
   "provider.failure.unauthenticated": "No has iniciado sesión.",
+  "provider.failure.key": "KILO_API_KEY no fue aceptada. Revísala o elimínala.",
   "provider.failure.network": "No se pudo conectar con el proveedor. Comprueba tu conexión.",
   "provider.failure.http": "Error del proveedor (HTTP {{status}}).",
   "provider.failure.httpNoStatus": "Error del proveedor.",

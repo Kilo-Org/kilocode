@@ -27,7 +27,7 @@ import { openAccountBrowser } from "@/kilocode/account/browser"
 import { legacyKiloPresent } from "@/kilocode/account/legacy-presence"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 import { AccountContextError } from "@/kilocode/permission/account-context-wire"
-import { gatewayBase } from "@/kilocode/provider/uts-gateway"
+import { gatewayBase, KeyRejected, keyGateway } from "@/kilocode/provider/uts-gateway"
 import {
   accountContextFailureReason,
   catalogFailureReason,
@@ -48,7 +48,7 @@ const sessionID = z.string().min(1)
 
 function readSessions(queries: readonly SessionReadRequest[]) {
   return managedAccountOperation((account, signal) => account.readSessions(queries, signal)).pipe(
-    Effect.mapError((error) => error.error === "inactive" ? new HttpApiError.Unauthorized({}) : error),
+    Effect.mapError((error) => (error.error === "inactive" ? new HttpApiError.Unauthorized({}) : error)),
   )
 }
 
@@ -117,9 +117,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
             failureReasonForError(error.error),
             error.error === "not_available_in_this_mode" ? 403 : 409,
           )
-          return error.error === "not_available_in_this_mode"
-            ? new AccountUnavailable({ error: error.error })
-            : error
+          return error.error === "not_available_in_this_mode" ? new AccountUnavailable({ error: error.error }) : error
         }),
       )
       if (!("profile" in result)) {
@@ -127,11 +125,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           result.state.state === "signed_out" ||
           (result.state.state === "failed" && result.state.reason === "inactive")
         ) {
-          trackClientFlowFailure(
-            "profile_load",
-            result.state.state === "signed_out" ? "signed_out" : "inactive",
-            401,
-          )
+          trackClientFlowFailure("profile_load", result.state.state === "signed_out" ? "signed_out" : "inactive", 401)
           return yield* new HttpApiError.Unauthorized({})
         }
         if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode") {
@@ -217,9 +211,29 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
     })
 
-    const managedCatalog = Effect.fn("KiloGatewayHttpApi.managedCatalog")(function* (
-      kind: "image" | "transcription",
-    ) {
+    const managedCatalog = Effect.fn("KiloGatewayHttpApi.managedCatalog")(function* (kind: "image" | "transcription") {
+      // KILO_API_KEY, when set, is the only credential for these gateway reads (D14).
+      const key = keyGateway()
+      if (key?.kind === "refused") return yield* Effect.fail(new HttpApiError.Unauthorized({}))
+      if (key) {
+        // The list helpers classify a 401/403 response themselves; hand them the response, not a thrown rejection.
+        const managed = {
+          baseURL: key.base,
+          fetch: (url: string, init: RequestInit) =>
+            key
+              .fetch(String(url), init)
+              .catch((error: unknown) =>
+                error instanceof KeyRejected ? new Response(null, { status: 401 }) : Promise.reject(error),
+              ),
+        }
+        const result = yield* Effect.promise(() =>
+          kind === "image" ? fetchKiloImageModels({ managed }) : fetchKiloTranscriptionModels({ managed }),
+        )
+        if (!result.error) return result.models
+        return yield* Effect.fail(
+          result.error.kind === "unauthorized" ? new HttpApiError.Unauthorized({}) : new HttpApiError.BadRequest({}),
+        )
+      }
       const { state } = yield* Effect.promise(() => serveAccount.read())
       if (state.state !== "signed_in" || state.version === undefined) {
         trackClientFlowFailure("model_catalog", catalogFailureReason(state), 401)
@@ -266,6 +280,29 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (ctx: {
       payload: typeof AudioTranscriptionsBody.Type
     }) {
+      const key = keyGateway()
+      if (key?.kind === "refused") return yield* new HttpApiError.Unauthorized({})
+      if (key) {
+        const request = yield* HttpServerRequest.HttpServerRequest
+        const timeout = AbortSignal.timeout(300_000)
+        const signal = request.source instanceof Request ? AbortSignal.any([request.source.signal, timeout]) : timeout
+        const response = yield* Effect.tryPromise({
+          try: () =>
+            key.fetch(`${key.base}/audio/transcriptions`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...buildKiloHeaders() },
+              signal,
+              body: JSON.stringify(ctx.payload),
+            }),
+          catch: (error) =>
+            error instanceof KeyRejected ? new HttpApiError.Unauthorized({}) : transcriptionFailure(error),
+        })
+        const text = yield* Effect.promise(() => response.text())
+        return HttpServerResponse.raw(text, {
+          status: response.status,
+          contentType: response.headers.get("Content-Type") ?? "application/json",
+        })
+      }
       const { state } = yield* Effect.promise(() => serveAccount.read())
       if (state.state !== "signed_in" || state.version === undefined) {
         if (state.state === "failed" && state.reason === "not_available_in_this_mode")
@@ -355,18 +392,18 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     }) {
       const input = listQuery.safeParse(ctx.query)
       if (!input.success) return yield* new HttpApiError.BadRequest({})
-      const { results: [page] } = yield* readSessions([{ procedure: "cliSessionsV2.list", input: input.data }])
+      const {
+        results: [page],
+      } = yield* readSessions([{ procedure: "cliSessionsV2.list", input: input.data }])
       return yield* decode(() => normalizeCloudSessions(decodeCloudSessionResult(page)))
     })
 
-    const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (ctx: {
-      params: { id: string }
-    }) {
+    const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (ctx: { params: { id: string } }) {
       const id = sessionID.safeParse(ctx.params.id)
       if (!id.success) return yield* new HttpApiError.BadRequest({})
-      const { results: [messages] } = yield* readSessions([
-        { procedure: "cliSessionsV2.getSessionMessages", input: { session_id: id.data } },
-      ])
+      const {
+        results: [messages],
+      } = yield* readSessions([{ procedure: "cliSessionsV2.getSessionMessages", input: { session_id: id.data } }])
       return yield* decode(() => {
         const data = decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data)
         const created = data.info.time?.created ?? 0
@@ -388,7 +425,12 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       const id = sessionID.safeParse(ctx.payload.sessionId)
       if (!id.success) return yield* new HttpApiError.BadRequest({})
       const input = { session_id: id.data }
-      const { results: [messages, diff], organization, owner, check } = yield* readSessions([
+      const {
+        results: [messages, diff],
+        organization,
+        owner,
+        check,
+      } = yield* readSessions([
         { procedure: "cliSessionsV2.getSessionMessages", input },
         { procedure: "cliSessionsV2.getSessionDiff", input },
       ])

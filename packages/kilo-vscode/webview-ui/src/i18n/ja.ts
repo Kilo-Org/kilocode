@@ -296,6 +296,7 @@ export const dict = {
   "provider.failure.unauthorized": "認証情報が拒否されました (HTTP {{status}})。再度サインインしてください。",
   "provider.failure.unauthorizedNoStatus": "認証情報が拒否されました。再度サインインしてください。",
   "provider.failure.unauthenticated": "サインインしていません。",
+  "provider.failure.key": "KILO_API_KEY が受け付けられませんでした。確認するか、設定を解除してください。",
   "provider.failure.network": "プロバイダーに接続できませんでした。接続を確認してください。",
   "provider.failure.http": "プロバイダーエラー (HTTP {{status}})。",
   "provider.failure.httpNoStatus": "プロバイダーエラー。",

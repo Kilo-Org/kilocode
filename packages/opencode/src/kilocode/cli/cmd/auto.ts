@@ -306,6 +306,11 @@ function credentialsFailure(error: Auth.AuthError): CliError {
 }
 
 const credentials = Effect.fn("Cli.auto.credentials")(function* () {
+  const refusal = KiloCustomRouter.keyRefusal()
+  if (refusal) {
+    yield* fail(refusal)
+    return undefined
+  }
   const result = yield* Effect.tryPromise({ try: () => accountOperation(), catch: (error) => error }).pipe(Effect.result)
   if (result._tag === "Failure") {
     yield* fail(result.failure instanceof Error ? result.failure.message : "Could not read the Kilo account")

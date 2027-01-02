@@ -166,6 +166,11 @@ export function managedApiBase(env: Environment): string {
   return new URL(location(env).api).origin
 }
 
+/** The Kilo web app origin (it also serves `/api/gateway/v1`). */
+export function managedProfileBase(env: Environment): string {
+  return new URL(location(env).profile).origin
+}
+
 export function managedSessionIngestBase(env: Environment): string | undefined {
   return location(env).ingest
 }
