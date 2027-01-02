@@ -507,11 +507,13 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
         }
         if (part.type === "reasoning") {
           if (differentModel) {
-            if (part.text.trim().length > 0)
+            // kilocode_change start - a reasoning model copies another model's thoughts shown to it as reply text
+            if (!model.capabilities.reasoning && part.text.trim().length > 0)
               assistantMessage.parts.push({
                 type: "text",
                 text: part.text,
               })
+            // kilocode_change end
             continue
           }
           assistantMessage.parts.push({
