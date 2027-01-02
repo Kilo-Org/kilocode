@@ -41,7 +41,7 @@ import {
 } from "./managed-helpers"
 
 import { liveAccount } from "./managed-live"
-import { sessionScope } from "./session-scope"
+import { registerSessionOrganization, sessionScope } from "./session-scope"
 import { commitOrganization } from "./managed-organization-rpc"
 
 const MANAGED_ONLY = "Not available in the managed account mode"
@@ -376,6 +376,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
         return typeof platform === "string" ? platform : undefined
       })
     const scopes = yield* sessionScope(ctx, selectedOrganization)
+    const unregisterOrganization = registerSessionOrganization(directory, scopes.organization)
+    yield* Effect.addFinalizer(() => Effect.sync(unregisterOrganization))
     const unregister = Transport.register(
       ctx.location,
       (input, request) =>

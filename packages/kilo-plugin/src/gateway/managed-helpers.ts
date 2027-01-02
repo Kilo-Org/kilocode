@@ -80,10 +80,13 @@ export interface ManagedOrganization {
 export interface ManagedClientContext {
   readonly state: {
     readonly status: string
+    readonly reason?: string
     readonly lockedOrganizationId?: string | null
     readonly hasPersonalAccount?: boolean
     readonly lockedOrganization?: { readonly status: "available" | "access_blocked" }
   }
+  readonly profile?: { readonly organizations?: readonly { readonly id: string }[] }
+  readonly expiresAt?: number
 }
 
 /** One issuer-context snapshot: the profile, the selectable organizations and the current selection together. */

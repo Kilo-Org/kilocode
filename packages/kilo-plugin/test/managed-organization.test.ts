@@ -7,9 +7,10 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
 import { Integration } from "@opencode/core/integration"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { KiloOrganizationPolicyRpc } from "@opencode/schema/kilocode/organization-policy"
 import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
-import { Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
+import { Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -38,12 +39,17 @@ import {
   flagsOf,
   organizationPolicySnapshot,
   organizationPolicyState,
+  publicPolicyState,
   refreshOrganizationPolicy,
   shellKind,
   subscribeOrganizationPolicy,
   statements,
+  telemetryAllowed,
+  verifyOrganizationMember,
+  visibilityFor,
   type OrganizationPolicySnapshot,
 } from "../src/gateway/organization-policy"
+import { readSessionOrganization, registerSessionOrganization, sessionScope } from "../src/gateway/session-scope"
 import { KiloPermissionPolicy } from "@kilocode/gateway-core"
 
 const it = testEffect(PluginTestLayer)
@@ -889,11 +895,16 @@ describe("organization permission policy", () => {
   }
 
   /** The plugin's stand-in context, recording each registered hook and provider transform. */
-  function policyContext(directory: string) {
+  function policyContext(directory: string, options: { rpc?: boolean } = {}) {
     const hooks: ((event: never) => Effect.Effect<void>)[] = []
     const requests: ((event: never) => Effect.Effect<void>)[] = []
     const transforms: ((editor: never) => void)[] = []
-    const ctx = {
+    const registrations: {
+      definition: unknown
+      handlers: Record<string, (input: never) => Effect.Effect<unknown>>
+      emitted: { name: string; data: unknown }[]
+    }[] = []
+    const ctx: Record<string, unknown> = {
       location: { directory },
       provider: {
         transform: (fn: (editor: never) => void) => {
@@ -916,7 +927,23 @@ describe("organization permission policy", () => {
       },
       event: { subscribe: () => Stream.never },
     }
-    return { ctx, hooks, requests, transforms }
+    if (options.rpc) {
+      ctx.rpc = {
+        register: (
+          definition: unknown,
+          handlers: Record<string, (input: never) => Effect.Effect<unknown>>,
+        ) => {
+          const registration = { definition, handlers, emitted: [] as { name: string; data: unknown }[] }
+          registrations.push(registration)
+          return Effect.succeed({
+            events: {
+              emit: (name: string, data: unknown) => Effect.sync(() => registration.emitted.push({ name, data })),
+            },
+          })
+        },
+      }
+    }
+    return { ctx, hooks, requests, transforms, registrations }
   }
 
   const read = (effect: "allow" | "ask" | "deny" = "allow") => ({
@@ -2092,6 +2119,769 @@ describe("organization permission policy", () => {
       // No client target, and the stale client pick of a previous personal selection is dropped.
       expect(route.target).toBeUndefined()
       expect(routes.size).toBe(0)
+    }),
+  )
+
+  it.effect("enforces each client restriction alone and together at consumption boundaries", () =>
+    Effect.sync(() => {
+      const base = policyDocument(orgA)
+      const parsePolicy = (catalog: Record<string, boolean>) => {
+        const policy = KiloPermissionPolicy.parse({
+          ...base,
+          revision: 4,
+          policy: { ...base.policy, client_configuration: catalog },
+        })
+        if (!policy) throw new Error("expected the policy document to parse")
+        return policy
+      }
+      const active = (catalog: Record<string, boolean>) => {
+        const policy = parsePolicy(catalog)
+        const flags = flagsOf(policy)
+        return {
+          state: "active" as const,
+          organizationID: orgA,
+          accountVersion: "v-org",
+          policy,
+          flags,
+          unrestricted: KiloPermissionPolicy.unrestricted(policy) && !flags.disableAutoApprove,
+          validatedAt: 1_000,
+          expiresAt: 301_000,
+        }
+      }
+      const event = () => ({
+        sessionID: Session.ID.make("ses_org_restrictions"),
+        action: "read",
+        resources: ["/tmp/file"],
+        effect: "allow" as "allow" | "deny",
+        unattended: [] as [],
+      })
+      const cases = [
+        {
+          wire: "disable_auto_approve",
+          field: "disableAutoApprove",
+          publicKey: "disableAutoApprove",
+        },
+        { wire: "disable_telemetry", field: "disableTelemetry", publicKey: "disableTelemetry" },
+        {
+          wire: "hide_session_dollar_values",
+          field: "hideSessionDollarValues",
+          publicKey: "hideSessionDollarValues",
+        },
+        { wire: "disable_client_byok", field: "disableClientByok", publicKey: "disableClientByok" },
+      ] as const
+      for (const item of cases) {
+        const snapshot = active({ [item.wire]: true })
+        expect(snapshot.flags).toEqual({
+          disableAutoApprove: item.field === "disableAutoApprove",
+          disableTelemetry: item.field === "disableTelemetry",
+          hideSessionDollarValues: item.field === "hideSessionDollarValues",
+          disableClientByok: item.field === "disableClientByok",
+        })
+        expect(byokBlocked(snapshot, 2_000)).toBe(item.field === "disableClientByok")
+        expect(telemetryAllowed(snapshot, 2_000)).toBe(item.field !== "disableTelemetry")
+        expect(telemetryAllowed(snapshot, 2_000, null)).toBeTrue()
+        expect(telemetryAllowed(snapshot, 2_000, orgA)).toBe(item.field !== "disableTelemetry")
+        expect(telemetryAllowed(snapshot, 2_000, orgB)).toBeFalse()
+        expect(visibilityFor(snapshot, orgA, 2_000)).toEqual(
+          item.field === "hideSessionDollarValues"
+            ? { status: "restricted" }
+            : { status: "visible", expiresAt: 301_000 },
+        )
+        expect(visibilityFor(snapshot, orgB, 2_000)).toEqual({ status: "unavailable" })
+        expect(visibilityFor(snapshot, null, 2_000)).toEqual({ status: "visible" })
+        expect(visibilityFor(snapshot, undefined, 2_000)).toEqual({ status: "unavailable" })
+        const approval = event()
+        evaluate(snapshot, approval, 2_000)
+        expect(approval.effect).toBe(item.field === "disableAutoApprove" ? "deny" : "allow")
+        expect(publicPolicyState(snapshot, 2_000)).toEqual({
+          status: "active",
+          organizationID: orgA,
+          revision: 4,
+          unrestricted: item.field !== "disableAutoApprove",
+          flags: { [item.publicKey]: true },
+        })
+      }
+      const all = active({
+        disable_auto_approve: true,
+        disable_telemetry: true,
+        hide_session_dollar_values: true,
+        disable_client_byok: true,
+      })
+      expect(byokBlocked(all, 2_000)).toBeTrue()
+      expect(telemetryAllowed(all, 2_000)).toBeFalse()
+      expect(visibilityFor(all, orgA, 2_000)).toEqual({ status: "restricted" })
+      const denied = event()
+      evaluate(all, denied, 2_000)
+      expect(denied.effect).toBe("deny")
+      expect(publicPolicyState(all, 2_000)).toEqual({
+        status: "active",
+        organizationID: orgA,
+        revision: 4,
+        unrestricted: false,
+        flags: {
+          disableAutoApprove: true,
+          disableTelemetry: true,
+          hideSessionDollarValues: true,
+          disableClientByok: true,
+        },
+      })
+      // Expired, unavailable and neutral states fail closed without inventing restrictions.
+      expect(byokBlocked(all, 301_000)).toBeTrue()
+      expect(telemetryAllowed(all, 301_000)).toBeFalse()
+      expect(telemetryAllowed(all, 301_000, orgA)).toBeFalse()
+      expect(telemetryAllowed(all, 301_000, null)).toBeTrue()
+      expect(visibilityFor(all, orgA, 301_000)).toEqual({ status: "unavailable" })
+      expect(publicPolicyState(all, 301_000)).toEqual({
+        status: "unavailable",
+        organizationID: orgA,
+        reason: "unavailable",
+      })
+      const unavailable: OrganizationPolicySnapshot = {
+        state: "unavailable",
+        organizationID: orgA,
+        accountVersion: "v-org",
+        reason: "update-required",
+      }
+      expect(publicPolicyState(unavailable, 2_000)).toEqual({
+        status: "unavailable",
+        organizationID: orgA,
+        reason: "update-required",
+      })
+      expect(telemetryAllowed(unavailable, 2_000)).toBeFalse()
+      expect(telemetryAllowed(unavailable, 2_000, null)).toBeTrue()
+      expect(visibilityFor(unavailable, orgA, 2_000)).toEqual({ status: "unavailable" })
+      const disabled: OrganizationPolicySnapshot = {
+        state: "disabled",
+        organizationID: orgA,
+        accountVersion: "v-org",
+        flags: {
+          disableAutoApprove: false,
+          disableTelemetry: false,
+          hideSessionDollarValues: false,
+          disableClientByok: false,
+        },
+        unrestricted: true,
+        expiresAt: 301_000,
+      }
+      expect(publicPolicyState(disabled, 2_000)).toEqual({
+        status: "disabled",
+        organizationID: orgA,
+        revision: 0,
+        unrestricted: true,
+      })
+      expect(byokBlocked(disabled, 2_000)).toBeFalse()
+      expect(telemetryAllowed(disabled, 2_000)).toBeTrue()
+      expect(visibilityFor(disabled, orgA, 2_000)).toEqual({ status: "visible", expiresAt: 301_000 })
+      expect(visibilityFor(disabled, orgB, 2_000)).toEqual({ status: "unavailable" })
+      expect(telemetryAllowed(disabled, 301_000)).toBeFalse()
+      expect(telemetryAllowed(disabled, 301_000, orgA)).toBeFalse()
+      expect(telemetryAllowed(disabled, 300_999)).toBeTrue()
+      expect(visibilityFor(disabled, orgA, 301_000)).toEqual({ status: "unavailable" })
+      expect(publicPolicyState(disabled, 301_000)).toEqual({
+        status: "unavailable",
+        organizationID: orgA,
+        reason: "unavailable",
+      })
+      const personal: OrganizationPolicySnapshot = { state: "personal" }
+      expect(publicPolicyState(personal)).toEqual({ status: "personal" })
+      expect(telemetryAllowed(personal)).toBeTrue()
+      expect(visibilityFor(personal, null)).toEqual({ status: "visible" })
+      expect(visibilityFor(personal, orgA)).toEqual({ status: "unavailable" })
+    }),
+  )
+
+  it.live("keeps a valid policy and rearms retry when a pre-expiry renewal member read fails transiently", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        using timers = captureRenewalTimers()
+        const directory = `/tmp/kilo-org-policy-member-renewal-${crypto.randomUUID()}`
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: () => Response.json(policyDocument(orgA), { headers: { etag: '"policy-member-renewal"' } }),
+        })
+        let memberState: "ok" | "transient" | "lost" = "ok"
+        let reloads = 0
+        const transientHit = Promise.withResolvers<void>()
+        const member = (lost: boolean) => ({
+          accountVersion: "v-org",
+          profile: { email: "fixture@example.invalid", name: "Fixture", accountVersion: "v-org" },
+          organizations: lost
+            ? [{ id: orgB, name: "Beta", role: "member" }]
+            : [{ id: orgA, name: "Acme", role: "admin", managed: true }],
+          selectedOrganizationId: orgA,
+          hasPersonalAccount: true,
+          lockedOrganizationId: null,
+          context: {
+            state: { status: "available", lockedOrganizationId: null, hasPersonalAccount: true },
+            profile: {
+              organizations: lost
+                ? [{ id: orgB, name: "Beta", role: "member" }]
+                : [{ id: orgA, name: "Acme", role: "admin" }],
+            },
+            expiresAt: Date.now() + 30_000,
+          },
+        })
+        try {
+          const ctx = {
+            location: { directory },
+            provider: { transform: () => Effect.void, reload: () => Effect.sync(() => reloads++) },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 600_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+            organizations: async () => {
+              if (memberState === "transient") {
+                transientHit.resolve()
+                throw Object.assign(new Error("rate limited"), { reason: "rate_limited", transient: true })
+              }
+              return member(memberState === "lost") as never
+            },
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(timers.pending.length).toBe(1)
+          const baseline = reloads
+
+          // A transient member read before expiry preserves the still-valid snapshot and rearms retry.
+          memberState = "transient"
+          timers.fireNext()
+          yield* Effect.promise(() => transientHit.promise)
+          for (let attempt = 0; attempt < 100 && timers.pending.length !== 1; attempt++)
+            yield* Effect.sleep(5)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(reloads).toBe(baseline)
+          expect(timers.pending.length).toBe(1)
+
+          // A definitive member loss on the rearmed retry fails closed immediately.
+          memberState = "lost"
+          const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsub = subscribeOrganizationPolicy(directory, (snapshot) => denied.resolve(snapshot))
+          timers.fireNext()
+          const blocked = yield* Effect.promise(() => denied.promise)
+          unsub()
+          expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("binds selected organization reloads and renewals to the verified member snapshot", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* Effect.addFinalizer(() => Effect.sync(() => setSystemTime()))
+        setSystemTime()
+        const directory = `/tmp/kilo-org-policy-member-${crypto.randomUUID()}`
+        let scenario = "available"
+        let policyMode = "ok"
+        let hits = 0
+        let mints = 0
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch() {
+            hits++
+            if (policyMode === "unmanaged")
+              return Response.json(
+                {
+                  schema_version: 1,
+                  organization_id: orgA,
+                  revision: 1,
+                  max_age_seconds: 300,
+                  managed: false,
+                  policy: {},
+                },
+                { headers: { etag: '"policy-unmanaged"' } },
+              )
+            if (policyMode === "future")
+              return Response.json(
+                {
+                  schema_version: 3,
+                  organization_id: orgA,
+                  revision: 1,
+                  max_age_seconds: 300,
+                  managed: true,
+                  policy: {},
+                },
+                { headers: { etag: '"policy-future"' } },
+              )
+            return Response.json(policyDocument(orgA), { headers: { etag: '"policy-ok"' } })
+          },
+        })
+        const member = () => {
+          const profile = { organizations: [{ id: orgA, name: "Acme", role: "admin" }, { id: orgB, name: "Beta", role: "member" }] }
+          const base = {
+            accountVersion: "v-org",
+            profile: { email: "fixture@example.invalid", name: "Fixture", accountVersion: "v-org" },
+            organizations: [
+              { id: orgA, name: "Acme", role: "admin", managed: true },
+              { id: orgB, name: "Beta", role: "member" },
+            ],
+            selectedOrganizationId: orgA,
+            hasPersonalAccount: true,
+            lockedOrganizationId: null as string | null,
+            context: {
+              state: {
+                status: "available",
+                lockedOrganizationId: null as string | null,
+                hasPersonalAccount: true,
+              },
+              profile,
+              expiresAt: Date.now() + 30_000,
+            },
+          }
+          if (scenario === "locked") {
+            const lockedOrganizationId = orgB
+            return {
+              ...base,
+              lockedOrganizationId,
+              context: {
+                ...base.context,
+                state: {
+                  ...base.context.state,
+                  lockedOrganizationId,
+                  lockedOrganization: { name: "Beta", status: "available" as const },
+                },
+              },
+            }
+          }
+          if (scenario === "blocked") {
+            const lockedOrganizationId = orgA
+            return {
+              ...base,
+              lockedOrganizationId,
+              context: {
+                ...base.context,
+                state: {
+                  ...base.context.state,
+                  lockedOrganizationId,
+                  lockedOrganization: { name: "Acme", status: "access_blocked" as const },
+                },
+              },
+            }
+          }
+          if (scenario === "lost")
+            return {
+              ...base,
+              organizations: [{ id: orgB, name: "Beta", role: "member" }],
+              context: { ...base.context, profile: { organizations: [{ id: orgB, name: "Beta", role: "member" }] } },
+            }
+          if (scenario === "expired") return { ...base, context: { ...base.context, expiresAt: Date.now() - 1 } }
+          if (scenario === "unenrolled")
+            return {
+              ...base,
+              organizations: [{ id: orgA, name: "Acme", role: "admin", managed: false }],
+            }
+          return base
+        }
+        try {
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => {
+              mints++
+              return {
+                access: "policy-read-token",
+                expiresAt: Date.now() + 600_000,
+                origin: server.url.origin,
+                organization: orgA,
+                accountVersion: "v-org",
+              }
+            },
+            organizations: async () => {
+              if (scenario === "offline") throw new Error("issuer context unavailable")
+              return member() as never
+            },
+          })
+          const site = policyContext(directory)
+          yield* KiloOrganizationPolicyPlugin.effect(site.ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          const initial = organizationPolicySnapshot(directory)
+          expect(initial).toMatchObject({ state: "active", organizationID: orgA })
+          if (initial.state !== "active") throw new Error("expected an active policy")
+          expect(initial.expiresAt!).toBeLessThanOrEqual(Date.now() + 30_001)
+          expect(hits).toBe(1)
+
+          const refreshFailClosed = Effect.fnUntraced(function* (expected: "unavailable" | "disabled" | "active") {
+            setSystemTime(Date.now() + 60_000)
+            const snapshot = yield* refreshOrganizationPolicy(directory)
+            expect(snapshot.state).toBe(expected)
+            expect(organizationPolicySnapshot(directory)).toEqual(snapshot)
+            return snapshot
+          })
+
+          scenario = "locked"
+          const locked = yield* refreshFailClosed("unavailable")
+          expect(hits).toBe(1)
+          expect(locked).toMatchObject({ state: "unavailable", organizationID: orgA, reason: "unavailable" })
+          expect(byokBlocked(locked)).toBeTrue()
+          expect(telemetryAllowed(locked)).toBeFalse()
+          expect(visibilityFor(locked, orgA)).toEqual({ status: "unavailable" })
+          const lockedEvent = read("allow")
+          evaluate(locked, lockedEvent)
+          expect(lockedEvent.effect).toBe("deny")
+
+          scenario = "available"
+          yield* refreshFailClosed("active")
+          expect(hits).toBe(2)
+
+          for (const blocked of ["blocked", "lost", "expired", "offline"] as const) {
+            scenario = blocked
+            const before = hits
+            const snapshot = yield* refreshFailClosed("unavailable")
+            expect(snapshot).toMatchObject({ state: "unavailable", organizationID: orgA })
+            expect(hits).toBe(before)
+            scenario = "available"
+            yield* refreshFailClosed("active")
+          }
+
+          scenario = "available"
+          policyMode = "unmanaged"
+          const disagreement = yield* refreshFailClosed("unavailable")
+          expect(disagreement).toMatchObject({
+            state: "unavailable",
+            organizationID: orgA,
+            reason: "invalid",
+          })
+          policyMode = "future"
+          const future = yield* refreshFailClosed("unavailable")
+          expect(publicPolicyState(future)).toEqual({
+            status: "unavailable",
+            organizationID: orgA,
+            reason: "update-required",
+          })
+          policyMode = "ok"
+          scenario = "unenrolled"
+          const mintsBefore = mints
+          const hitsBefore = hits
+          const neutral = yield* refreshFailClosed("disabled")
+          expect(neutral).toMatchObject({ state: "disabled", organizationID: orgA })
+          expect(neutral.state === "disabled" && neutral.policy).toBeFalsy()
+          expect(hits).toBe(hitsBefore)
+          expect(mints).toBe(mintsBefore)
+          expect(publicPolicyState(neutral)).toMatchObject({ status: "disabled", unrestricted: true })
+          const neutralEvent = read("allow")
+          evaluate(neutral, neutralEvent)
+          expect(neutralEvent.effect).toBe("allow")
+          expect(telemetryAllowed(neutral)).toBeTrue()
+          expect(visibilityFor(neutral, orgA)).toMatchObject({ status: "visible" })
+
+          scenario = "available"
+          yield* refreshFailClosed("active")
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("exposes policy state, session visibility and the telemetry gate through the plugin RPC", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: () =>
+            Response.json(
+              {
+                ...policyDocument(orgA),
+                policy: {
+                  ...policyDocument(orgA).policy,
+                  client_configuration: {
+                    disable_auto_approve: true,
+                    disable_telemetry: true,
+                    hide_session_dollar_values: true,
+                    disable_client_byok: true,
+                  },
+                },
+              },
+              { headers: { etag: '"policy-all"' } },
+            ),
+        })
+        return server
+      }),
+      (server) =>
+        Effect.gen(function* () {
+          const directory = `/tmp/kilo-org-policy-rpc-${crypto.randomUUID()}`
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 600_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+            organizations: async () =>
+              ({
+                accountVersion: "v-org",
+                profile: { email: "fixture@example.invalid", name: "Fixture", accountVersion: "v-org" },
+                organizations: [{ id: orgA, name: "Acme", role: "admin", managed: true }],
+                selectedOrganizationId: orgA,
+                hasPersonalAccount: true,
+                lockedOrganizationId: null,
+                context: {
+                  state: { status: "available", lockedOrganizationId: null, hasPersonalAccount: true },
+                  profile: { organizations: [{ id: orgA, name: "Acme", role: "admin" }] },
+                  expiresAt: Date.now() + 30_000,
+                },
+              }) as never,
+          })
+          const unregister = registerSessionOrganization(directory, (sessionID) =>
+            Effect.succeed(
+              sessionID === "personal"
+                ? null
+                : sessionID === "org"
+                  ? orgA
+                  : sessionID === "other"
+                    ? orgB
+                    : undefined,
+            ),
+          )
+          try {
+            const site = policyContext(directory, { rpc: true })
+            yield* KiloOrganizationPolicyPlugin.effect(site.ctx as never).pipe(
+              Effect.provideService(ManagedAccount, account),
+            )
+            expect(site.registrations).toHaveLength(1)
+            expect((site.registrations[0].definition as { id: string }).id).toBe("kilocode.organization-policy")
+            const handlers = site.registrations[0].handlers
+            const call = (name: string, input: unknown) =>
+              (handlers[name]!(input as never) as unknown as Effect.Effect<unknown>)
+            expect(site.registrations[0].emitted).toContainEqual({
+              name: "changed",
+              data: {
+                state: {
+                  status: "active",
+                  organizationID: orgA,
+                  revision: 1,
+                  unrestricted: false,
+                  flags: {
+                    disableAutoApprove: true,
+                    disableTelemetry: true,
+                    hideSessionDollarValues: true,
+                    disableClientByok: true,
+                  },
+                },
+              },
+            })
+            expect(yield* call("state", {})).toMatchObject({
+              status: "active",
+              organizationID: orgA,
+              revision: 1,
+              flags: { disableTelemetry: true, disableClientByok: true },
+            })
+            for (const [sessionID, expected] of [
+              ["personal", { status: "visible" }],
+              ["org", { status: "restricted" }],
+              ["other", { status: "unavailable" }],
+              ["unknown", { status: "unavailable" }],
+            ] as const) {
+              expect(yield* call("visibility", { sessionID })).toEqual(expected)
+            }
+            expect(yield* call("telemetry", {})).toEqual({ allowed: false })
+            expect(yield* call("telemetry", { sessionID: "org" })).toEqual({ allowed: false })
+            expect(yield* call("telemetry", { sessionID: "personal" })).toEqual({ allowed: true })
+            expect(yield* call("telemetry", { sessionID: "other" })).toEqual({ allowed: false })
+            expect(yield* call("telemetry", { sessionID: "unknown" })).toEqual({ allowed: false })
+          } finally {
+            unregister()
+          }
+        }),
+      (server) => Effect.sync(() => server.stop(true)),
+    ),
+  )
+
+  it.live("records each session family's actual organization for scoped decisions", () =>
+    Effect.scoped(Effect.gen(function* () {
+      const directory = `/tmp/kilo-session-scope-${crypto.randomUUID()}`
+      const values = new Map<string, unknown>()
+      const hooks: Record<string, (event: never) => Effect.Effect<void>> = {}
+      const sessions = new Map<string, unknown>()
+      const storage = {
+        get: (key: string) => Effect.sync(() => values.get(key)),
+        set: (key: string, value: unknown) =>
+          Effect.sync(() => {
+            values.set(key, value)
+          }),
+        remove: (key: string) =>
+          Effect.sync(() => {
+            values.delete(key)
+          }),
+      }
+      const deletionQueue = yield* Queue.unbounded<{ type: string; data: { sessionID: string } }>()
+      const ctx = {
+        session: {
+          get: (input: { sessionID: string }) => Effect.sync(() => sessions.get(String(input.sessionID))),
+          context: () => Effect.succeed([]),
+          hook: (name: string, fn: (event: never) => Effect.Effect<void>) => {
+            hooks[name] = fn
+            return Effect.void
+          },
+        },
+        storage,
+        event: {
+          subscribe: (options: { types: readonly string[] }) =>
+            options.types.includes("session.deleted") ? Stream.fromQueue(deletionQueue) : Stream.never,
+        },
+      }
+      let selected: string | null = null
+      let hang = false
+      const organization = Effect.gen(function* () {
+        if (hang) return yield* Effect.never
+        return selected
+      })
+      const scope = yield* sessionScope(ctx as never, organization)
+      const unregister = registerSessionOrganization(directory, scope.organization)
+      try {
+        const prompt = (sessionID: string, organizationID: string | null) => {
+          selected = organizationID
+          return hooks.prompt!({ sessionID } as never)
+        }
+        yield* prompt("ses_org", orgA)
+        expect(yield* readSessionOrganization(directory, "ses_org")).toBe(orgA)
+        // A personal session stays visible; mixing organizations in one session becomes unknown.
+        yield* prompt("ses_personal", null)
+        expect(yield* readSessionOrganization(directory, "ses_personal")).toBeNull()
+        yield* prompt("ses_mixed", null)
+        yield* prompt("ses_mixed", orgA)
+        expect(yield* readSessionOrganization(directory, "ses_mixed")).toBeUndefined()
+        yield* prompt("ses_switched", orgA)
+        yield* prompt("ses_switched", orgB)
+        expect(yield* readSessionOrganization(directory, "ses_switched")).toBeUndefined()
+        // Forks share the source family's scope, and unknown sessions stay unavailable.
+        sessions.set("ses_fork", { id: "ses_fork", fork: { sessionID: "ses_org" } })
+        selected = orgA
+        yield* hooks.fork!({ sessionID: "ses_fork" } as never)
+        expect(yield* readSessionOrganization(directory, "ses_fork")).toBe(orgA)
+        expect(yield* readSessionOrganization(directory, "ses_unknown")).toBeUndefined()
+        // Deleting a fork leaves the source family's scope; deleting the root clears it.
+        yield* prompt("ses_delete_root", orgA)
+        sessions.set("ses_delete_fork", { id: "ses_delete_fork", fork: { sessionID: "ses_delete_root" } })
+        selected = orgA
+        yield* hooks.fork!({ sessionID: "ses_delete_fork" } as never)
+        yield* Queue.offer(deletionQueue, { type: "session.deleted", data: { sessionID: "ses_delete_fork" } })
+        yield* Effect.sleep(20)
+        expect(yield* readSessionOrganization(directory, "ses_delete_root")).toBe(orgA)
+        expect(yield* readSessionOrganization(directory, "ses_delete_fork")).toBe(orgA)
+        yield* Queue.offer(deletionQueue, { type: "session.deleted", data: { sessionID: "ses_delete_root" } })
+        for (let attempt = 0; attempt < 100 && values.has("scope/ses_delete_root"); attempt++) yield* Effect.sleep(5)
+        expect(yield* readSessionOrganization(directory, "ses_delete_root")).toBeUndefined()
+        expect(values.has("scope/ses_delete_root")).toBeFalse()
+        // A prompt whose organization read times out marks the scope uncertain and unresolved.
+        hang = true
+        yield* hooks.prompt!({ sessionID: "ses_timeout" } as never)
+        expect(values.get("scope/ses_timeout")).toBe("uncertain")
+        expect(values.get("unresolved/ses_timeout")).toBe(true)
+        expect(yield* readSessionOrganization(directory, "ses_timeout")).toBeUndefined()
+        hang = false
+      } finally {
+        unregister()
+      }
+    })),
+  )
+
+  it.effect("verifies member eligibility from the same issuer snapshot", () =>
+    Effect.sync(() => {
+      const base = {
+        accountVersion: "v-org",
+        profile: { email: "fixture@example.invalid", name: "Fixture", accountVersion: "v-org" },
+        organizations: [{ id: orgA, name: "Acme", role: "admin", managed: true }],
+        selectedOrganizationId: orgA,
+        hasPersonalAccount: true,
+        lockedOrganizationId: null,
+        context: {
+          state: { status: "available", lockedOrganizationId: null, hasPersonalAccount: true },
+          profile: { organizations: [{ id: orgA, name: "Acme", role: "admin" }] },
+          expiresAt: 2_000,
+        },
+      }
+      expect(verifyOrganizationMember(base as never, orgA, "v-org", 1_000)).toEqual({
+        ok: true,
+        enrolled: true,
+        expiresAt: 2_000,
+      })
+      expect(verifyOrganizationMember(base as never, orgB, "v-org", 1_000)).toMatchObject({
+        ok: false,
+        reason: "unavailable",
+        detail: "organization_selected",
+      })
+      expect(
+        verifyOrganizationMember(
+          {
+            ...base,
+            lockedOrganizationId: orgB,
+            context: {
+              ...base.context,
+              state: {
+                status: "available",
+                lockedOrganizationId: orgB,
+                lockedOrganization: { status: "available" },
+                hasPersonalAccount: true,
+              },
+            },
+          } as never,
+          orgA,
+          "v-org",
+          1_000,
+        ),
+      ).toMatchObject({ ok: false, detail: "organization_locked" })
+      expect(
+        verifyOrganizationMember(
+          {
+            ...base,
+            context: {
+              ...base.context,
+              state: {
+                status: "available",
+                lockedOrganizationId: orgA,
+                lockedOrganization: { status: "access_blocked" },
+                hasPersonalAccount: true,
+              },
+            },
+          } as never,
+          orgA,
+          "v-org",
+          1_000,
+        ),
+      ).toMatchObject({ ok: false, detail: "locked_organization_access_blocked" })
+      expect(verifyOrganizationMember(base as never, orgA, "v-org", 2_000)).toMatchObject({
+        ok: false,
+        detail: "context_expired",
+      })
+      expect(
+        verifyOrganizationMember(
+          { ...base, context: { ...base.context, state: { status: "unavailable", reason: "credential_rejected" } } } as never,
+          orgA,
+          "v-org",
+          1_000,
+        ),
+      ).toMatchObject({ ok: false, reason: "unauthorized" })
+      expect(
+        verifyOrganizationMember(
+          { ...base, organizations: [{ id: orgA, managed: false }] } as never,
+          orgA,
+          "v-org",
+          1_000,
+        ),
+      ).toEqual({ ok: true, enrolled: false, expiresAt: 2_000 })
     }),
   )
 })
