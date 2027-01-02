@@ -148,14 +148,14 @@ internal class ProvidersSettingsUi(
         KiloBundle.message("settings.providers.addCustom"),
         KiloBundle.message("settings.providers.addCustom.description"),
         AllIcons.General.Add,
-        { !busy },
+        { !disposed && (!busy || reloading) },
         visible = { state.policy.credentials },
     ) { custom() }
     private val refresh = SettingsToolbarAction(
         KiloBundle.message("settings.providers.refresh"),
         KiloBundle.message("settings.providers.refresh.description"),
         AllIcons.Actions.Refresh,
-        { !busy },
+        { !disposed && !busy },
     ) { reload() }
     private val view = ProvidersContent(::connect, ::oauth, ::disconnect, ::enable, ::edit)
     private val search = SearchTextField(false).apply {
@@ -166,6 +166,7 @@ internal class ProvidersSettingsUi(
     private var request = 0
     private var disposed = false
     private var busy = false
+    private var reloading = false
     private var timer: Timer? = null
     private var oauth: DeviceOAuthPanel? = null
     private var oauthCancel: ProviderOAuthCancelDto? = null
@@ -191,7 +192,7 @@ internal class ProvidersSettingsUi(
     fun reload() {
         checkEdt()
         LOG.info("provider settings ui reload: start dir=$directory")
-        if (!launch("reload") { id ->
+        if (!launch("reload", reload = true) { id ->
             val next = service<KiloProviderService>().state(directory)
             LOG.info("provider settings ui reload: state providers=${next.providers.size} errors=${next.errors.size}")
             apply(id, next, null)
@@ -350,8 +351,21 @@ internal class ProvidersSettingsUi(
         )
         if (!dialog.showAndGet()) return
         val next = dialog.outcome ?: return
+        applyCustom(next, dialog.savedId)
+    }
+
+    @RequiresEdt
+    private fun applyCustom(next: ProviderSettingsDto, savedId: String?) {
+        checkEdt()
+        if (disposed) return
+        if (reloading) {
+            request++
+            job?.cancel()
+            job = null
+            setBusy(false)
+        }
         state = next
-        view.update(next, dialog.savedId)
+        view.update(next, savedId)
         clearProgress()
     }
 
@@ -390,10 +404,11 @@ internal class ProvidersSettingsUi(
     }
 
     @RequiresEdt
-    private fun launch(name: String, block: suspend (Int) -> Unit): Boolean {
+    private fun launch(name: String, reload: Boolean = false, block: suspend (Int) -> Unit): Boolean {
         checkEdt()
         if (busy || disposed) return false
         val id = ++request
+        reloading = reload
         setBusy(true)
         job = cs.launch {
             val start = System.currentTimeMillis()
@@ -535,7 +550,10 @@ internal class ProvidersSettingsUi(
         checkEdt()
         if (busy == next) return
         busy = next
-        if (!next) stopTimer()
+        if (!next) {
+            reloading = false
+            stopTimer()
+        }
         search.isEnabled = !next
         search.textEditor.isEnabled = search.isEnabled
         view.setBusy(next)
