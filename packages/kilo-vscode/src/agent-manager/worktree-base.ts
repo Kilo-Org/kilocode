@@ -1,6 +1,6 @@
 import * as fs from "fs"
 import * as path from "path"
-import { validateGitRef } from "./git-import"
+import { validateGitRefArgument } from "./git-import"
 
 const GIT_METADATA = "kilo-agent-manager-metadata.json"
 const LEGACY_METADATA = "metadata.json"
@@ -24,7 +24,7 @@ function ref(value: unknown, label: string): string | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
   try {
-    validateGitRef(trimmed, label)
+    validateGitRefArgument(trimmed, label)
     return trimmed
   } catch {
     return undefined

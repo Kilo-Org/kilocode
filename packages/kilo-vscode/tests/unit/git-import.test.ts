@@ -9,6 +9,7 @@ import {
   classifyPRError,
   classifyWorktreeError,
   validateGitRef,
+  validateGitRefArgument,
 } from "../../src/agent-manager/git-import"
 
 // ---------------------------------------------------------------------------
@@ -425,6 +426,32 @@ describe("validateGitRef", () => {
   it("rejects values containing .. (git ref traversal)", () => {
     expect(() => validateGitRef("foo/../bar", "ref")).toThrow()
     expect(() => validateGitRef("..hidden", "ref")).toThrow()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// validateGitRefArgument
+// ---------------------------------------------------------------------------
+
+describe("validateGitRefArgument", () => {
+  it("accepts valid Git branch names beyond ASCII alphanumerics", () => {
+    expect(() => validateGitRefArgument("release+1", "branch")).not.toThrow()
+    expect(() => validateGitRefArgument("feature/#123", "branch")).not.toThrow()
+    expect(() => validateGitRefArgument("feat/über", "branch")).not.toThrow()
+    expect(() => validateGitRefArgument("fix@2", "branch")).not.toThrow()
+  })
+
+  it("rejects option-like and structurally unsafe refs", () => {
+    expect(() => validateGitRefArgument("-b", "ref")).toThrow()
+    expect(() => validateGitRefArgument("--upload-pack=x", "ref")).toThrow()
+    expect(() => validateGitRefArgument("bad name", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo\nbar", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo/../bar", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo..bar", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo^bar", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo@{1}", "ref")).toThrow()
+    expect(() => validateGitRefArgument(".hidden", "ref")).toThrow()
+    expect(() => validateGitRefArgument("foo/", "ref")).toThrow()
   })
 })
 

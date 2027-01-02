@@ -808,6 +808,30 @@ describe("GitOps", () => {
   })
 })
 
+describe("GitOps refExists", () => {
+  it("verifies the exact ref and accepts valid branch characters", async () => {
+    const commands: string[][] = []
+    const git = ops(async (args) => {
+      commands.push(args)
+      if (
+        args[0] === "rev-parse" &&
+        args[1] === "--verify" &&
+        args[2] === "--quiet" &&
+        args[3] === "release+1^{commit}"
+      )
+        return "abc123"
+      throw new Error("missing ref")
+    })
+
+    expect(await git.refExists("/repo", "release+1")).toBe(true)
+    expect(commands.at(-1)).toEqual(["rev-parse", "--verify", "--quiet", "release+1^{commit}"])
+    expect(await git.refExists("/repo", "origin/develop")).toBe(false)
+    expect(commands.at(-1)).toEqual(["rev-parse", "--verify", "--quiet", "origin/develop^{commit}"])
+    expect(await git.refExists("/repo", "-b")).toBe(false)
+    expect(commands.at(-1)).not.toEqual(["rev-parse", "--verify", "--quiet", "-b^{commit}"])
+  })
+})
+
 describe("GitOps conflicts", () => {
   it("rejects non-OID conflict revisions before invoking Git", async () => {
     const git = new GitOps({ log: () => undefined })

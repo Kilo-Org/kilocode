@@ -178,6 +178,30 @@ export function validateGitRef(value: string, label: string): void {
 }
 
 /**
+ * Validate a ref read from trusted-ish metadata before passing it to git as an
+ * argv element. Unlike {@link validateGitRef}, this accepts valid Git branch
+ * characters such as `+`, `@`, `#`, and non-ASCII characters.
+ */
+export function validateGitRefArgument(value: string, label: string): void {
+  if (
+    !value ||
+    value === "@" ||
+    value.startsWith("-") ||
+    value.startsWith("/") ||
+    value.startsWith(".") ||
+    value.endsWith("/") ||
+    value.endsWith(".") ||
+    value.includes("..") ||
+    value.includes("//") ||
+    value.includes("/.") ||
+    value.includes("@{") ||
+    /[\s\x00-\x1f\x7f~^:?*\[\\]/.test(value)
+  ) {
+    throw new Error(`Unsafe ${label}: "${value}"`)
+  }
+}
+
+/**
  * Normalize a filesystem path for cross-platform comparison.
  * Converts backslashes to forward slashes, strips trailing slashes,
  * and lowercases Windows drive-letter paths (case-insensitive filesystem).

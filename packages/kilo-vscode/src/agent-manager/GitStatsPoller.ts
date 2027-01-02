@@ -437,7 +437,13 @@ export class GitStatsPoller {
 
   private async localBase(root: string, branch: string, refs?: RefSnapshot): Promise<string | undefined> {
     const recorded = await readWorktreeBase(root)
-    if (recorded && (await this.git.refExists(root, recorded))) return recorded
+    if (recorded) {
+      if (refs) {
+        if (refOID(refs, recorded) !== undefined) return recorded
+      } else if (await this.git.refExists(root, recorded)) {
+        return recorded
+      }
+    }
     const trackingRef = refs?.upstreams.get(`refs/heads/${branch}`)
     const tracking = trackingRef ? shortRef(trackingRef) : await this.git.resolveTrackingBranch(root, branch)
     return tracking ?? (await this.git.resolveDefaultBranch(root, branch))

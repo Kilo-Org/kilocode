@@ -34,6 +34,13 @@ describe("readWorktreeBase", () => {
     expect(await readWorktreeBase(root)).toBe("origin/develop")
   })
 
+  it("accepts valid Git branch names with +, @, #, and unicode", async () => {
+    for (const branch of ["release+1", "feature/#123", "feat/über", "fix@2"]) {
+      const root = await linked(await temp(), { sessionId: "ses_1", parentBranch: branch, remote: "origin" })
+      expect(await readWorktreeBase(root)).toBe(`origin/${branch}`)
+    }
+  })
+
   it("does not double-prefix an already qualified parent branch", async () => {
     const root = await linked(await temp(), { sessionId: "ses_1", parentBranch: "origin/main", remote: "origin" })
     expect(await readWorktreeBase(root)).toBe("origin/main")

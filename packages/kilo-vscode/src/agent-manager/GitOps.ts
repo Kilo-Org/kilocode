@@ -4,7 +4,7 @@ import * as fs from "fs/promises"
 import { spawn } from "../util/process"
 import type { GitExecutable } from "../util/git-executable"
 import { simpleGit } from "simple-git"
-import { validateGitRef } from "./git-import"
+import { validateGitRefArgument } from "./git-import"
 import {
   parseWorktreeList,
   normalizePath,
@@ -233,7 +233,7 @@ export class GitOps {
   /** Return true when `ref` resolves to a commit in `cwd`. */
   async refExists(cwd: string, ref: string): Promise<boolean> {
     try {
-      validateGitRef(ref, "ref")
+      validateGitRefArgument(ref, "ref")
     } catch {
       return false
     }

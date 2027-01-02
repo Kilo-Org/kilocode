@@ -899,10 +899,11 @@ describe("GitStatsPoller", () => {
     expect(bases[0]).toBe("myfork/develop")
   })
 
-  it("uses the recorded worktree base for local stats", async () => {
+  it("uses the recorded worktree base from the ref snapshot without spawning rev-parse", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-local-stats-worktree-"))
     const gitdir = path.join(root, "gitdir")
     const bases: string[] = []
+    const verifies: string[] = []
     try {
       fs.mkdirSync(gitdir)
       fs.writeFileSync(path.join(root, ".git"), `gitdir: ${gitdir}\n`)
@@ -911,20 +912,30 @@ describe("GitStatsPoller", () => {
         JSON.stringify({ sessionId: "ses_test", parentBranch: "develop", remote: "origin" }),
       )
       const emitted: Array<{ files: number; additions: number; deletions: number; ahead: number; behind: number }> = []
+      const base = source(async (_dir, target) => {
+        bases.push(target)
+        return diff(2, 1)
+      }, "feature")
       const poller = new GitStatsPoller({
         getWorktrees: () => [],
         getWorkspaceRoot: () => root,
-        source: source(async (_dir, base) => {
-          bases.push(base)
-          return diff(2, 1)
-        }, "feature"),
+        source: {
+          ...base,
+          refs: async () => ({
+            oids: new Map([["refs/remotes/origin/develop", "abc123"]]),
+            upstreams: new Map(),
+          }),
+        },
         onStats: () => undefined,
         onLocalStats: (stats) => emitted.push(stats),
         log: () => undefined,
         intervalMs: 500,
         git: gitOps(async (args) => {
           if (args[0] === "rev-list" && args[1] === "--left-right") return "1\t2"
-          if (args[0] === "rev-parse" && args[1] === "--verify") return "abc123"
+          if (args[0] === "rev-parse" && args[1] === "--verify") {
+            verifies.push(args[3] ?? "")
+            throw new Error("should use snapshot")
+          }
           if (args[0] === "rev-parse") throw new Error("no upstream")
           if (args[0] === "ls-remote") return "ref: refs/heads/main\tHEAD\nabc123\tHEAD"
           return ""
@@ -936,16 +947,18 @@ describe("GitStatsPoller", () => {
       poller.stop()
 
       expect(bases[0]).toBe("origin/develop")
+      expect(verifies).toEqual([])
       expect(emitted[0]).toEqual({ branch: "feature", files: 1, additions: 2, deletions: 1, ahead: 2, behind: 1 })
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
 
-  it("falls back to the default base when the recorded worktree base no longer resolves", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-local-stats-stale-worktree-"))
+  it("verifies the exact recorded worktree base when snapshot refs are unavailable", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-local-stats-worktree-verify-"))
     const gitdir = path.join(root, "gitdir")
     const bases: string[] = []
+    const verifies: string[] = []
     try {
       fs.mkdirSync(gitdir)
       fs.writeFileSync(path.join(root, ".git"), `gitdir: ${gitdir}\n`)
@@ -954,20 +967,31 @@ describe("GitStatsPoller", () => {
         JSON.stringify({ sessionId: "ses_test", parentBranch: "develop", remote: "origin" }),
       )
       const emitted: Array<{ files: number; additions: number; deletions: number; ahead: number; behind: number }> = []
+      const base = source(async (_dir, target) => {
+        bases.push(target)
+        return diff(2, 1)
+      }, "feature")
       const poller = new GitStatsPoller({
         getWorktrees: () => [],
         getWorkspaceRoot: () => root,
-        source: source(async (_dir, base) => {
-          bases.push(base)
-          return diff(2, 1)
-        }, "feature"),
+        source: {
+          ...base,
+          refs: async () => {
+            throw new Error("no snapshot")
+          },
+        },
         onStats: () => undefined,
         onLocalStats: (stats) => emitted.push(stats),
         log: () => undefined,
         intervalMs: 500,
         git: gitOps(async (args) => {
           if (args[0] === "rev-list" && args[1] === "--left-right") return "1\t2"
-          if (args[0] === "rev-parse" && args[1] === "--verify") throw new Error("missing ref")
+          if (args[0] === "rev-parse" && args[1] === "--verify" && args[2] === "--quiet") {
+            const ref = args[3] ?? ""
+            verifies.push(ref)
+            if (ref === "origin/develop^{commit}") return "abc123"
+            throw new Error("missing ref")
+          }
           if (args[0] === "rev-parse") throw new Error("no upstream")
           if (args[0] === "ls-remote") return "ref: refs/heads/main\tHEAD\nabc123\tHEAD"
           return ""
@@ -978,6 +1002,61 @@ describe("GitStatsPoller", () => {
       await waitFor(() => emitted.length >= 1)
       poller.stop()
 
+      expect(bases[0]).toBe("origin/develop")
+      expect(verifies).toEqual(["origin/develop^{commit}"])
+      expect(emitted[0]).toEqual({ branch: "feature", files: 1, additions: 2, deletions: 1, ahead: 2, behind: 1 })
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("falls back to the default base when the recorded worktree base no longer resolves", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-local-stats-stale-worktree-"))
+    const gitdir = path.join(root, "gitdir")
+    const bases: string[] = []
+    const verifies: string[] = []
+    try {
+      fs.mkdirSync(gitdir)
+      fs.writeFileSync(path.join(root, ".git"), `gitdir: ${gitdir}\n`)
+      fs.writeFileSync(
+        path.join(gitdir, "kilo-agent-manager-metadata.json"),
+        JSON.stringify({ sessionId: "ses_test", parentBranch: "develop", remote: "origin" }),
+      )
+      const emitted: Array<{ files: number; additions: number; deletions: number; ahead: number; behind: number }> = []
+      const base = source(async (_dir, target) => {
+        bases.push(target)
+        return diff(2, 1)
+      }, "feature")
+      const poller = new GitStatsPoller({
+        getWorktrees: () => [],
+        getWorkspaceRoot: () => root,
+        source: {
+          ...base,
+          refs: async () => {
+            throw new Error("no snapshot")
+          },
+        },
+        onStats: () => undefined,
+        onLocalStats: (stats) => emitted.push(stats),
+        log: () => undefined,
+        intervalMs: 500,
+        git: gitOps(async (args) => {
+          if (args[0] === "rev-list" && args[1] === "--left-right") return "1\t2"
+          if (args[0] === "rev-parse" && args[1] === "--verify" && args[2] === "--quiet") {
+            verifies.push(args[3] ?? "")
+            throw new Error("missing ref")
+          }
+          if (args[0] === "rev-parse") throw new Error("no upstream")
+          if (args[0] === "ls-remote") return "ref: refs/heads/main\tHEAD\nabc123\tHEAD"
+          return ""
+        }),
+      })
+
+      poller.setEnabled(true)
+      await waitFor(() => emitted.length >= 1)
+      poller.stop()
+
+      expect(verifies).toEqual(["origin/develop^{commit}"])
       expect(bases[0]).toBe("origin/main")
       expect(emitted[0]).toEqual({ branch: "feature", files: 1, additions: 2, deletions: 1, ahead: 2, behind: 1 })
     } finally {

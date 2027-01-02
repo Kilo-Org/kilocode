@@ -61,7 +61,7 @@ function make(opts: Opts = {}) {
     getRoot: () => "/repo",
     getStateReady: opts.ready ?? (() => undefined),
     catalog,
-    git: opts.git ?? ({} as GitOps),
+    git: opts.git ?? ({ refExists: async () => true } as unknown as GitOps),
     localDiffFile: async () => null,
     post: (message) => posted.push(message),
     log: () => {},
@@ -102,6 +102,27 @@ describe("WorktreeDiffController.branches", () => {
 
     await controller.branches("local#branch")
     expect(branchCalls.at(-1)).toEqual({ override: undefined, dir: "/repo", recorded: undefined })
+  })
+
+  it("falls back to the resolved local base when the recorded worktree base ref is missing", async () => {
+    const { controller, builds, branchCalls } = make({
+      trees: {
+        w1: { id: "w1", path: "/wt", parentBranch: "deleted", remote: "origin" },
+      },
+      git: {
+        refExists: async () => false,
+        currentBranch: async () => "feature",
+        resolveTrackingBranch: async () => "origin/main",
+        resolveDefaultBranch: async () => undefined,
+      } as unknown as GitOps,
+    })
+
+    controller.start("w1#branch")
+    await waitFor(() => builds.length === 1)
+    expect(builds[0]!.ctx.baseBranch).toBe("origin/main")
+    await controller.branches("w1#branch")
+    expect(branchCalls.at(-1)).toEqual({ override: undefined, dir: "/wt", recorded: "origin/main" })
+    controller.stop()
   })
 })
 
