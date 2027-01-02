@@ -215,8 +215,12 @@ function alive(pid: number): boolean {
 }
 
 function shellCommand(file: string): string {
-  if (process.platform === "win32") return `${process.execPath} ${file}`
-  return `'${process.execPath.replaceAll("'", "'\\''")}' '${file.replaceAll("'", "'\\''")}'`
+  if (process.platform !== "win32") {
+    return `'${process.execPath.replaceAll("'", "'\\''")}' '${file.replaceAll("'", "'\\''")}'`
+  }
+  const wrapper = `${file}.cmd`
+  writeFileSync(join(process.cwd(), wrapper), `@echo off\r\n"${process.execPath}" "%~dp0${file}"\r\n`)
+  return wrapper
 }
 
 describe("lifecycle daemon helpers", () => {
@@ -404,6 +408,7 @@ setInterval(() => {}, 1000)
       ).resolves.toBe("123456")
     } finally {
       rmSync(file, { force: true })
+      rmSync(`${file}.cmd`, { force: true })
     }
   }, 10_000)
 
@@ -431,6 +436,7 @@ setInterval(() => {}, 1000)
       expect(alive(pid)).toBe(false)
     } finally {
       rmSync(file, { force: true })
+      rmSync(`${file}.cmd`, { force: true })
       rmSync(root, { recursive: true, force: true })
     }
   }, 10_000)
