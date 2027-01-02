@@ -250,6 +250,25 @@ describe("MessageV2.latest", () => {
     expect(state.tasks).toEqual([part])
   })
 
+  test("does not keep a compaction task pending after its summary failed", () => {
+    // Regression for #17804: a provider error (e.g. 402) left the summary
+    // with an error but no finish, so the compaction task stayed pending and
+    // reran on every later prompt with the original compaction model.
+    const part = compactionPart("msg_compact", "msg_tail")
+    const pending = [
+      created(user("msg_compact", [part]), 1),
+      created(user("msg_next", [textPart("msg_next", "continue with the new model")]), 2),
+    ]
+    expect(KiloSessionMessageOrder.latest(pending).tasks).toEqual([part])
+
+    const failed = [
+      created(user("msg_compact", [part]), 1),
+      created(assistant("msg_summary", "msg_compact", [], { summary: true, error: apiError }), 2),
+      created(user("msg_next", [textPart("msg_next", "continue with the new model")]), 3),
+    ]
+    expect(KiloSessionMessageOrder.latest(failed).tasks).toEqual([])
+  })
+
   test("processes projected tasks in queue order", () => {
     const first = subtaskPart("msg_first")
     const second = subtaskPart("msg_second")
