@@ -34,6 +34,7 @@ export const AiProvidersNav: NavSection[] = [
       { href: "/ai-providers/openrouter", children: "OpenRouter" },
       { href: "/ai-providers/trustedrouter", children: "TrustedRouter" },
       { href: "/ai-providers/requesty", children: "Requesty" },
+      { href: "/ai-providers/runaiapi", children: "RunAIAPI" },
       { href: "/ai-providers/daoxe", children: "DaoXE" },
       { href: "/ai-providers/zenmux", children: "ZenMux" },
       {
