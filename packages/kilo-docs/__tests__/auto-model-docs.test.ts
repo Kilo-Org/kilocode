@@ -32,18 +32,34 @@ describe("auto model documentation", () => {
     expect(page).not.toContain("model and thinking-variant pairs")
   })
 
-  it("documents benchmark linking, local evals, stale serving, and explicit error behavior", () => {
+  it("documents benchmark linking, local evals, stale serving, and pool-scoped fallback", () => {
     expect(page).toContain(
       "Client entries can either link to a platform benchmark with the `measuredAs` field (or `--measured-as` on the CLI) or be evaluated locally with `kilo auto eval`.",
     )
     expect(page).toContain("Evaluation status is tracked per thinking variant.")
-    expect(page).toContain("An entry with a stale benchmark can keep serving traffic while its re-evaluation runs.")
-    expect(page).toContain("the pool entry used only when routing cannot make a normal decision")
     expect(page).toContain(
-      "If the selected entry is unservable or the router has a stale engine identity that needs a fresh evaluation, the request fails with an explicit error instead of silently falling back to another model.",
+      "Measurements from an older engine identity keep serving with a stale flag while a fresh evaluation runs; `stale_engine_identity` is an evaluation-upload error rather than a routing failure.",
+    )
+    expect(page).toContain("the pool entry used first when a routing decision is null or selects an unservable entry")
+    expect(page).toContain(
+      "If a routing decision is null or selects an unservable entry, the request falls back to the router's default model and then to other usable pool entries in saved order. It never routes outside the pool, and fails with `custom_router_unavailable` only when no pool entry can serve the request.",
     )
     expect(page).not.toContain("New entries are benchmarked before they serve traffic")
-    expect(page).not.toContain("If no entry can serve a request, the request falls back to the router's default model.")
+    expect(page).not.toContain(
+      "If the selected entry is unservable or the router has a stale engine identity that needs a fresh evaluation, the request fails with an explicit error instead of silently falling back to another model.",
+    )
+  })
+
+  it("documents platform routing defaults, clearing overrides, and mode thresholds", () => {
+    expect(page).toContain(
+      "**Best accuracy per dollar** is the default when no personal or organization setting is configured.",
+    )
+    expect(page).toContain("choose **Use default setting** to clear your personal override")
+    expect(page).toContain("choose **No organization override** to clear the organization override")
+    expect(page).toContain(
+      "| **Cheapest** | Routes each request to the lowest-cost model that meets the required accuracy threshold for the task |",
+    )
+    expect(page).not.toContain("| **Cheapest** | Routes each request to the lowest-cost model available |")
   })
 })
 

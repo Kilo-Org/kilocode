@@ -60,7 +60,9 @@ Choose one of these modes:
 |---|---|
 | **Best accuracy per dollar** | Routes each request to the most cost-effective model that meets the required accuracy for the task |
 | **Best accuracy** | Routes each request to the most accurate model available, regardless of cost |
-| **Cheapest** | Routes each request to the lowest-cost model available |
+| **Cheapest** | Routes each request to the lowest-cost model that meets the required accuracy threshold for the task |
+
+**Best accuracy per dollar** is the default when no personal or organization setting is configured. On your personal profile page, choose **Use default setting** to clear your personal override and inherit the default or your organization's setting. On an organization's Auto routing settings, choose **No organization override** to clear the organization override so members' personal settings or the default apply.
 
 Settings resolve in this order: an organization's setting overrides each member's personal setting, and a personal setting overrides the default. Platform routing mode does not apply to Custom routers, which use their own routing mode.
 
@@ -78,11 +80,11 @@ Each router has these settings:
 - **Pool entries** — up to 20 model entries. Each entry is a gateway model or a client provider/model entry. Thinking variants are tracked and evaluated per entry and do not consume separate entry slots.
 - **Routing mode** — the router's own routing mode, such as **Best accuracy per dollar** or **Best accuracy**.
 - **Benchmark difficulty** — **Efficient** or **Frontier**, which selects the platform benchmark set used to evaluate the router's entries.
-- **Default model** — the pool entry used only when routing cannot make a normal decision.
+- **Default model** — the pool entry used first when a routing decision is null or selects an unservable entry.
 
-Client entries can either link to a platform benchmark with the `measuredAs` field (or `--measured-as` on the CLI) or be evaluated locally with `kilo auto eval`. Evaluation status is tracked per thinking variant. An entry with a stale benchmark can keep serving traffic while its re-evaluation runs.
+Client entries can either link to a platform benchmark with the `measuredAs` field (or `--measured-as` on the CLI) or be evaluated locally with `kilo auto eval`. Evaluation status is tracked per thinking variant. Measurements from an older engine identity keep serving with a stale flag while a fresh evaluation runs; `stale_engine_identity` is an evaluation-upload error rather than a routing failure.
 
-If routing cannot make a normal decision, the request uses the router's default model. If the selected entry is unservable or the router has a stale engine identity that needs a fresh evaluation, the request fails with an explicit error instead of silently falling back to another model.
+If a routing decision is null or selects an unservable entry, the request falls back to the router's default model and then to other usable pool entries in saved order. It never routes outside the pool, and fails with `custom_router_unavailable` only when no pool entry can serve the request.
 
 For organization routers, owners, admins, and billing managers can edit the router; members see a read-only view. You can also manage client-model entries from the CLI with `kilo auto router list`, `kilo auto router add`, and `kilo auto router remove`, and run missing evaluations with `kilo auto eval`.
 
