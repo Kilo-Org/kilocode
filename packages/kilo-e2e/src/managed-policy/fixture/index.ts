@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import type { ManagedPolicyContext } from "../context"
+import type { GaCloudState, GaMutation, GaWireResponseId } from "../ga/types"
 import type {
   CloudSessionCall,
   CloudSessionFixture,
@@ -13,6 +14,7 @@ import type {
   ProfileOptions,
 } from "../types"
 import { startBrokerServer } from "./brokers"
+import { applyGaMutationToState, defaultGaState } from "./enrollment"
 import { startIssuerServer } from "./issuer"
 import { mcpDefinitions, startMcpServer } from "./mcp"
 import { applyPatchModel } from "./model"
@@ -36,6 +38,9 @@ export type ManagedPolicyFixture = {
   readonly cloudExports: () => CloudSessionRawExport[]
   authorizeBrowser: (url: string, outcome: "approve" | "deny") => string
   setPolicy: (policy: PolicyMode) => number
+  setEnrollment: (state: GaCloudState) => number
+  applyGaMutation: (mutation: GaMutation) => number
+  setCompatibilityResponse: (response: GaWireResponseId | "outage" | undefined) => number
   setScript: (script: ModelStep[]) => void
   setProfile: (profile: ProfileOptions) => void
   setCloudSessions: (sessions: CloudSessionFixture[]) => void
@@ -268,6 +273,32 @@ export function startManagedPolicyFixture(input: {
       state.policy = next
       state.revision += 1
       return state.revision
+    },
+    setEnrollment(next) {
+      state.ga = structuredClone(next)
+      return next.revision
+    },
+    applyGaMutation(mutation) {
+      if (!state.ga) throw new Error("Managed policy fixture has no GA enrollment state")
+      state.ga = applyGaMutationToState(state.ga, mutation)
+      return state.ga.revision
+    },
+    setCompatibilityResponse(response) {
+      state.ga ??= defaultGaState()
+      if (response === undefined) {
+        state.ga.wireResponse = undefined
+        state.ga.fault = undefined
+        state.ga.outage = false
+        return state.ga.revision
+      }
+      if (response === "outage") {
+        state.ga.outage = true
+        state.ga.wireResponse = undefined
+        return state.ga.revision
+      }
+      state.ga.outage = false
+      state.ga.wireResponse = response
+      return state.ga.revision
     },
     setScript(next) {
       state.script = next.length ? next : [{ kind: "text", text: "Done." }]

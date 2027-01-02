@@ -7,12 +7,14 @@ import {
   buildManagedPolicyManifestDocument,
   checkManagedPolicyManifest,
   manifestContentDigest,
+  manifestLegacyContentDigest,
   managedPolicyJsonSchema,
   ManifestError,
   validateManagedPolicyManifest,
   type ManagedPolicyManifest,
 } from "../src/managed-policy/manifest"
 import { V1_SOURCE } from "../src/managed-policy/revision"
+import { buildGaCatalog } from "../src/managed-policy/ga"
 import {
   buildChatScenarios,
   buildUiScenarios,
@@ -57,7 +59,17 @@ describe("portable managed policy manifest", () => {
   test("matches the recorded v1 baseline snapshot for all 106 Bash and 11 zsh entries", async () => {
     const manifest = buildManagedPolicyManifest()
     const baseline = (await readJson("../manifest/managed-policy-baseline.v1.json")) as ManagedPolicyManifest
-    expect(manifest).toEqual(baseline)
+    expect(manifest.cases).toEqual(baseline.cases)
+    expect(manifest.history).toEqual(baseline.history)
+    expect(manifest.groups).toEqual(baseline.groups)
+    expect(manifest.matrix).toEqual(baseline.matrix)
+    expect(manifest.zsh).toEqual(baseline.zsh)
+    expect(manifest.v2).toEqual(baseline.v2)
+    expect(manifest.source).toEqual(baseline.source)
+    expect(manifest.context).toEqual(baseline.context)
+    expect(manifestLegacyContentDigest(manifest)).toBe(baseline.digest)
+    expect(manifest.ga?.enrollment.map((entry) => entry.id)).toHaveLength(10)
+    expect(manifest.ga?.compatibility.map((entry) => entry.id)).toHaveLength(8)
     expect(manifest.cases).toHaveLength(106)
     expect(manifest.matrix).toEqual({ bash: 106, zsh: 11 })
     expect(manifest.zsh.ids).toHaveLength(11)
@@ -115,6 +127,27 @@ describe("portable managed policy manifest", () => {
       clone({ ...historyDuplicate.history[0]!, id: historyDuplicate.cases[0]!.id }),
     )
     expect(manifestError(() => validateManagedPolicyManifest(historyDuplicate)).code).toBe("duplicate")
+
+    const gaCollision = clone(manifest)
+    if (!gaCollision.ga) throw new Error("missing GA catalog")
+    gaCollision.ga.enrollment[0]!.id = gaCollision.cases[0]!.id
+    withDigest(gaCollision)
+    expect(manifestError(() => validateManagedPolicyManifest(gaCollision)).code).toBe("duplicate")
+  })
+
+  test("generation rejects GA catalog IDs that collide with cases or history", () => {
+    const ga = buildGaCatalog()
+    ga.enrollment[0]!.id = "BIN-04-ask"
+    expect(() =>
+      buildManagedPolicyManifestDocument({
+        chat: buildChatScenarios({ base: "$BASE", catalogUrl: "$MCP_CATALOG_URL", otherUrl: "$MCP_OTHER_URL" }),
+        ui: buildUiScenarios(),
+        reload,
+        history: cloudHistoryScenarios,
+        selectors: [],
+        ga,
+      }),
+    ).toThrow("Duplicate managed policy case id")
   })
 
   test("detects missing cases against the current catalog and baseline", async () => {

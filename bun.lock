@@ -360,6 +360,7 @@
         "effect": "catalog:",
       },
       "devDependencies": {
+        "@kilocode/kilo-e2e": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "@typescript/native": "catalog:",
