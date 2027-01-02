@@ -492,21 +492,21 @@ describe("KiloAutoApprovePlugin", () => {
         return Effect.void
       })
       yield* Effect.addFinalizer(() => unsubscribe)
-      yield* ctx.permission.hook("evaluate", (event) =>
-        Effect.sync(() => {
-          if (event.action !== "read") return
-          evaluations++
-        }).pipe(
-          Effect.andThen(
-            evaluations === 2 ? Deferred.succeed(checked, undefined).pipe(Effect.asVoid) : Effect.void,
-          ),
-        ),
-      )
 
       const first = yield* permission.assert(assertion({ id: firstID })).pipe(Effect.forkScoped)
       const second = yield* permission.assert(assertion({ id: secondID })).pipe(Effect.forkScoped)
       yield* Deferred.await(firstAsked)
       yield* Deferred.await(secondAsked)
+      yield* ctx.permission.hook("evaluate", (event) =>
+        Effect.sync(() => {
+          if (event.action !== "read") return
+          evaluations++
+        }).pipe(
+          Effect.andThen(() =>
+            evaluations === 2 ? Deferred.succeed(checked, undefined).pipe(Effect.asVoid) : Effect.void,
+          ),
+        ),
+      )
 
       entries.splice(0, entries.length, document(true, "/global/kilo2.json"))
       yield* bus.publish(Event.Updated, {})

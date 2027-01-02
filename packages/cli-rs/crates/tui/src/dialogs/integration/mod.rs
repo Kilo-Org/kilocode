@@ -814,6 +814,7 @@ fn oauth_starting(
         method_id: method.id.clone(),
         answer,
         label: None,
+        reconnect: None, // kilocode_change - generated reconnect field
     };
     let flow = flow.clone();
     flow.clone().spawn(async move { client.integration_oauth_connect(&input).await }, move |result| {

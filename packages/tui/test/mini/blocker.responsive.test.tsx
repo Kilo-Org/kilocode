@@ -759,7 +759,7 @@ test("one-time permission footer renders the approval message and marks the huma
     await settle(app)
     const frame = app.captureCharFrame()
     expect(frame).toContain("Your organization requires a one-time approval for this action.")
-    expect(frame).not.toContain("Allow always")
+    expect(frame).not.toContain("Always allow")
     app.mockInput.pressEnter()
     await settle(app)
     expect(replies).toEqual([expect.objectContaining({ decision: "once", interactive: true })])

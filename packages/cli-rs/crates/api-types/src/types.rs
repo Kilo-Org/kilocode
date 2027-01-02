@@ -746,7 +746,18 @@ pub struct FileDiffInfo {
     pub deletions: i64,
     pub status: FileDiffInfoStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<bool>,
+}
+
+literal_enum! {
+SessionRevertWorkspace {
+    Restored => "restored",
+    SnapshotsDisabled => "snapshots-disabled",
+    Unavailable => "unavailable",
+    NotAGitRepo => "not-a-git-repo",
+}
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -759,6 +770,8 @@ pub struct SessionRevert {
     pub snapshot: Option<SnapshotID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<FileDiffInfo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionRevertWorkspace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -1033,6 +1046,14 @@ pub struct PromptSkillAttachment {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionInboxSelection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionInboxUserPayload {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1043,6 +1064,8 @@ pub struct SessionInboxUserPayload {
     pub skills: Option<Vec<PromptSkillAttachment>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<SessionInboxSelection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2335,6 +2358,7 @@ pub struct SessionGenerateOutput {
 pub struct SessionInterruptInput {
     pub session_id: SessionID,
     pub resume: Option<bool>,
+    pub steer: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -6757,6 +6781,7 @@ pub struct IntegrationOauthConnectInput {
     pub method_id: IntegrationMethodID,
     pub answer: Option<FormAnswer>,
     pub label: Option<String>,
+    pub reconnect: Option<bool>,
 }
 
 string_type!(IntegrationAttemptID, "`Integration.AttemptID`");
@@ -6809,6 +6834,22 @@ pub struct IntegrationAttemptStatusPending {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct IntegrationManagedConfirmation {
+    #[serde(rename = "displayName")]
+    pub display_name: String,
+    pub email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct IntegrationAttemptStatusConfirm {
+    pub status: tag::Confirm,
+    pub confirmation: IntegrationManagedConfirmation,
+    pub time: IntegrationAttemptTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct IntegrationAttemptStatusComplete {
     pub status: tag::Complete,
     pub time: IntegrationAttemptTime,
@@ -6832,6 +6873,7 @@ pub struct IntegrationAttemptStatusExpired {
 #[serde(untagged)]
 pub enum IntegrationAttemptStatus {
     Pending(IntegrationAttemptStatusPending),
+    Confirm(IntegrationAttemptStatusConfirm),
     Complete(IntegrationAttemptStatusComplete),
     Failed(IntegrationAttemptStatusFailed),
     Expired(IntegrationAttemptStatusExpired),
@@ -6849,6 +6891,7 @@ impl IntegrationAttemptStatus {
     pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
         match raw.field("status").as_str() {
             Some("pending") => raw.variant().map(Self::Pending),
+            Some("confirm") => raw.variant().map(Self::Confirm),
             Some("complete") => raw.variant().map(Self::Complete),
             Some("failed") => raw.variant().map(Self::Failed),
             Some("expired") => raw.variant().map(Self::Expired),
@@ -6862,6 +6905,7 @@ impl IntegrationAttemptStatus {
     pub fn tag(&self) -> &str {
         match self {
             Self::Pending(value) => value.status.as_str(),
+            Self::Confirm(value) => value.status.as_str(),
             Self::Complete(value) => value.status.as_str(),
             Self::Failed(value) => value.status.as_str(),
             Self::Expired(value) => value.status.as_str(),
@@ -6873,6 +6917,7 @@ impl IntegrationAttemptStatus {
     pub fn time(&self) -> Option<&IntegrationAttemptTime> {
         match self {
             Self::Pending(value) => Some(&value.time),
+            Self::Confirm(value) => Some(&value.time),
             Self::Complete(value) => Some(&value.time),
             Self::Failed(value) => Some(&value.time),
             Self::Expired(value) => Some(&value.time),
@@ -6884,6 +6929,7 @@ impl IntegrationAttemptStatus {
     pub fn time_created(&self) -> f64 {
         match self {
             Self::Pending(value) => value.time.created,
+            Self::Confirm(value) => value.time.created,
             Self::Complete(value) => value.time.created,
             Self::Failed(value) => value.time.created,
             Self::Expired(value) => value.time.created,
@@ -6897,6 +6943,7 @@ impl IntegrationAttemptStatus {
     pub fn time_expires(&self) -> f64 {
         match self {
             Self::Pending(value) => value.time.expires,
+            Self::Confirm(value) => value.time.expires,
             Self::Complete(value) => value.time.expires,
             Self::Failed(value) => value.time.expires,
             Self::Expired(value) => value.time.expires,
@@ -6921,6 +6968,26 @@ pub struct IntegrationOauthCompleteInput {
     pub location: Option<LocationQueryInput>,
     pub code: Option<String>,
 }
+
+/// Input of `Client::integration_oauth_confirm`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct IntegrationOauthConfirmInput {
+    pub integration_id: IntegrationID,
+    pub attempt_id: IntegrationAttemptID,
+    pub location: Option<LocationQueryInput>,
+    pub accept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct IntegrationConfirmation {
+    #[serde(rename = "displayName")]
+    pub display_name: String,
+    #[serde(rename = "confirmationRequired")]
+    pub confirmation_required: bool,
+}
+
+/// Output of `Client::integration_oauth_confirm`.
+pub type IntegrationOauthConfirmOutput = IntegrationConfirmation;
 
 /// Input of `Client::integration_oauth_cancel`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -7924,11 +7991,53 @@ pub struct CommandListInput {
     pub location: Option<LocationQueryInput>,
 }
 
+string_type!(ConfigModelShort, "`Config.ModelShort`");
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct CommandInfoModelObject {
+    #[serde(rename = "providerID")]
+    pub provider_id: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CommandInfoModel {
+    String(ConfigModelShort),
+    Object(CommandInfoModelObject),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for CommandInfoModel {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl CommandInfoModel {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::String(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Object(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CommandInfo {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<CommandInfoModel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -10848,6 +10957,12 @@ pub struct PtyListOutput {
     pub data: Vec<Pty>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct PtyCreateInputSize {
+    pub rows: i64,
+    pub cols: i64,
+}
+
 /// Input of `Client::pty_create`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PtyCreateInput {
@@ -10857,6 +10972,7 @@ pub struct PtyCreateInput {
     pub cwd: Option<String>,
     pub title: Option<String>,
     pub env: Option<IndexMap<String, String>>,
+    pub size: Option<PtyCreateInputSize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -10878,19 +10994,13 @@ pub struct PtyGetOutput {
     pub data: Pty,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct PtyUpdateInputSize {
-    pub rows: i64,
-    pub cols: i64,
-}
-
 /// Input of `Client::pty_update`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PtyUpdateInput {
     pub pty_id: PtyID,
     pub location: Option<LocationQueryInput>,
     pub title: Option<String>,
-    pub size: Option<PtyUpdateInputSize>,
+    pub size: Option<PtyCreateInputSize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -11355,6 +11465,12 @@ pub struct AutomationActionShell {
     pub command: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AutomationActionHook {
+    pub r#type: tag::Hook,
+    pub prompt: String,
+}
+
 /// `Automation.Action`, tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -11362,6 +11478,7 @@ pub enum AutomationAction {
     Prompt(AutomationActionPrompt),
     Code(AutomationActionCode),
     Shell(AutomationActionShell),
+    Hook(AutomationActionHook),
     /// A member this client does not know, kept as it arrived.
     Unknown(serde_json::Value),
 }
@@ -11378,6 +11495,7 @@ impl AutomationAction {
             Some("prompt") => raw.variant().map(Self::Prompt),
             Some("code") => raw.variant().map(Self::Code),
             Some("shell") => raw.variant().map(Self::Shell),
+            Some("hook") => raw.variant().map(Self::Hook),
             _ => raw.unknown().map(Self::Unknown),
         }
     }
@@ -11390,7 +11508,17 @@ impl AutomationAction {
             Self::Prompt(value) => value.r#type.as_str(),
             Self::Code(value) => value.r#type.as_str(),
             Self::Shell(value) => value.r#type.as_str(),
+            Self::Hook(value) => value.r#type.as_str(),
             Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `prompt` field, of the members that have it.
+    pub fn prompt(&self) -> Option<&str> {
+        match self {
+            Self::Prompt(value) => Some(value.prompt.as_str()),
+            Self::Hook(value) => Some(value.prompt.as_str()),
+            Self::Code(_) | Self::Shell(_) | Self::Unknown(_) => None,
         }
     }
 }
@@ -12921,44 +13049,6 @@ pub struct ConfigGetInput {
     pub location: Option<LocationQueryInput>,
 }
 
-string_type!(ConfigModelShort, "`Config.ModelShort`");
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ConfigEntryDocumentInfoModelObject {
-    #[serde(rename = "providerID")]
-    pub provider_id: String,
-    pub model: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub variant: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum ConfigEntryDocumentInfoModel {
-    String(ConfigModelShort),
-    Object(ConfigEntryDocumentInfoModelObject),
-    /// A shape this client does not know, kept as it arrived.
-    Unknown(serde_json::Value),
-}
-
-impl<'de> Deserialize<'de> for ConfigEntryDocumentInfoModel {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        crate::de::union(deserializer, Self::from_raw)
-    }
-}
-
-impl ConfigEntryDocumentInfoModel {
-    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
-        if let Ok(member) = raw.decode() {
-            return Ok(Self::String(member));
-        }
-        if let Ok(member) = raw.decode() {
-            return Ok(Self::Object(member));
-        }
-        raw.unknown().map(Self::Unknown)
-    }
-}
-
 literal_enum! {
 ConfigEntryDocumentInfoUpdate {
     Disable => "disable",
@@ -13021,7 +13111,7 @@ pub struct ConfigEntryDocumentInfoAgentsValueRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoAgentsValue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<ConfigEntryDocumentInfoModel>,
+    pub model: Option<CommandInfoModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<ConfigEntryDocumentInfoAgentsValueRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -13250,7 +13340,7 @@ pub struct ConfigEntryDocumentInfoCommandsValue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<ConfigEntryDocumentInfoModel>,
+    pub model: Option<CommandInfoModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -13653,7 +13743,7 @@ pub struct ConfigEntryDocumentInfoProvidersValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoExperimentalVideoGenerateObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<ConfigEntryDocumentInfoModel>,
+    pub model: Option<CommandInfoModel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -13726,6 +13816,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_stream_tunnel: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_agent_activity: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_generate: Option<ConfigEntryDocumentInfoExperimentalVideoGenerate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_rows: Option<bool>,
@@ -13746,7 +13838,7 @@ pub struct ConfigEntryDocumentInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<ConfigEntryDocumentInfoModel>,
+    pub model: Option<CommandInfoModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14242,6 +14334,17 @@ impl crate::TaggedError for IntegrationNotFoundError {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ForbiddenError {
+    #[serde(rename = "_tag")]
+    pub tag: String,
+    pub message: String,
+}
+
+impl crate::TaggedError for ForbiddenError {
+    const TAG: &'static str = "ForbiddenError";
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct IntegrationAttemptNotFoundError {
     #[serde(rename = "_tag")]
     pub tag: String,
@@ -14281,17 +14384,6 @@ pub struct McpServerNotFoundError {
 
 impl crate::TaggedError for McpServerNotFoundError {
     const TAG: &'static str = "McpServerNotFoundError";
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ForbiddenError {
-    #[serde(rename = "_tag")]
-    pub tag: String,
-    pub message: String,
-}
-
-impl crate::TaggedError for ForbiddenError {
-    const TAG: &'static str = "ForbiddenError";
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -14718,15 +14810,16 @@ pub mod tag {
         Boolean = "boolean", Builtin = "builtin", Busy = "busy", Cancelled = "cancelled", Choice = "choice",
         Code = "code", Codemode = "codemode", Command = "command", CommandUpdated = "command.updated",
         Compaction = "compaction", Complete = "complete", Completed = "completed", ConfigUpdated = "config.updated",
-        Connected = "connected", Credential = "credential", CredentialSwitched = "credential.switched",
-        CredentialUpdated = "credential.updated", Cron = "cron", Delta = "delta", Detail = "detail",
-        Directory = "directory", Disabled = "disabled", Document = "document", Env = "env", Error = "error",
-        Event = "event", Every = "every", ExperimentalJobUpdated = "experimental.job.updated",
-        ExperimentalMcpEvent = "experimental.mcp.event", ExperimentalPushUpdated = "experimental.push.updated",
-        ExperimentalSpaceDeleted = "experimental.space.deleted", ExperimentalSpaceResync = "experimental.space.resync",
-        ExperimentalSpaceUpdated = "experimental.space.updated", Expired = "expired", External = "external",
-        Failed = "failed", File = "file", FilesystemChanged = "filesystem.changed", FormCancelled = "form.cancelled",
-        FormCreated = "form.created", FormReplied = "form.replied", Git = "git", Idle = "idle", Image = "image",
+        Confirm = "confirm", Connected = "connected", Credential = "credential",
+        CredentialSwitched = "credential.switched", CredentialUpdated = "credential.updated", Cron = "cron",
+        Delta = "delta", Detail = "detail", Directory = "directory", Disabled = "disabled", Document = "document",
+        Env = "env", Error = "error", Event = "event", Every = "every",
+        ExperimentalJobUpdated = "experimental.job.updated", ExperimentalMcpEvent = "experimental.mcp.event",
+        ExperimentalPushUpdated = "experimental.push.updated", ExperimentalSpaceDeleted = "experimental.space.deleted",
+        ExperimentalSpaceResync = "experimental.space.resync", ExperimentalSpaceUpdated = "experimental.space.updated",
+        Expired = "expired", External = "external", Failed = "failed", File = "file",
+        FilesystemChanged = "filesystem.changed", FormCancelled = "form.cancelled", FormCreated = "form.created",
+        FormReplied = "form.replied", Git = "git", Hook = "hook", Idle = "idle", Image = "image",
         Incompatible = "incompatible", Inline = "inline", InstallationUpdateAvailable = "installation.update-available",
         InstallationUpdated = "installation.updated", Integer = "integer", IntegrationUpdated = "integration.updated",
         Iroh = "iroh", Json = "json", Key = "key", Local = "local", LocationShutdown = "location.shutdown",

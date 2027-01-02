@@ -216,8 +216,12 @@ impl Turns {
             return Ok(());
         }
         let Ok(id) = decode_session_id(session_id) else { return Ok(()) };
-        let result =
-            self.client.session_interrupt(&SessionInterruptInput { session_id: SessionID(id), resume: None }).await;
+        // kilocode_change start - generated steer field
+        let result = self
+            .client
+            .session_interrupt(&SessionInterruptInput { session_id: SessionID(id), resume: None, steer: None })
+            .await;
+        // kilocode_change end
         match result {
             Err(error) if crate::client::is_declared(&error, "SessionNotFoundError") => Ok(()),
             result => check(result).map(|_| ()),
@@ -474,6 +478,7 @@ impl Turns {
             .session_interrupt(&SessionInterruptInput {
                 session_id: SessionID(turn.ctx.session_id.clone()),
                 resume: None,
+                steer: None, // kilocode_change - generated steer field
             })
             .await
         {

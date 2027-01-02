@@ -301,7 +301,7 @@ test("permission prompt renders the approval message and hides Allow always for 
     await panes.app.renderOnce()
     const frame = panes.app.captureCharFrame()
     expect(frame).toContain("Your organization requires a one-time approval for this action.")
-    expect(frame).not.toContain("Allow always")
+    expect(frame).not.toContain("Always allow")
     panes.app.mockInput.pressEnter()
     await panes.app.waitFor(() => panes.replies.length === 1)
     expect(panes.replies).toEqual([{ decision: "once", interactive: true }])

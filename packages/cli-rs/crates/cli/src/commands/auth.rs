@@ -858,6 +858,7 @@ pub(super) fn oauth_login(
         method_id: method.id.clone(),
         answer,
         label,
+        reconnect: None, // kilocode_change - generated reconnect field
     };
     let mut progress = prompt::spinner();
     progress.start("Starting authorization...");

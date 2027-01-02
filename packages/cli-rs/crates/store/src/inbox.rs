@@ -463,6 +463,7 @@ impl State {
                     agents: request.agents.clone(),
                     skills: None,
                     metadata: request.metadata.clone(),
+                    selection: None, // kilocode_change - generated payload field
                 },
             }));
         }

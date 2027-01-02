@@ -432,6 +432,9 @@ pub fn session_interrupt(input: &SessionInterruptInput) -> Call<SessionInterrupt
     if let Some(value) = &input.resume {
         call.query("resume", value);
     }
+    if let Some(value) = &input.steer {
+        call.query("steer", value);
+    }
     call
 }
 
@@ -870,7 +873,7 @@ pub fn integration_connect_external(input: &IntegrationConnectExternalInput) -> 
 
 /// `POST /api/integration/:integrationID/connect/oauth` (`oauth.connect`)
 pub fn integration_oauth_connect(input: &IntegrationOauthConnectInput) -> Call<IntegrationOauthConnectOutput> {
-    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
     call.path = format!("/api/integration/{}/connect/oauth", call.param(&input.integration_id));
     call.object();
     if let Some(value) = &input.location {
@@ -883,12 +886,15 @@ pub fn integration_oauth_connect(input: &IntegrationOauthConnectInput) -> Call<I
     if let Some(value) = &input.label {
         call.field("label", value);
     }
+    if let Some(value) = &input.reconnect {
+        call.field("reconnect", value);
+    }
     call
 }
 
 /// `GET /api/integration/:integrationID/connect/oauth/:attemptID` (`oauth.status`)
 pub fn integration_oauth_status(input: &IntegrationOauthStatusInput) -> Call<IntegrationOauthStatusOutput> {
-    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
     call.path = format!(
         "/api/integration/{}/connect/oauth/{}",
         call.param(&input.integration_id),
@@ -902,7 +908,7 @@ pub fn integration_oauth_status(input: &IntegrationOauthStatusInput) -> Call<Int
 
 /// `POST /api/integration/:integrationID/connect/oauth/:attemptID/complete` (`oauth.complete`)
 pub fn integration_oauth_complete(input: &IntegrationOauthCompleteInput) -> Call<()> {
-    let mut call = Call::new("POST", String::new(), Reply::Empty, 204, &[400, 401, 404]);
+    let mut call = Call::new("POST", String::new(), Reply::Empty, 204, &[400, 401, 403, 404]);
     call.path = format!(
         "/api/integration/{}/connect/oauth/{}/complete",
         call.param(&input.integration_id),
@@ -918,9 +924,25 @@ pub fn integration_oauth_complete(input: &IntegrationOauthCompleteInput) -> Call
     call
 }
 
+/// `POST /api/integration/:integrationID/connect/oauth/:attemptID/confirm` (`oauth.confirm`)
+pub fn integration_oauth_confirm(input: &IntegrationOauthConfirmInput) -> Call<IntegrationOauthConfirmOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.path = format!(
+        "/api/integration/{}/connect/oauth/{}/confirm",
+        call.param(&input.integration_id),
+        call.param(&input.attempt_id)
+    );
+    call.object();
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call.field("accept", &input.accept);
+    call
+}
+
 /// `DELETE /api/integration/:integrationID/connect/oauth/:attemptID` (`oauth.cancel`)
 pub fn integration_oauth_cancel(input: &IntegrationOauthCancelInput) -> Call<()> {
-    let mut call = Call::new("DELETE", String::new(), Reply::Empty, 204, &[400, 401, 404]);
+    let mut call = Call::new("DELETE", String::new(), Reply::Empty, 204, &[400, 401, 403, 404]);
     call.path = format!(
         "/api/integration/{}/connect/oauth/{}",
         call.param(&input.integration_id),
@@ -1342,7 +1364,7 @@ pub fn experimental_skill_file(input: &ExperimentalSkillFileInput) -> Call<bytes
 
 /// `POST /api/rpc/:rpcID/:method` (`call`)
 pub fn rpc_call(input: &RpcCallInput) -> Call<RpcCallOutput> {
-    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 404, 500]);
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 404, 500]);
     call.path = format!("/api/rpc/{}/{}", call.param(&input.rpc_id), call.param(&input.method));
     call.object();
     if let Some(value) = &input.location {
@@ -1393,6 +1415,9 @@ pub fn pty_create(input: &PtyCreateInput) -> Call<PtyCreateOutput> {
     }
     if let Some(value) = &input.env {
         call.field("env", value);
+    }
+    if let Some(value) = &input.size {
+        call.field("size", value);
     }
     call
 }
@@ -2525,6 +2550,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             Ok(session_interrupt(&SessionInterruptInput {
                 session_id: field(input, "sessionID")?,
                 resume: field(input, "resume")?,
+                steer: field(input, "steer")?,
             })
             .cast())
         })()),
@@ -2770,6 +2796,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 method_id: field(input, "methodID")?,
                 answer: field(input, "answer")?,
                 label: field(input, "label")?,
+                reconnect: field(input, "reconnect")?,
             })
             .cast())
         })()),
@@ -2787,6 +2814,15 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 attempt_id: field(input, "attemptID")?,
                 location: field(input, "location")?,
                 code: field(input, "code")?,
+            })
+            .cast())
+        })()),
+        "integration.oauth.confirm" => Some((|| {
+            Ok(integration_oauth_confirm(&IntegrationOauthConfirmInput {
+                integration_id: field(input, "integrationID")?,
+                attempt_id: field(input, "attemptID")?,
+                location: field(input, "location")?,
+                accept: field(input, "accept")?,
             })
             .cast())
         })()),
@@ -3025,6 +3061,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 cwd: field(input, "cwd")?,
                 title: field(input, "title")?,
                 env: field(input, "env")?,
+                size: field(input, "size")?,
             })
             .cast())
         })()),

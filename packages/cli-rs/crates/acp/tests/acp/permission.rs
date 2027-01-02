@@ -46,6 +46,7 @@ async fn forwards_allow_once_and_allow_always_selections_to_the_server() {
                             "perm_once",
                             json!({
                                 "action": "shell", "metadata": { "command": "printf hello" },
+                                "save": ["printf *"],
                                 "source": { "type": "tool", "messageID": "msg_allow", "id": "call_once" },
                             }),
                         ),
@@ -54,6 +55,7 @@ async fn forwards_allow_once_and_allow_always_selections_to_the_server() {
                             "perm_always",
                             json!({
                                 "action": "read", "metadata": { "path": "/workspace/file.ts" },
+                                "save": ["/workspace/*"],
                                 "source": { "type": "tool", "messageID": "msg_allow", "id": "call_always" },
                             }),
                         ),

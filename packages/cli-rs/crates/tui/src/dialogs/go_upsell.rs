@@ -516,6 +516,7 @@ impl Connect {
             method_id: IntegrationMethodID("device".into()),
             answer: (!answer.is_empty()).then(|| serde_json::from_value(Value::Object(answer)).ok()).flatten(),
             label: None,
+            reconnect: None, // kilocode_change - generated reconnect field
         };
         let client = self.local.client.clone();
         self.local.app.spawn(

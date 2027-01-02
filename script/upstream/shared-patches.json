@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 248,
-    "markedLines": 5988,
-    "unmarkedLines": 1826,
+    "files": 267,
+    "markedLines": 6022,
+    "unmarkedLines": 2104,
     "deletedFiles": 1
   },
   "files": {
@@ -1033,6 +1033,91 @@
       "rung": 4,
       "seam": "Renders the mini permission footer approval message and verifies interactive reply payload.",
       "unmarked": "Test additions in the upstream mini footer suite; markers would fragment the added test."
+    },
+    "packages/cli-rs/crates/acp/src/turn.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at existing session interrupt calls so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/acp/src/elicitation.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/cli/src/commands/auth.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional reconnect field as None at the existing OAuth connect call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/mini/src/replay.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/composer/subagents.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/dialogs/go_upsell.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional reconnect field as None at the existing OAuth connect call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/dialogs/integration/mod.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional reconnect field as None at the existing OAuth connect call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/prompt/editor.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/tui/src/prompt/metadata.rs": {
+      "rung": 3,
+      "seam": "Uses the regenerated CommandInfoModel union for config model choices so the updated generated config schema compiles without changing display behavior.",
+      "unmarked": "Mechanical rename to the regenerated CommandInfoModel union across the import and match variants; markers would fragment the match."
+    },
+    "packages/cli-rs/crates/tui/src/routes/session/actions.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional steer field as None at the existing session interrupt call so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/acp/tests/acp/error.rs": {
+      "rung": 4,
+      "seam": "Covers classification of PermissionRefusedError declared responses to ACP InvalidRequest failures.",
+      "unmarked": "Test addition in the upstream ACP error suite; markers would fragment the added test."
+    },
+    "packages/cli-rs/crates/api/src/generated/methods.rs": {
+      "rung": 3,
+      "seam": "Generated API method facade includes permission reply interactive field and 409 refusal status from regenerated CLI-RS outputs.",
+      "unmarked": "Generated Rust API facade cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/api/src/generated/mod.rs": {
+      "rung": 3,
+      "seam": "Generated API module facade matches regenerated permission and integration inputs.",
+      "unmarked": "Generated Rust API module cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/cli/tests/fixtures/cli/errors.json": {
+      "rung": 4,
+      "seam": "Regenerated CLI error fixtures include the permission refusal contract.",
+      "unmarked": "Generated CLI fixture JSON cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
+    },
+    "packages/cli-rs/crates/cli/tests/fixtures/cli/help/opencode.txt": {
+      "rung": 4,
+      "seam": "Regenerated CLI help fixture matches the updated generated command surface.",
+      "unmarked": "Generated CLI fixture text cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
+    },
+    "packages/cli-rs/crates/cli/tests/fixtures/commands.json": {
+      "rung": 4,
+      "seam": "Regenerated command fixtures match the updated generated client surface.",
+      "unmarked": "Generated CLI fixture JSON cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
+    },
+    "packages/cli-rs/crates/plugin/src/client-samples.json": {
+      "rung": 3,
+      "seam": "Generated client samples include interactive on permission reply.",
+      "unmarked": "Generated client samples JSON cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/plugin/src/pipe/compat.js": {
+      "rung": 3,
+      "seam": "Generated JS-host client embeds permission approval types, interactive reply body, and the 409 declared refusal status.",
+      "unmarked": "Generated JS-host bundle cannot retain manual markers; packages/cli-rs/script/gen owns this file."
+    },
+    "packages/cli-rs/crates/store/src/inbox.rs": {
+      "rung": 3,
+      "seam": "Passes the generated optional selection field as None at the existing inbox payload initializer so the updated generated input type compiles without changing behavior."
     }
   }
 }
