@@ -1,12 +1,22 @@
 import { describe, expect, test } from "bun:test"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { sha256 } from "../../../script/kilocode/managed-policy/prebuilt"
 import {
+  emailCodeFromCommand,
   flowIds,
   parseCli,
   productionProfileEnv,
   resolveFlow,
+  runBinary,
   runSession,
   SessionError,
+  startLifecycleDaemon,
+  stopLifecycleDaemon,
 } from "../../../script/kilocode/managed-policy/pty-driver"
+
+const DRIVER = join(import.meta.dir, "../../../script/kilocode/managed-policy/pty-driver.ts")
 
 const CONNECTION = {
   version: 1 as const,
@@ -160,4 +170,184 @@ describe("lifecycle production environment", () => {
     expect(() => productionProfileEnv(PROFILE, { KILO_NO_DAEMON: "1" })).toThrow(SessionError)
     expect(() => productionProfileEnv(PROFILE, { KILO_TEST_HOME: "/tmp/x" })).toThrow(SessionError)
   })
+})
+
+function profile(root: string) {
+  return {
+    root,
+    project: join(root, "project"),
+    config: join(root, "config"),
+    data: join(root, "data"),
+    state: join(root, "state"),
+    cache: join(root, "cache"),
+    tmp: join(root, "tmp"),
+  }
+}
+
+function env() {
+  return Object.fromEntries(
+    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  )
+}
+
+function daemonStub(log: string) {
+  return `
+import { appendFileSync } from "node:fs"
+const args = process.argv.slice(2)
+appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n")
+if (args[0] === "start") {
+  console.log(JSON.stringify({ running: true, reused: false, health: { healthy: true }, state: { url: "http://127.0.0.1:4097", pid: process.pid } }))
+} else if (args[0] === "stop") {
+  console.log(JSON.stringify({ stopped: true }))
+} else if (args[0] === "status") {
+  console.log(JSON.stringify({ running: false }))
+}
+`
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe("lifecycle daemon helpers", () => {
+  test("stops a daemon if startup fails after the daemon has started", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-daemon-start-"))
+    const paths = profile(root)
+    const log = join(root, "daemon.log")
+    try {
+      mkdirSync(paths.project, { recursive: true })
+      mkdirSync(paths.state, { recursive: true })
+      writeFileSync(join(paths.project, "daemon"), daemonStub(log))
+      await expect(
+        startLifecycleDaemon({ binary: process.execPath, env: env(), cwd: paths.project, profile: paths }),
+      ).rejects.toThrow(/state file is missing/)
+      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["start --json", "stop --json"])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("still runs daemon stop when the pre-stop session query fails", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-daemon-stop-"))
+    const paths = profile(root)
+    const log = join(root, "daemon.log")
+    try {
+      mkdirSync(paths.project, { recursive: true })
+      mkdirSync(paths.state, { recursive: true })
+      writeFileSync(join(paths.project, "daemon"), daemonStub(log))
+      const daemon = {
+        started: true,
+        reused: false,
+        healthy: true,
+        url: "http://127.0.0.1:4097",
+        pid: 1234,
+        sessionsBefore: 0,
+        sessionsAfter: 0,
+        attached: false,
+        stopped: false,
+        runningAfterStop: false,
+      }
+      await expect(
+        stopLifecycleDaemon({ binary: process.execPath, env: env(), cwd: paths.project, profile: paths, daemon }),
+      ).rejects.toThrow(/state file is missing/)
+      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["stop --json", "status --json"])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("lifecycle command helpers", () => {
+  test("replays a tui.lifecycle recording only with lifecycle options in the CLI", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-lifecycle-replay-"))
+    const recording = join(root, "recording.json")
+    try {
+      const digest = await sha256(process.execPath)
+      writeFileSync(
+        recording,
+        JSON.stringify({
+          schemaVersion: 1,
+          flow: "tui.lifecycle",
+          binary: { sha256: digest, target: { os: process.platform, arch: process.arch } },
+          initial: { cols: 100, rows: 40 },
+          events: [],
+          final: {
+            cols: 100,
+            rows: 40,
+            cursor: { x: 0, y: 0 },
+            text: "",
+            cells: [],
+            digest: "0".repeat(64),
+          },
+          exit: { code: null, signal: null },
+          cleanup: { profileRemoved: true },
+        }),
+      )
+      const child = Bun.spawn([process.execPath, DRIVER, "--binary", process.execPath, "--replay", recording], {
+        stdout: "ignore",
+        stderr: "pipe",
+      })
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+      expect(code).toBe(2)
+      expect(stderr).toContain("--connection")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("runBinary timeout escalates to SIGKILL, closes inherited streams, and rejects", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-run-binary-timeout-"))
+    try {
+      const script = `
+const { spawn } = require("node:child_process")
+spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 3000)"], { stdio: "inherit" })
+process.on("SIGTERM", () => {})
+process.stdout.write("started\\n")
+setInterval(() => {}, 1000)
+`
+      const started = performance.now()
+      await expect(
+        runBinary(process.execPath, ["-e", script], { cwd: root, env: env(), timeoutMs: 200 }),
+      ).rejects.toThrow(/timed out after 200ms/)
+      expect(performance.now() - started).toBeLessThan(2_000)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 10_000)
+
+  test("email code command drains stderr before reading stdout", async () => {
+    const script = `process.stderr.write("x".repeat(200000)); process.stdout.write("123456\\n")`
+    const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`
+    await expect(emailCodeFromCommand(command, "tui@example.test", new AbortController().signal)).resolves.toBe(
+      "123456",
+    )
+  }, 10_000)
+
+  test("email code command abort terminates its process tree", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-email-abort-"))
+    const pidFile = join(root, "pid")
+    try {
+      const script = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`
+      const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`
+      const controller = new AbortController()
+      const pending = emailCodeFromCommand(command, "tui@example.test", controller.signal)
+      const deadline = Date.now() + 5_000
+      while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(20)
+      expect(existsSync(pidFile)).toBe(true)
+      const pid = Number(readFileSync(pidFile, "utf8"))
+      expect(alive(pid)).toBe(true)
+      controller.abort(new Error("cancelled"))
+      await expect(pending).rejects.toThrow(/cancelled/)
+      const exitDeadline = Date.now() + 2_000
+      while (alive(pid) && Date.now() < exitDeadline) await Bun.sleep(20)
+      expect(alive(pid)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 10_000)
 })

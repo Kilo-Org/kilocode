@@ -128,20 +128,37 @@ const locations = {
  * test fixture never has to claim a port a normal local stack uses. Production and staging stay pinned.
  */
 function development(source: Record<string, string | undefined> = process.env) {
-  const loopback = (value: string | undefined, fallback: string) => {
-    if (value === undefined) return fallback
-    const url = new URL(value)
-    if (url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+  const parse = (value: string | undefined, fallback: string) => {
+    let url: URL
+    try {
+      url = new URL(value ?? fallback)
+    } catch {
       throw new AccountError("Invalid development endpoint override")
     }
-    return value
+    if (
+      url.protocol !== "http:" ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new AccountError("Invalid development endpoint override")
+    }
+    return url
   }
+  const origin = (value: string | undefined, fallback: string) => {
+    const url = parse(value, fallback)
+    if (url.pathname !== "/") throw new AccountError("Invalid development endpoint override")
+    return url.origin
+  }
+  const endpoint = (value: string | undefined, fallback: string) => parse(value, fallback).href
   return {
-    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
-    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
-    api: loopback(source.KILO_API_URL, "http://localhost:3000"),
-    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
-    ingest: loopback(source.KILO_SESSION_INGEST_URL, "http://localhost:8821"),
+    issuer: origin(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
+    profile: endpoint(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
+    api: origin(source.KILO_API_URL, "http://localhost:3000"),
+    gateway: endpoint(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
+    ingest: origin(source.KILO_SESSION_INGEST_URL, "http://localhost:8821"),
   }
 }
 

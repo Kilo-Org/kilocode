@@ -140,6 +140,7 @@ type Submission = {
   form: Form
   fields?: Record<string, string | (() => Promise<string>)>
   includeAllCheckboxes?: boolean
+  submit?: string
 }
 
 export type DeviceSignInInput = {
@@ -147,9 +148,12 @@ export type DeviceSignInInput = {
   email: string
   userCode: string
   verificationUrl?: string
-  getCode: (email: string) => Promise<string>
+  getCode: (email: string, signal: AbortSignal) => Promise<string>
+  signal?: AbortSignal
   log?: (message: string) => void
 }
+
+type SignInFlow = DeviceSignInInput & { signal: AbortSignal }
 
 export type DeviceSignInResult = {
   approved: true
@@ -180,7 +184,7 @@ function elementAttributes(html: string, id: string): Record<string, string> | u
   return attrs
 }
 
-function selectForm(input: DeviceSignInInput, forms: Form[]): Submission | undefined {
+function selectForm(input: SignInFlow, forms: Form[]): Submission | undefined {
   const posts = forms.filter((form) => form.method === "POST")
   const withField = (...names: string[]) =>
     posts.find((form) => form.fields.some((field) => names.includes(field.name)))
@@ -206,10 +210,13 @@ function selectForm(input: DeviceSignInInput, forms: Form[]): Submission | undef
         fields.organization = "personal"
       }
     }
-    return { form: consent, fields, includeAllCheckboxes: true }
+    const submits = consent.fields.filter((field) => field.type === "submit")
+    const submit =
+      submits.find((field) => field.name === "confirmation") ?? submits.find((field) => field.name === "decision")
+    return { form: consent, fields, includeAllCheckboxes: true, ...(submit ? { submit: submit.name } : {}) }
   }
   const code = withField("code")
-  if (code) return { form: code, fields: { code: () => input.getCode(input.email) } }
+  if (code) return { form: code, fields: { code: () => input.getCode(input.email, input.signal) } }
   const signup = posts.find((form) => new URL(form.action).pathname.endsWith("/signin/create")) ?? withField("id")
   if (signup) {
     return { form: signup, fields: { "cf-turnstile-response": "local-action:create-account" } }
@@ -233,15 +240,26 @@ async function formBody(
 ): Promise<{ url: URL; init: { method: "GET" | "POST"; headers: Record<string, string>; body?: string } }> {
   const url = new URL(input.form.action)
   loopback(url, "Form action")
+  if (url.origin !== origin) throw new UtsDeviceError("Form action left the UTS issuer origin")
   const body = new URLSearchParams()
+  const submits = input.form.fields.filter((field) => field.type === "submit")
+  const submit =
+    submits.find((field) => field.name === input.submit) ??
+    submits.find((field) => input.fields?.[field.name] !== undefined) ??
+    submits.at(0)
   for (const field of input.form.fields) {
     if (field.type === "submit") continue
     if (field.type === "checkbox") {
       if (field.checked || input.includeAllCheckboxes === true) body.append(field.name, field.value)
       continue
     }
+    if (field.type === "radio") {
+      if (field.checked) body.append(field.name, field.value)
+      continue
+    }
     body.append(field.name, field.value)
   }
+  if (submit) body.append(submit.name, submit.value)
   for (const [name, value] of Object.entries(input.fields ?? {})) {
     body.set(name, typeof value === "function" ? await value() : value)
   }
@@ -289,10 +307,12 @@ function approvalPayload(html: string): Record<string, unknown> | undefined {
 export async function completeLocalUtsDeviceSignIn(input: DeviceSignInInput): Promise<DeviceSignInResult> {
   const issuer = loopback(new URL(input.issuer), "UTS issuer")
   const origin = issuer.origin
+  const signal = input.signal ?? new AbortController().signal
   const log = input.log ?? (() => undefined)
   const jar = new Jar()
   const request = async (url: URL, init: RequestInit = {}) => {
     loopback(url, "UTS navigation")
+    if (url.origin !== origin) throw new UtsDeviceError("UTS navigation left the UTS issuer origin")
     const headers: Record<string, string> = {
       accept: "text/html,application/xhtml+xml",
       ...(init.headers as Record<string, string> | undefined),
@@ -304,7 +324,7 @@ export async function completeLocalUtsDeviceSignIn(input: DeviceSignInInput): Pr
       headers,
       body: init.body,
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
     })
     jar.capture(response)
     return response
@@ -315,16 +335,19 @@ export async function completeLocalUtsDeviceSignIn(input: DeviceSignInInput): Pr
   if (!userCode) throw new UtsDeviceError("Device verification URL did not include a user code")
   start.hash = ""
   if (start.origin !== origin) throw new UtsDeviceError("Device verification URL is not on the UTS issuer origin")
-  const flow = { ...input, userCode, getCode: input.getCode }
+  const flow: SignInFlow = { ...input, userCode, getCode: input.getCode, signal }
   const codes = { count: 0 }
   let url = start
   let init: RequestInit = { method: "GET", headers: { referer: `${origin}/` } }
   for (let step = 0; step < MAX_STEPS; step++) {
+    signal.throwIfAborted()
     const response = await request(url, init)
     const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
     if (location) {
+      await response.body?.cancel()
       url = new URL(location, url)
       loopback(url, "UTS redirect")
+      if (url.origin !== origin) throw new UtsDeviceError("UTS redirect left the UTS issuer origin")
       init = { method: "GET", headers: { referer: origin + "/" } }
       continue
     }

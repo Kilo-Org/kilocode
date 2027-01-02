@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import {
   allowedDeviation,
   assertNoProhibitedEnv,
@@ -9,6 +9,7 @@ import {
   findProhibitedEnv,
   LifecycleContractError,
   parseConnection,
+  REQUIRED_CONNECTION_ORIGINS,
   REQUIRED_MARKS,
   type LifecycleEvidence,
 } from "../src/managed-policy/lifecycle"
@@ -42,7 +43,7 @@ function evidence(overrides: Partial<LifecycleEvidence> = {}): LifecycleEvidence
     recordedAt: "2027-01-01T00:00:00.000Z",
     target: "linux-x64",
     artifact: { distribution: true, sha256Before: SHA, sha256After: SHA, unchanged: true },
-    connection: { instanceId: "iso-1", originNames: ["aiGateway", "uts", "web"], fixtureEnvAbsent: true },
+    connection: { instanceId: "iso-1", originNames: [...REQUIRED_CONNECTION_ORIGINS], fixtureEnvAbsent: true },
     environment: { keys: ["KILO_API_URL", "PATH"], fixtureKeysPresent: [] },
     daemon: {
       started: true,
@@ -109,6 +110,15 @@ describe("isolated connection contract", () => {
     expect(() => parseConnection(raw({ version: 2 }))).toThrow(LifecycleContractError)
   })
 
+  test("rejects malformed origin strings with a contract error", () => {
+    expect(() => parseConnection(raw({ origins: { ...raw().origins, web: "not a url" } }))).toThrow(
+      LifecycleContractError,
+    )
+    expect(() => parseConnection(raw({ origins: { ...raw().origins, web: "not a url" } }))).toThrow(
+      /Connection origin web must be a valid http loopback origin/,
+    )
+  })
+
   test("derives only documented development endpoints", () => {
     const env = developmentEndpoints(parseConnection(raw()))
     expect(env).toEqual({
@@ -166,32 +176,94 @@ describe("lifecycle evidence and fidelity", () => {
   })
 
   test("fails closed for fixture environment, undeclared deviations, and missing lifecycle proof", () => {
-    const checks: Array<[string, LifecycleEvidence]> = [
+    const base = evidence()
+    const checks: Array<[string, LifecycleEvidence, RegExp]> = [
       [
-        "fixture env",
+        "fixture keys present",
         evidence({
-          environment: { keys: ["KILO_TEST_HOME"], fixtureKeysPresent: ["KILO_TEST_HOME"] },
-          connection: { instanceId: "iso-1", originNames: ["web"], fixtureEnvAbsent: false },
+          environment: { keys: ["KILO_API_URL", "PATH"], fixtureKeysPresent: ["KILO_TEST_HOME"] },
         }),
+        /prohibited environment keys were present/,
+      ],
+      [
+        "prohibited key recorded",
+        evidence({ environment: { keys: ["KILO_TEST_HOME"], fixtureKeysPresent: [] } }),
+        /prohibited environment key recorded/,
+      ],
+      [
+        "fixture environment present",
+        evidence({ connection: { ...base.connection, fixtureEnvAbsent: false } }),
+        /fixture environment was present/,
+      ],
+      [
+        "missing required origin",
+        evidence({
+          connection: {
+            ...base.connection,
+            originNames: base.connection.originNames.filter((name) => name !== "sessionIngest"),
+          },
+        }),
+        /missing required origin: sessionIngest/,
+      ],
+      [
+        "daemon URL not loopback",
+        evidence({ daemon: { ...base.daemon, url: "http://example.com:4097" } }),
+        /daemon URL is not a loopback http origin/,
+      ],
+      [
+        "auth issuer not loopback",
+        evidence({ auth: { ...base.auth, issuer: "https://app.kilo.ai" } }),
+        /auth issuer is not a loopback http origin/,
       ],
       [
         "undeclared deviation",
         evidence({ deviations: [{ id: "fixture-model-shortcut", justification: "Reuses a fixture model." }] }),
+        /undeclared deviation/i,
       ],
-      ["missing mark", evidence({ terminal: { ...evidence().terminal, marks: ["daemon-attached"] } })],
-      ["daemon not attached", evidence({ daemon: { ...evidence().daemon, sessionsAfter: 0, attached: false } })],
       [
-        "artifact changed",
-        evidence({ artifact: { ...evidence().artifact, sha256After: "c".repeat(64), unchanged: false } }),
+        "missing mark",
+        evidence({ terminal: { ...base.terminal, marks: ["daemon-attached"] } }),
+        /missing lifecycle mark: signed-in/,
       ],
-      ["no resize", evidence({ terminal: { ...evidence().terminal, resizeEvents: 0 } })],
-      ["not replayable", evidence({ terminal: { ...evidence().terminal, replayable: false } })],
-      ["auth incomplete", evidence({ auth: { ...evidence().auth, completed: false } })],
-      ["daemon reused", evidence({ daemon: { ...evidence().daemon, reused: true } })],
+      [
+        "daemon not attached",
+        evidence({ daemon: { ...base.daemon, attached: false, sessionsAfter: 1 } }),
+        /daemon did not own a TUI session/,
+      ],
+      [
+        "daemon session count did not increase",
+        evidence({ daemon: { ...base.daemon, attached: true, sessionsAfter: 0 } }),
+        /daemon did not own a TUI session/,
+      ],
+      [
+        "artifact digest changed flag",
+        evidence({ artifact: { ...base.artifact, unchanged: false } }),
+        /artifact digest changed during the run/,
+      ],
+      [
+        "artifact digest differs",
+        evidence({ artifact: { ...base.artifact, sha256After: "c".repeat(64) } }),
+        /before\/after artifact digests differ/,
+      ],
+      [
+        "artifact not a distribution",
+        evidence({ artifact: { ...base.artifact, distribution: false } }),
+        /artifact was not validated as a complete distribution/,
+      ],
+      ["no resize", evidence({ terminal: { ...base.terminal, resizeEvents: 0 } }), /no resize was recorded/],
+      [
+        "not replayable",
+        evidence({ terminal: { ...base.terminal, replayable: false } }),
+        /recording is not replayable/,
+      ],
+      ["auth incomplete", evidence({ auth: { ...base.auth, completed: false } }), /did not complete/],
+      ["daemon reused", evidence({ daemon: { ...base.daemon, reused: true } }), /daemon was not freshly started/],
     ]
-    for (const [label, doc] of checks) {
+    for (const [label, doc, pattern] of checks) {
       expect(() => classifyEvidence(doc), label).toThrow(LifecycleContractError)
+      expect(() => classifyEvidence(doc), label).toThrow(pattern)
       expect(() => assertProductionEquivalent(doc), label).toThrow(LifecycleContractError)
+      expect(() => assertProductionEquivalent(doc), label).toThrow(pattern)
     }
   })
 

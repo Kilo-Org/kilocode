@@ -133,8 +133,9 @@ describe("local UTS device sign-in adapter", () => {
       verificationUrl: `${uts.issuer}/device#user_code=${USER_CODE}`,
       userCode: "",
       email: "tui@example.test",
-      getCode: async (email) => {
+      getCode: async (email, signal) => {
         expect(email).toBe("tui@example.test")
+        expect(signal).toBeInstanceOf(AbortSignal)
         return EMAIL_CODE
       },
     })
@@ -193,5 +194,128 @@ describe("local UTS device sign-in adapter", () => {
         getCode: async () => EMAIL_CODE,
       }),
     ).rejects.toBeInstanceOf(UtsDeviceError)
+  })
+
+  test("serializes checked radios and named submit controls", async () => {
+    const received: Record<string, string>[] = []
+    const issuer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const url = new URL(request.url)
+        if (request.method === "GET" && url.pathname === "/device") {
+          return page(
+            `<form method="post" action="/device">
+            <input type="radio" name="choice" value="unchecked">
+            <input type="radio" name="choice" value="checked" checked>
+            <button type="submit" name="cancel" value="1">Cancel</button>
+            <button type="submit" name="confirmation" value="yes">Continue</button></form>`,
+          )
+        }
+        if (request.method === "POST" && url.pathname === "/device") {
+          received.push(Object.fromEntries(new URLSearchParams(await request.text()).entries()))
+          return page(
+            `<span id="device-user-code" data-user-code="${USER_CODE}" data-code-source="typed" data-approval-session="sess-1" data-device-code-id="dev-1" data-approval-binding="bind-1">${USER_CODE}</span>`,
+          )
+        }
+        if (request.method === "POST" && url.pathname === "/device/decision") {
+          return Response.json({ outcome: "approved" })
+        }
+        return new Response("not found", { status: 404 })
+      },
+    })
+    servers.push(issuer)
+    await completeLocalUtsDeviceSignIn({
+      issuer: issuer.url.origin,
+      userCode: USER_CODE,
+      email: "tui@example.test",
+      getCode: async () => EMAIL_CODE,
+    })
+    expect(received).toEqual([{ choice: "checked", confirmation: "yes" }])
+  })
+
+  test("rejects redirects and form actions that leave the issuer origin", async () => {
+    const leaked: string[] = []
+    const other = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(request) {
+        leaked.push(request.url)
+        return page("<p>other service</p>")
+      },
+    })
+    servers.push(other)
+    const redirecting = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch() {
+        return new Response(null, {
+          status: 303,
+          headers: { location: `${other.url.origin}/device`, "set-cookie": `${COOKIE}; Path=/; HttpOnly` },
+        })
+      },
+    })
+    servers.push(redirecting)
+    await expect(
+      completeLocalUtsDeviceSignIn({
+        issuer: redirecting.url.origin,
+        userCode: USER_CODE,
+        email: "tui@example.test",
+        getCode: async () => EMAIL_CODE,
+      }),
+    ).rejects.toThrow(/redirect left the UTS issuer origin/)
+    expect(leaked).toEqual([])
+
+    const formServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch() {
+        return page(
+          `<form method="post" action="${other.url.origin}/device"><input name="user_code"><input type="hidden" name="linked_code"></form>`,
+        )
+      },
+    })
+    servers.push(formServer)
+    await expect(
+      completeLocalUtsDeviceSignIn({
+        issuer: formServer.url.origin,
+        userCode: USER_CODE,
+        email: "tui@example.test",
+        getCode: async () => EMAIL_CODE,
+      }),
+    ).rejects.toThrow(/Form action left the UTS issuer origin/)
+    expect(leaked).toEqual([])
+  })
+
+  test("aborts an in-flight sign-in when the signal is cancelled", async () => {
+    const issuer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) return resolve()
+          request.signal.addEventListener("abort", () => resolve(), { once: true })
+        })
+        return page("")
+      },
+    })
+    servers.push(issuer)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error("cancelled")), 50)
+    try {
+      const started = performance.now()
+      await expect(
+        completeLocalUtsDeviceSignIn({
+          issuer: issuer.url.origin,
+          userCode: USER_CODE,
+          email: "tui@example.test",
+          getCode: async () => EMAIL_CODE,
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow()
+      expect(performance.now() - started).toBeLessThan(2_000)
+    } finally {
+      clearTimeout(timer)
+    }
   })
 })

@@ -33,6 +33,7 @@ const DEFAULT_ROWS = 40
 const DEFAULT_TIMEOUT = 120_000
 const STEP_TIMEOUT = 15_000
 const MAX_TIMEOUT = 600_000
+const KILL_GRACE_MS = 250
 const OUTPUT_LIMIT = 20_000
 const DIGEST = /^[0-9a-f]{64}$/
 export const MAX_RECORDED_FRAMES = 200
@@ -178,7 +179,7 @@ export type SessionResult = {
 export type LifecycleOptions = {
   connection: IsolatedConnection
   email: string
-  getCode: (email: string) => Promise<string>
+  getCode: (email: string, signal: AbortSignal) => Promise<string>
 }
 
 export type ReplayResult = {
@@ -623,36 +624,190 @@ function emptyDaemonEvidence(): LifecycleDaemonEvidence {
 
 type BinaryResult = { code: number; stdout: string; stderr: string }
 
-async function runBinary(
-  binary: string,
-  args: string[],
-  input: { env: Record<string, string>; cwd: string; timeoutMs?: number },
-): Promise<BinaryResult> {
-  const proc = Bun.spawn([binary, ...args], {
+type CommandInput = {
+  env: Record<string, string | undefined>
+  cwd: string
+  timeoutMs: number
+  signal?: AbortSignal
+  tree?: boolean
+}
+
+function capture(stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let text = ""
+  const pending = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return text + decoder.decode()
+      text += decoder.decode(value, { stream: true })
+    }
+  })()
+  return { text: pending, close: () => reader.cancel().then(() => undefined) }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (isEsrch(error)) return false
+    throw error
+  }
+}
+
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (error) {
+    if (isEsrch(error)) return false
+    throw error
+  }
+}
+
+async function signalProcess(
+  proc: { pid: number; kill(signal?: NodeJS.Signals | number): void },
+  value: "SIGTERM" | "SIGKILL",
+  tree: boolean,
+): Promise<void> {
+  if (tree && process.platform === "win32") {
+    const killer = Bun.spawn(["taskkill", "/pid", String(proc.pid), "/T", ...(value === "SIGKILL" ? ["/F"] : [])], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      windowsHide: true,
+    })
+    const code = await killer.exited
+    if (code !== 0 && alive(proc.pid)) {
+      throw new SessionError(`taskkill failed for process tree ${proc.pid} (${code})`)
+    }
+    return
+  }
+  if (tree) {
+    try {
+      process.kill(-proc.pid, value)
+      return
+    } catch (error) {
+      if (!isEsrch(error)) throw error
+    }
+  }
+  try {
+    proc.kill(value)
+  } catch (error) {
+    if (!isEsrch(error)) throw error
+  }
+}
+
+async function settle(finished: () => boolean, ms: number): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!finished() && Date.now() < deadline) await Bun.sleep(10)
+}
+
+async function terminateProcess(
+  proc: { pid: number; kill(signal?: NodeJS.Signals | number): void; exited: Promise<number> },
+  tree: boolean,
+): Promise<void> {
+  const state = { exited: false }
+  void proc.exited.then(
+    () => {
+      state.exited = true
+    },
+    () => {
+      state.exited = true
+    },
+  )
+  const group = tree && process.platform !== "win32"
+  const finished = () => (group ? !groupAlive(proc.pid) : state.exited)
+  if (finished()) return
+  if (tree && process.platform === "win32") {
+    await signalProcess(proc, "SIGKILL", true)
+    await settle(finished, KILL_GRACE_MS)
+    return
+  }
+  await signalProcess(proc, "SIGTERM", tree)
+  await settle(finished, KILL_GRACE_MS)
+  if (finished()) return
+  await signalProcess(proc, "SIGKILL", tree)
+  await settle(finished, KILL_GRACE_MS)
+}
+
+async function runCommand(command: string[], input: CommandInput): Promise<BinaryResult> {
+  if (input.signal?.aborted) {
+    const reason = input.signal.reason
+    throw reason instanceof Error ? reason : new SessionError("Command was aborted")
+  }
+  const proc = Bun.spawn(command, {
     cwd: input.cwd,
     env: input.env,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
     windowsHide: true,
-  } as Parameters<typeof Bun.spawn>[1])
+    ...(input.tree === true && process.platform !== "win32" ? { detached: true } : {}),
+  })
+  const out = capture(proc.stdout)
+  const err = capture(proc.stderr)
+  const expired = Promise.withResolvers<never>()
+  const state = { cleanup: undefined as Promise<void> | undefined, error: undefined as Error | undefined }
+  const stop = (error: Error): void => {
+    if (state.cleanup) return
+    state.cleanup = (async () => {
+      const problems: string[] = []
+      try {
+        await terminateProcess(proc, input.tree === true)
+      } catch (cause) {
+        problems.push(`termination failed: ${cause instanceof Error ? cause.message : String(cause)}`)
+      }
+      const closed = await Promise.allSettled([out.close(), err.close()])
+      for (const result of closed) {
+        if (result.status === "rejected") {
+          const seen = result.reason instanceof Error ? result.reason.message : String(result.reason)
+          problems.push(`closing output failed: ${seen}`)
+        }
+      }
+      await Promise.allSettled([out.text, err.text])
+      const final = problems.length > 0 ? new SessionError(`${error.message}; ${problems.join("; ")}`) : error
+      state.error = final
+      expired.reject(final)
+    })()
+  }
   const timer = setTimeout(() => {
-    try {
-      proc.kill()
-    } catch {
-      // process already exited
+    stop(new SessionError(`Command timed out after ${input.timeoutMs}ms: ${command.join(" ")}`))
+  }, input.timeoutMs)
+  const abort = () => {
+    const reason = input.signal?.reason
+    stop(reason instanceof Error ? reason : new SessionError("Command was aborted"))
+  }
+  if (input.signal) {
+    if (input.signal.aborted) abort()
+    else input.signal.addEventListener("abort", abort, { once: true })
+  }
+  const work = Promise.all([proc.exited, out.text, err.text]).then(async ([code, stdout, stderr]) => {
+    if (state.cleanup) {
+      await state.cleanup
+      throw state.error ?? new SessionError("Command was stopped")
     }
-  }, input.timeoutMs ?? 30_000)
-  try {
-    const [code, stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout as ReadableStream).text(),
-      new Response(proc.stderr as ReadableStream).text(),
-    ])
     return { code, stdout, stderr }
+  })
+  try {
+    return await Promise.race([work, expired.promise])
   } finally {
     clearTimeout(timer)
+    input.signal?.removeEventListener("abort", abort)
   }
+}
+
+export async function runBinary(
+  binary: string,
+  args: string[],
+  input: { env: Record<string, string>; cwd: string; timeoutMs?: number },
+): Promise<BinaryResult> {
+  return runCommand([binary, ...args], {
+    cwd: input.cwd,
+    env: input.env,
+    timeoutMs: input.timeoutMs ?? 30_000,
+  })
 }
 
 async function lifecycleDaemonState(profile: ProfilePaths): Promise<{ url: string; token: string }> {
@@ -686,59 +841,75 @@ async function lifecycleDaemonSessions(profile: ProfilePaths, cwd: string): Prom
   return body.length
 }
 
-async function startLifecycleDaemon(input: {
+export async function startLifecycleDaemon(input: {
   binary: string
   env: Record<string, string>
   cwd: string
   profile: ProfilePaths
 }): Promise<LifecycleDaemonEvidence> {
-  const result = await runBinary(input.binary, ["daemon", "start", "--json"], input)
-  if (result.code !== 0) {
-    const detail = sanitizeText((result.stderr || result.stdout).trim()).slice(0, 300)
-    throw new SessionError(`Lifecycle daemon start failed (${result.code}): ${detail}`)
-  }
-  let doc: {
-    running?: unknown
-    reused?: unknown
-    health?: { healthy?: unknown }
-    state?: { url?: unknown; pid?: unknown }
-  }
   try {
-    doc = JSON.parse(result.stdout) as typeof doc
-  } catch {
-    throw new SessionError("Lifecycle daemon start did not return JSON status")
+    const result = await runBinary(input.binary, ["daemon", "start", "--json"], input)
+    if (result.code !== 0) {
+      const detail = sanitizeText((result.stderr || result.stdout).trim()).slice(0, 300)
+      throw new SessionError(`Lifecycle daemon start failed (${result.code}): ${detail}`)
+    }
+    let doc: {
+      running?: unknown
+      reused?: unknown
+      health?: { healthy?: unknown }
+      state?: { url?: unknown; pid?: unknown }
+    }
+    try {
+      doc = JSON.parse(result.stdout) as typeof doc
+    } catch {
+      throw new SessionError("Lifecycle daemon start did not return JSON status")
+    }
+    if (doc.running !== true) throw new SessionError("Lifecycle daemon did not report running after start")
+    const state = doc.state
+    if (!state || typeof state.url !== "string" || typeof state.pid !== "number" || state.pid <= 0) {
+      throw new SessionError("Lifecycle daemon start did not expose a loopback state")
+    }
+    if (!/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(state.url)) {
+      throw new SessionError("Lifecycle daemon URL is not loopback")
+    }
+    const daemon: LifecycleDaemonEvidence = {
+      started: true,
+      reused: doc.reused === true,
+      healthy: doc.health?.healthy === true,
+      url: state.url,
+      pid: state.pid,
+      sessionsBefore: await lifecycleDaemonSessions(input.profile, input.cwd),
+      sessionsAfter: 0,
+      attached: false,
+      stopped: false,
+      runningAfterStop: false,
+    }
+    return daemon
+  } catch (error) {
+    const stop = await runBinary(input.binary, ["daemon", "stop", "--json"], input).catch((cause: unknown) => ({
+      code: -1,
+      stdout: "",
+      stderr: cause instanceof Error ? cause.message : String(cause),
+    }))
+    if (stop.code !== 0 && error instanceof Error) {
+      const detail = sanitizeText((stop.stderr || stop.stdout).trim()).slice(0, 200)
+      throw new SessionError(`${error.message}; daemon stop cleanup failed (${stop.code}): ${detail}`)
+    }
+    throw error
   }
-  if (doc.running !== true) throw new SessionError("Lifecycle daemon did not report running after start")
-  const state = doc.state
-  if (!state || typeof state.url !== "string" || typeof state.pid !== "number" || state.pid <= 0) {
-    throw new SessionError("Lifecycle daemon start did not expose a loopback state")
-  }
-  if (!/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(state.url)) {
-    throw new SessionError("Lifecycle daemon URL is not loopback")
-  }
-  const daemon: LifecycleDaemonEvidence = {
-    started: true,
-    reused: doc.reused === true,
-    healthy: doc.health?.healthy === true,
-    url: state.url,
-    pid: state.pid,
-    sessionsBefore: await lifecycleDaemonSessions(input.profile, input.cwd),
-    sessionsAfter: 0,
-    attached: false,
-    stopped: false,
-    runningAfterStop: false,
-  }
-  return daemon
 }
 
-async function stopLifecycleDaemon(input: {
+export async function stopLifecycleDaemon(input: {
   binary: string
   env: Record<string, string>
   cwd: string
   profile: ProfilePaths
   daemon: LifecycleDaemonEvidence
 }): Promise<LifecycleDaemonEvidence> {
-  const sessions = await lifecycleDaemonSessions(input.profile, input.cwd)
+  const sessions = await lifecycleDaemonSessions(input.profile, input.cwd).then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  )
   const stop = await runBinary(input.binary, ["daemon", "stop", "--json"], input)
   if (stop.code !== 0) {
     const detail = sanitizeText((stop.stderr || stop.stdout).trim()).slice(0, 300)
@@ -759,10 +930,11 @@ async function stopLifecycleDaemon(input: {
       runningAfterStop = true
     }
   }
+  if (!sessions.ok) throw sessions.error
   return {
     ...input.daemon,
-    sessionsAfter: sessions,
-    attached: sessions > input.daemon.sessionsBefore,
+    sessionsAfter: sessions.value,
+    attached: sessions.value > input.daemon.sessionsBefore,
     stopped: stoppedResult.stopped === true,
     runningAfterStop,
   }
@@ -1023,6 +1195,7 @@ export async function runSession(options: SessionOptions): Promise<SessionResult
         email: options.lifecycle.email,
         userCode: code[0],
         getCode: options.lifecycle.getCode,
+        signal: controller.signal,
         log: (message) => timing("lifecycle.signin", undefined, message.slice(0, 200)),
       })
       hooks.authCompleted = true
@@ -1519,32 +1692,24 @@ export function parseCli(argv: string[]): CliOptions {
   return options
 }
 
-async function emailCodeFromCommand(command: string, email: string): Promise<string> {
+export async function emailCodeFromCommand(command: string, email: string, signal: AbortSignal): Promise<string> {
   const shell = process.platform === "win32" ? ["cmd", "/c", command] : ["sh", "-c", command]
-  const proc = Bun.spawn(shell, {
+  const result = await runCommand(shell, {
+    cwd: process.cwd(),
     env: { ...process.env, KILO_LIFECYCLE_EMAIL: email },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
+    timeoutMs: 30_000,
+    signal,
+    tree: true,
   })
-  const timer = setTimeout(() => {
-    try {
-      proc.kill()
-    } catch {
-      // process already exited
-    }
-  }, 30_000)
-  try {
-    const [code, stdout] = await Promise.all([proc.exited, new Response(proc.stdout as ReadableStream).text()])
-    if (code !== 0) throw new SessionError(`Email code command failed (${code})`)
-    const value = stdout.trim().split(/\s+/)[0] ?? ""
-    if (!/^[A-Za-z0-9-]{4,16}$/.test(value)) {
-      throw new SessionError("Email code command did not print a usable verification code")
-    }
-    return value
-  } finally {
-    clearTimeout(timer)
+  if (result.code !== 0) {
+    const detail = sanitizeText(result.stderr.trim()).slice(0, 200)
+    throw new SessionError(`Email code command failed (${result.code})${detail === "" ? "" : `: ${detail}`}`)
   }
+  const value = result.stdout.trim().split(/\s+/)[0] ?? ""
+  if (!/^[A-Za-z0-9-]{4,16}$/.test(value)) {
+    throw new SessionError("Email code command did not print a usable verification code")
+  }
+  return value
 }
 
 async function readJsonFile(file: string): Promise<unknown> {
@@ -1587,18 +1752,27 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       if (!options.flow) options.flow = flow.id
     }
     let lifecycle: LifecycleOptions | undefined
-    if (options.flow === "tui.lifecycle" && !options.replay) {
+    const lifecycleFlags =
+      options.connection !== undefined ||
+      options.email !== undefined ||
+      options.emailCodeCommand !== undefined ||
+      options.evidence !== undefined
+    const buildLifecycle = async (): Promise<LifecycleOptions> => {
+      if (!options.connection) throw new UsageError("--flow tui.lifecycle requires --connection <file>")
+      if (!options.email) throw new UsageError("--flow tui.lifecycle requires --email <address>")
+      const command = options.emailCodeCommand
+      if (!command) throw new UsageError("--flow tui.lifecycle requires --email-code-command <command>")
       let connection: IsolatedConnection
       try {
-        connection = parseConnection(await readJsonFile(resolve(process.cwd(), options.connection!)))
+        connection = parseConnection(await readJsonFile(resolve(process.cwd(), options.connection)))
       } catch (error) {
         if (error instanceof LifecycleContractError) throw new UsageError(`Invalid --connection: ${error.message}`)
         throw error
       }
-      lifecycle = {
+      return {
         connection,
-        email: options.email!,
-        getCode: (email) => emailCodeFromCommand(options.emailCodeCommand!, email),
+        email: options.email,
+        getCode: (email, signal) => emailCodeFromCommand(command, email, signal),
       }
     }
     const stream =
@@ -1621,7 +1795,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (options.replay) {
       const recording = await readJsonFile(resolve(process.cwd(), options.replay))
-      const result = await replaySession(recording, { ...common, ...(options.flow ? { flow: options.flow } : {}) })
+      const recordedFlow =
+        recording != null && typeof recording === "object" && "flow" in recording && typeof recording.flow === "string"
+          ? recording.flow
+          : undefined
+      if ((options.flow ?? recordedFlow) === "tui.lifecycle") {
+        lifecycle = await buildLifecycle()
+      } else if (lifecycleFlags) {
+        throw new UsageError(
+          "--connection/--email/--email-code-command/--evidence are only valid with --flow tui.lifecycle",
+        )
+      }
+      const result = await replaySession(recording, {
+        ...common,
+        ...(options.flow ? { flow: options.flow } : {}),
+        ...(lifecycle ? { lifecycle } : {}),
+      })
       if (options.keepProfile) console.error(`[pty-driver] retained profile: ${result.profile}`)
       if (options.events && options.events !== "-") await writeEvents(options.events, result.events)
       if (options.out) await writeJson(options.out, result)
@@ -1632,6 +1821,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       return MANAGED_POLICY_EXIT_CODES.passed
     }
+    if (options.flow === "tui.lifecycle") lifecycle = await buildLifecycle()
     const result = await runSession({ ...common, flow: options.flow!, ...(lifecycle ? { lifecycle } : {}) })
     if (options.keepProfile) console.error(`[pty-driver] retained profile: ${result.profile}`)
     if (options.events && options.events !== "-") await writeEvents(options.events, result.recording.events)

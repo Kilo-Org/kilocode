@@ -17,7 +17,12 @@ export class LifecycleContractError extends Error {
 }
 
 function loopback(value: string, label: string): string {
-  const url = new URL(value)
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new LifecycleContractError(`Connection origin ${label} must be a valid http loopback origin`)
+  }
   if (url.protocol !== "http:" || !LOOPBACK.has(url.hostname) || url.username || url.password) {
     throw new LifecycleContractError(`Connection origin ${label} must be an http loopback origin`)
   }
@@ -25,6 +30,24 @@ function loopback(value: string, label: string): string {
     throw new LifecycleContractError(`Connection origin ${label} must not include a path, query, or fragment`)
   }
   return url.origin
+}
+
+function isLoopbackOrigin(value: string): boolean {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  return (
+    url.protocol === "http:" &&
+    LOOPBACK.has(url.hostname) &&
+    !url.username &&
+    !url.password &&
+    url.pathname === "/" &&
+    !url.search &&
+    !url.hash
+  )
 }
 
 export const REQUIRED_CONNECTION_ORIGINS = ["web", "aiGateway", "uts", "eventService", "sessionIngest"] as const
@@ -294,7 +317,12 @@ export function assertProductionEquivalent(input: LifecycleEvidence): void {
   if (!input.artifact.distribution) problems.push("artifact was not validated as a complete distribution")
   if (!input.artifact.unchanged) problems.push("artifact digest changed during the run")
   if (input.artifact.sha256Before !== input.artifact.sha256After) problems.push("before/after artifact digests differ")
+  for (const name of REQUIRED_CONNECTION_ORIGINS) {
+    if (!input.connection.originNames.includes(name)) problems.push(`connection is missing required origin: ${name}`)
+  }
   if (!input.connection.fixtureEnvAbsent) problems.push("fixture environment was present")
+  if (!isLoopbackOrigin(input.daemon.url)) problems.push("daemon URL is not a loopback http origin")
+  if (!isLoopbackOrigin(input.auth.issuer)) problems.push("auth issuer is not a loopback http origin")
   if (input.environment.fixtureKeysPresent.length > 0) problems.push("prohibited environment keys were present")
   if (input.environment.keys.some((key) => prohibitedKey(key))) {
     problems.push("prohibited environment key recorded")
