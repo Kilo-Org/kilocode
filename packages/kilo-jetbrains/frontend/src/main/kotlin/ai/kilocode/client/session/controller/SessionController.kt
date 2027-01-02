@@ -3122,8 +3122,11 @@ class SessionController(
         val item = key?.let(::item)
         model.variants = item?.variants ?: emptyList()
         val pref = prefVariant?.takeIf { prefVariantKey == key }
+        val configured = model.agent?.let { model.app.config?.agent?.get(it) }
+            ?.takeIf { it.model == key }?.variant
         val saved = key?.let { app.models.value.variant[it] }
         model.variant = pref?.takeIf { it in model.variants }
+            ?: configured?.takeIf { it in model.variants }
             ?: saved?.takeIf { it in model.variants }
             ?: model.variants.firstOrNull()
         model.refreshHeader()

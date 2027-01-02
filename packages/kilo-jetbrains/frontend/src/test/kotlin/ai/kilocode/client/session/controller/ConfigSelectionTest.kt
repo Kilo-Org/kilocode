@@ -536,4 +536,35 @@ class ConfigSelectionTest : SessionControllerTestBase() {
         assertEquals("low", second.model.variant)
         assertTrue(appRpc.variants.isEmpty())
     }
+
+    fun `test configured agent variant seeds a new session`() {
+        appRpc.models = ModelStateDto(variant = mapOf("anthropic/claude" to "low"))
+        appRpc.state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            config = ConfigDto(
+                agent = mapOf(
+                    "code" to AgentConfigDto(model = "anthropic/claude", variant = "high"),
+                ),
+            ),
+        )
+        projectRpc.state.value = workspaceReady(
+            providers = listOf(
+                ProviderDto(
+                    id = "anthropic",
+                    name = "Anthropic",
+                    models = mapOf(
+                        "claude" to ModelDto(id = "claude", name = "Claude", variants = listOf("low", "high")),
+                    ),
+                ),
+            ),
+            connected = listOf("anthropic"),
+            defaults = emptyMap(),
+        )
+        val m = controller()
+        collect(m)
+        flush()
+
+        assertEquals("anthropic/claude", m.model.model)
+        assertEquals("high", m.model.variant)
+    }
 }
