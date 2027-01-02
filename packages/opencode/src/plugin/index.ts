@@ -37,6 +37,7 @@ import type { WorkspaceAdapter } from "@/control-plane/types"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { InstallationChannel } from "@opencode-ai/core/installation/version"
+import { GlobalBus } from "@/bus/global" // kilocode_change
 
 type State = {
   hooks: Hooks[]
@@ -254,15 +255,35 @@ const layer = Layer.effect(
         }
 
         // Notify plugins of current config
-        for (const hook of hooks) {
-          yield* Effect.tryPromise({
-            try: () => Promise.resolve((hook as any).config?.(cfg)),
-            catch: errorMessage,
-          }).pipe(
-            Effect.tapError((error) => Effect.logError("plugin config hook failed", { error })),
-            Effect.ignore,
-          )
+        const apply = Effect.fn("Plugin.applyConfig")(function* (cfg: Config.Info) {
+          for (const hook of hooks) {
+            yield* Effect.tryPromise({
+              try: () => Promise.resolve((hook as any).config?.(cfg)),
+              catch: errorMessage,
+            }).pipe(
+              Effect.tapError((error) => Effect.logError("plugin config hook failed", { error })),
+              Effect.ignore,
+            )
+          }
+        })
+        yield* apply(cfg)
+
+        // kilocode_change start - config reloads replace the object plugin hooks mutated,
+        // so run the hooks again against the reloaded config
+        const queue = { run: Promise.resolve() }
+        const reload = Effect.gen(function* () {
+          yield* apply(yield* config.get())
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logError("plugin config reload failed", { cause })),
+        )
+        const on = (event: { directory?: string; payload: { type?: string } }) => {
+          if (event.payload.type !== "global.config.updated") return
+          if (event.directory !== "global" && event.directory !== ctx.directory) return
+          queue.run = queue.run.then(() => bridge.promise(reload))
         }
+        GlobalBus.on("event", on)
+        yield* Effect.addFinalizer(() => Effect.sync(() => GlobalBus.off("event", on)))
+        // kilocode_change end
 
         const unsubscribe = yield* events.listen((event) => {
           if (event.location?.directory !== ctx.directory) return Effect.void
