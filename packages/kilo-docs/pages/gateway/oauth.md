@@ -742,7 +742,7 @@ IdP-federated `client_credentials` exchanges use the same OIDC trust policies an
 For environments that cannot use OAuth or external OIDC, org owners and admins can mint long-lived `kilo_bot_...` keys directly inside a Service Account card on `https://app.kilo.ai/organizations/<org-id>/service-accounts`:
 
 - Multiple keys can be active per Service Account for zero-downtime rotation (1–365 day expiry, individually revocable).
-- If the creator of a bot key leaves the organization, the key is flagged and stops after a 7-day grace window unless an organization Owner or Admin keeps it.
+- If the creator of an organization bot key not bound to a Service Account leaves the organization or is demoted from Owner or Admin, the key is flagged and stops after a 7-day grace window unless an organization Owner or Admin keeps it. Bot keys bound to a Service Account survive their creator's departure or demotion.
 - Send `Authorization: Bearer kilo_bot_...` to `https://ai-gateway.kilo.ai/api/v1/...`.
 - Bot keys are limited to `kilo-gateway:inference` and cannot request MCP scopes.
 

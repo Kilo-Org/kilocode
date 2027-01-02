@@ -11,6 +11,10 @@ const serviceAccounts = fs.readFileSync(
 const accessSection =
   serviceAccounts.match(/## Access and limits[\s\S]*?(?=\n## )/)?.[0] ?? ""
 const oauth = fs.readFileSync(path.join(root, "pages/gateway/oauth.md"), "utf8")
+const setupAuthentication = fs.readFileSync(
+  path.join(root, "pages/getting-started/setup-authentication.md"),
+  "utf8",
+)
 const oauthServiceAccountsSection =
   oauth.match(/## Organization Service Accounts[\s\S]*?(?=\n## )/)?.[0] ?? ""
 
@@ -98,6 +102,17 @@ describe("service accounts documentation", () => {
     expect(serviceAccounts).toContain("`email`")
     expect(serviceAccounts).toContain("`tid`")
     expect(serviceAccounts).toContain("`terraform_organization_id`")
+  })
+
+  it("documents bot key flagging on creator removal or demotion", () => {
+    for (const page of [serviceAccounts, oauth, setupAuthentication]) {
+      expect(page).toContain(
+        "If the creator of an organization bot key not bound to a Service Account leaves the organization or is demoted from Owner or Admin, the key is flagged and stops after a 7-day grace window unless an organization Owner or Admin keeps it.",
+      )
+      expect(page).toContain(
+        "Bot keys bound to a Service Account survive their creator's departure or demotion.",
+      )
+    }
   })
 
   it("documents multi-tenant issuer pinning rules on both pages", () => {
