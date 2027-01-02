@@ -63,6 +63,17 @@ describe("auto model documentation", () => {
   })
 })
 
+describe("gateway models and providers documentation", () => {
+  it("documents the ordered paid kilo-auto/small fallback targets and policy behavior", () => {
+    const page = readPage("pages/gateway/models-and-providers.md")
+    expect(page).toContain(
+      "The gateway tries `google/gemma-4-26b-a4b-it`, `~openai/gpt-luna-latest`, then `~anthropic/claude-haiku-latest` in order and selects the first target allowed by organization model policy and gateway settings.",
+    )
+    expect(page).toContain("The request is refused if none of these targets are allowed.")
+    expect(page).toContain("| No balance / free account | `google/gemma-4-26b-a4b-it:free` |")
+  })
+})
+
 describe("model access controls auto routing documentation", () => {
   it("describes custom router entries without treating thinking variants as separate entries", () => {
     const page = readPage("pages/collaborate/enterprise/model-access-controls.md")

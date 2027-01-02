@@ -98,7 +98,7 @@ Automatically routes to a small, fast model for lightweight background tasks (se
 
 | Condition | Resolved Model |
 |---|---|
-| Account has paid balance | `google/gemma-4-26b-a4b-it` |
+| Account has paid balance | The gateway tries `google/gemma-4-26b-a4b-it`, `~openai/gpt-luna-latest`, then `~anthropic/claude-haiku-latest` in order and selects the first target allowed by organization model policy and gateway settings. The request is refused if none of these targets are allowed. |
 | No balance / free account | `google/gemma-4-26b-a4b-it:free` |
 
 ### `kilo-auto/org`
