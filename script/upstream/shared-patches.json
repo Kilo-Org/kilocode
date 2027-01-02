@@ -1107,7 +1107,7 @@
     },
     "packages/cli-rs/crates/plugin/src/client-samples.json": {
       "rung": 3,
-      "seam": "Generated client samples add integration.oauth.confirm, permission.reply interactive, session.interrupt steer, integration.oauth.connect reconnect, pty.create size, and session import media fields from the regenerated OpenAPI.",
+      "seam": "Generated client samples add integration.oauth.confirm, permission.reply interactive, session.interrupt steer, integration.oauth.connect reconnect, pty.create size, and experimental.session.import revert moved file entries plus workspace from the regenerated OpenAPI.",
       "unmarked": "Generated client samples JSON cannot retain manual markers; packages/cli-rs/script/gen owns this file."
     },
     "packages/cli-rs/crates/plugin/src/pipe/compat.js": {
@@ -1129,8 +1129,7 @@
     },
     "packages/cli-rs/crates/cli/src/tests/parse.rs": {
       "rung": 4,
-      "seam": "Covers parsing of the root --model/-m TUI model override and its missing-value error.",
-      "unmarked": "Test addition in the upstream CLI parse suite; markers would fragment the added test."
+      "seam": "Covers parsing of the root --model/-m TUI model override and its missing-value error."
     }
   }
 }
