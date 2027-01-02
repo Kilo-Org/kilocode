@@ -52,6 +52,15 @@ fn no_plugins_is_a_root_flag_of_its_own() {
     assert!(error(&["mini", "--no-plugins"]).contains("--no-plugins"));
 }
 
+// kilocode_change start - root model flag parity
+#[test]
+fn root_model_flag_parses_the_tui_model_override() {
+    assert_eq!(parse(&["--model", "openai/gpt-5"]).unwrap().cli.root.model.as_deref(), Some("openai/gpt-5"));
+    assert_eq!(parse(&["-m", "openai/gpt-5"]).unwrap().cli.root.model.as_deref(), Some("openai/gpt-5"));
+    assert!(error(&["--model"]).contains("Missing value for flag --model"));
+}
+// kilocode_change end
+
 #[test]
 fn boolean_takes_a_literal() {
     let run = |line: &[&str]| command!(line, Command::Run(args) => (args.permissions.auto, args.message));

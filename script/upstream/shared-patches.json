@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 267,
-    "markedLines": 6022,
+    "files": 270,
+    "markedLines": 6037,
     "unmarkedLines": 2104,
     "deletedFiles": 1
   },
@@ -930,12 +930,12 @@
     },
     "packages/cli-rs/crates/api-types/src/client.rs": {
       "rung": 3,
-      "seam": "Generated Rust API client serializes the optional interactive capability on permission replies so native clients can answer human-only approvals.",
+      "seam": "Generated Rust API client adds the 409 PermissionRefusedError reply status and optional interactive serialization for permission replies, plus regenerated current OpenAPI operations.",
       "unmarked": "Generated Rust API client cannot retain manual marker comments; packages/cli-rs/script/gen/api.ts owns this file, and the change is the additive PermissionReplyInput.interactive field."
     },
     "packages/cli-rs/crates/api-types/src/types.rs": {
       "rung": 3,
-      "seam": "Generated Rust API types add Permission.Approval provenance/capabilities and optional approval/interactive fields matching the permission schema so native clients see coarse causes and human capabilities.",
+      "seam": "Generated Rust API types add PermissionApproval provenance/capabilities, PermissionRefusalReason, PermissionRefusedError, and optional approval/interactive fields, plus regenerated session/integration/pty fields so native clients match the current API.",
       "unmarked": "Generated Rust API types cannot retain manual marker comments; packages/cli-rs/script/gen/api.ts owns this file, and the additions mirror the additive permission protocol fields."
     },
     "packages/cli-rs/crates/cli/src/run/prompt.rs": {
@@ -992,7 +992,7 @@
     },
     "packages/cli-rs/crates/plugin/src/operations.json": {
       "rung": 3,
-      "seam": "Generated plugin operations include the interactive field on permission reply.",
+      "seam": "Generated plugin operations add permission.reply interactive plus regenerated session.interrupt steer, integration.oauth.connect reconnect/confirm, and pty.create size fields.",
       "unmarked": "Generated plugin operations JSON cannot retain manual markers; packages/cli-rs/script/gen owns this file."
     },
     "packages/cli-rs/crates/plugin/src/script/opencode-plugin.d.ts": {
@@ -1082,42 +1082,55 @@
     },
     "packages/cli-rs/crates/api/src/generated/methods.rs": {
       "rung": 3,
-      "seam": "Generated API method facade includes permission reply interactive field and 409 refusal status from regenerated CLI-RS outputs.",
+      "seam": "Generated API facade adds the integration.oauth.confirm endpoint from the regenerated CLI-RS API surface.",
       "unmarked": "Generated Rust API facade cannot retain manual markers; packages/cli-rs/script/gen owns this file."
     },
     "packages/cli-rs/crates/api/src/generated/mod.rs": {
       "rung": 3,
-      "seam": "Generated API module facade matches regenerated permission and integration inputs.",
+      "seam": "Generated API module raises ENDPOINTS to 197 for the generated integration.oauth.confirm endpoint.",
       "unmarked": "Generated Rust API module cannot retain manual markers; packages/cli-rs/script/gen owns this file."
     },
     "packages/cli-rs/crates/cli/tests/fixtures/cli/errors.json": {
       "rung": 4,
-      "seam": "Regenerated CLI error fixtures include the permission refusal contract.",
+      "seam": "Regenerated CLI usage-error fixtures include the root --model help block in root usage error records.",
       "unmarked": "Generated CLI fixture JSON cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
     },
     "packages/cli-rs/crates/cli/tests/fixtures/cli/help/opencode.txt": {
       "rung": 4,
-      "seam": "Regenerated CLI help fixture matches the updated generated command surface.",
+      "seam": "Regenerated CLI help fixture adds the root --model/-m flag line from the TypeScript CLI.",
       "unmarked": "Generated CLI fixture text cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
     },
     "packages/cli-rs/crates/cli/tests/fixtures/commands.json": {
       "rung": 4,
-      "seam": "Regenerated command fixtures match the updated generated client surface.",
+      "seam": "Regenerated command table adds the root --model/-m string flag from the TypeScript CLI.",
       "unmarked": "Generated CLI fixture JSON cannot retain manual markers; packages/cli-rs/script/gen and parity oracles own this file."
     },
     "packages/cli-rs/crates/plugin/src/client-samples.json": {
       "rung": 3,
-      "seam": "Generated client samples include interactive on permission reply.",
+      "seam": "Generated client samples add integration.oauth.confirm, permission.reply interactive, session.interrupt steer, integration.oauth.connect reconnect, pty.create size, and session import media fields from the regenerated OpenAPI.",
       "unmarked": "Generated client samples JSON cannot retain manual markers; packages/cli-rs/script/gen owns this file."
     },
     "packages/cli-rs/crates/plugin/src/pipe/compat.js": {
       "rung": 3,
-      "seam": "Generated JS-host client embeds permission approval types, interactive reply body, and the 409 declared refusal status.",
+      "seam": "Generated JS-host client bundle includes the permission approval/refusal contract (interactive reply, 409 refusal) plus regenerated integration oauth confirm, session steer, and pty size fields.",
       "unmarked": "Generated JS-host bundle cannot retain manual markers; packages/cli-rs/script/gen owns this file."
     },
     "packages/cli-rs/crates/store/src/inbox.rs": {
       "rung": 3,
       "seam": "Passes the generated optional selection field as None at the existing inbox payload initializer so the updated generated input type compiles without changing behavior."
+    },
+    "packages/cli-rs/crates/cli/src/args.rs": {
+      "rung": 3,
+      "seam": "Adds the root --model/-m flag matching the TypeScript CLI and carries it into RootArgs for the default TUI launch."
+    },
+    "packages/cli-rs/crates/cli/src/commands/default.rs": {
+      "rung": 3,
+      "seam": "Passes the parsed root --model value into the TUI startup Args, matching the TypeScript default handler."
+    },
+    "packages/cli-rs/crates/cli/src/tests/parse.rs": {
+      "rung": 4,
+      "seam": "Covers parsing of the root --model/-m TUI model override and its missing-value error.",
+      "unmarked": "Test addition in the upstream CLI parse suite; markers would fragment the added test."
     }
   }
 }
