@@ -124,9 +124,13 @@ export namespace ClaudeMigration {
   }
 
   export function unsupportedContext() {
-    return ["CLAUDE_CONFIG_DIR", "KILO_CONFIG_DIR", "KILO_CONFIG", "KILO_CONFIG_CONTENT"].some(
-      (key) => (process.env[key] ?? "").trim() !== "",
-    )
+    return [
+      "CLAUDE_CONFIG_DIR",
+      "KILO_CONFIG_DIR",
+      "KILO_CONFIG",
+      "KILO_CONFIG_CONTENT",
+      "KILO_CONFIG_CONTENT_FILE",
+    ].some((key) => (process.env[key] ?? "").trim() !== "")
   }
 
   export async function readReceipt(input?: Partial<Roots>): Promise<Receipt | undefined> {

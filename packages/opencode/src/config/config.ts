@@ -33,6 +33,7 @@ import { ConfigPermissionV1 } from "@opencode-ai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
 import { ConfigCommand } from "./command"
+import { ConfigContentFile } from "./content-file"
 import { ConfigManaged } from "./managed"
 import { ConfigParse } from "./parse"
 import { ConfigPaths } from "./paths"
@@ -459,7 +460,7 @@ const layer = Layer.effect(
       let result: Info = {}
       // Seed the default global config with the schema for editor completion, but avoid writing when the user
       // explicitly routes config through env-provided paths or content.
-      if (!Flag.KILO_CONFIG && !Flag.KILO_CONFIG_DIR && !Flag.KILO_CONFIG_CONTENT) {
+      if (!Flag.KILO_CONFIG && !Flag.KILO_CONFIG_DIR && !Flag.KILO_CONFIG_CONTENT && !ConfigContentFile.provided()) {
         const file = globalConfigFile()
         if (!existsSync(file)) {
           yield* fs
@@ -580,6 +581,9 @@ const layer = Layer.effect(
 
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
       function* (ctx: InstanceContext) {
+        // kilocode_change start - consume file-backed env config once before any loader runs
+        const contentFile = yield* Effect.sync(() => ConfigContentFile.consume())
+        // kilocode_change end
         // kilocode_change start - warning accumulator and legacy Kilo config
         const warnings: Warning[] = notices(ctx.directory)
         // Untrusted project config may only read files inside this root (worktree, or directory for non-git projects).
@@ -618,7 +622,7 @@ const layer = Layer.effect(
 
         const pluginScopeForSource = Effect.fnUntraced(function* (source: string) {
           if (source.startsWith("http://") || source.startsWith("https://")) return "global"
-          if (source === "KILO_CONFIG_CONTENT") return "local"
+          if (source === "KILO_CONFIG_CONTENT" || source === "KILO_CONFIG_CONTENT_FILE") return "local"
           if (containsPath(source, ctx)) return "local"
           return "global"
         })
@@ -909,7 +913,39 @@ const layer = Layer.effect(
           // kilocode_change end
         }
 
-        if (process.env.KILO_CONFIG_CONTENT) {
+        if (contentFile) {
+          // kilocode_change start - fail closed on invalid file-backed config
+          const source = "KILO_CONFIG_CONTENT_FILE"
+          yield* merge(
+            source,
+            yield* loadConfig(
+              contentFile.text,
+              {
+                dir: ctx.directory,
+                source,
+              },
+              undefined,
+              true,
+              undefined,
+              warnings,
+            ).pipe(
+              Effect.tap(() =>
+                Effect.logDebug("loaded custom config from KILO_CONFIG_CONTENT_FILE", { path: contentFile.path }),
+              ),
+              Effect.catchDefect((err: unknown) =>
+                Effect.die(
+                  new Error(
+                    `Failed to load config from KILO_CONFIG_CONTENT_FILE ${contentFile.path}: ${err instanceof Error ? err.message : String(err)}`,
+                    { cause: err },
+                  ),
+                ),
+              ),
+            ),
+            "local",
+            true,
+          )
+          // kilocode_change end
+        } else if (process.env.KILO_CONFIG_CONTENT) {
           // kilocode_change start - capture KILO_CONFIG_CONTENT parse failures as warnings
           const source = "KILO_CONFIG_CONTENT"
           yield* merge(

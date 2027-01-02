@@ -10,6 +10,7 @@ export function model(extra?: NodeJS.ProcessEnv | null): Record<string, string> 
   delete env.KILO_BROWSER_BROKER_TOKEN
   delete env.KILO_CONFIG
   delete env.KILO_CONFIG_CONTENT
+  delete env.KILO_CONFIG_CONTENT_FILE
   delete env.KILO_CONFIG_DIR
   delete env.KILO_CLI_TOKEN_ISSUER
   delete env.KILO_CLI_MANAGED_ACCOUNT_WIRE

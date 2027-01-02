@@ -207,6 +207,7 @@ describe("sandbox policy", () => {
     expect(policy.environment.deny).toEqual([
       "KILO_CONFIG",
       "KILO_CONFIG_CONTENT",
+      "KILO_CONFIG_CONTENT_FILE",
       "KILO_CONFIG_DIR",
       "KILO_SERVER_PASSWORD",
       "KILO_SERVER_USERNAME",
