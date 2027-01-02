@@ -11,6 +11,39 @@ export const EditorContext = Schema.Struct({
 export type EditorContext = Types.DeepMutable<Schema.Schema.Type<typeof EditorContext>>
 
 /**
+ * Fill in the shell from the most recent earlier user message when the
+ * current one has none. Peer/Agent Manager requests carry no editorContext,
+ * so without this the "Default shell" line drops out of the system prompt
+ * for those turns and forks the cached prompt prefix (kilocode#17834).
+ * Only the shell is pinned: it is the one static <env> line, while the
+ * remaining editor context is per-message detail.
+ */
+export function pinnedEditorContext(
+  msgs: readonly { info: { role: string; editorContext?: EditorContext; time?: { created: number } } }[],
+  current?: EditorContext,
+): EditorContext | undefined {
+  if (current?.shell) return current
+  // msgs may be reordered by compaction projection (filterCompacted), so
+  // pick the chronologically latest shell by time.created rather than by
+  // array position; ties (or missing timestamps) fall back to array order.
+  let shell: string | undefined
+  let latest = -Infinity
+  for (const msg of msgs) {
+    const info = msg.info
+    if (info.role !== "user") continue
+    const candidate = info.editorContext?.shell
+    if (!candidate) continue
+    const created = info.time?.created ?? -Infinity
+    if (created >= latest) {
+      latest = created
+      shell = candidate
+    }
+  }
+  if (shell) return { ...current, shell }
+  return current
+}
+
+/**
  * Build static <env> lines from editor context.
  * These rarely change during a session and belong in the system prompt
  * so they benefit from prompt caching.
