@@ -1583,6 +1583,11 @@ describe("ShellTool", () => {
                 .filter((item) => item.action === "shell")
                 .every((item) => String(item.metadata?.shell).endsWith(shell)),
             ).toBe(true)
+            expect(
+              assertions
+                .filter((item) => item.action === "shell")
+                .every((item) => item.metadata?.platform === (process.platform === "win32" ? "win32" : "posix")),
+            ).toBe(true)
             // kilocode_change end
             expect(assertions[2]).toMatchObject({ resources: ["pwd"], save: ["pwd *"] })
             expect(assertions[3]).toMatchObject({ resources: ["pwd"], save: ["pwd *"] })

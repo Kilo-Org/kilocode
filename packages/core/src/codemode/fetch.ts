@@ -5,6 +5,7 @@ import { isRecord } from "@opencode/util/record"
 import { Effect, Option } from "effect"
 import { Location } from "../location.js"
 import { Permission } from "../permission.js"
+import { ShellSelect } from "../shell/select.js" // kilocode_change - configured shell for opencode:// permission checks
 import { CodeModeApi } from "./api.js"
 import { CodeModeBun } from "./bun.js"
 import { CodeModeExecution } from "./execution.js"
@@ -108,6 +109,17 @@ const fetchOpencode = (url: string, init: Init) =>
     const permission = yield* Permission.Service
     const path = yield* CodeModeApi.path(url, execution.sessionID)
     const api = Option.getOrElse(yield* Effect.serviceOption(CodeModeApi.Service), () => CodeModeApi.unavailable)
+    // kilocode_change start - evaluate the synthetic command against Core's configured shell selection
+    const shells = yield* Effect.serviceOption(ShellSelect.Service)
+    const shell = Option.isSome(shells)
+      ? yield* shells.value.resolve({ priority: "compat" })
+      : ShellSelect.resolve({ priority: "compat" })
+    const metadata = {
+      ...display([url, init]),
+      shell,
+      platform: process.platform === "win32" ? "win32" : "posix",
+    }
+    // kilocode_change end
     const method = (init.method ?? "GET").toUpperCase()
     const source = { type: "tool" as const, messageID: execution.messageID, id: execution.id }
     // The call is checked as the `opencode api` command that would make it, so shell rules for that command cover it
@@ -117,7 +129,7 @@ const fetchOpencode = (url: string, init: Init) =>
         action: "shell",
         resources: [`opencode api ${method.toLowerCase()} ${path}`],
         save: ["opencode *"],
-        metadata: display([url, init]),
+        metadata, // kilocode_change - display metadata plus the resolved shell and platform
         sessionID: execution.sessionID,
         agent: execution.agent,
         source,

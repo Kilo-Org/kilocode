@@ -24,6 +24,7 @@ import { FileWrite } from "../file-write.js"
 import { Location } from "../location.js"
 import { Permission } from "../permission.js"
 import { PositiveInt } from "../schema.js"
+import { ShellSelect } from "../shell/select.js" // kilocode_change - configured shell for opencode:// permission checks
 import { CodeModeAgents } from "./agents.js"
 import { CodeModeApi } from "./api.js"
 import { CodeModeBun } from "./bun.js"
@@ -146,12 +147,17 @@ const executionServices = (
   api?: Context.Context<Api>,
   agents?: Context.Context<Agents>,
 ) =>
-  Effect.map(Effect.abortSignal, (signal) =>
-    Context.merge(
+  // kilocode_change start - the configured shell lets opencode:// shell permission checks see Core's selected interpreter
+  Effect.gen(function* () {
+    const signal = yield* Effect.abortSignal
+    const shells = yield* Effect.serviceOption(ShellSelect.Service)
+    const base = Context.merge(
       Context.merge((mode.full && services) || Context.empty(), api ?? Context.empty()),
       (mode.agents && agents) || Context.make(CodeModeAgents.Service, CodeModeAgents.unavailable),
-    ).pipe(Context.add(CodeModeExecution.Service, { ...context, signal }), Context.add(Permission.Service, permission)),
-  )
+    ).pipe(Context.add(CodeModeExecution.Service, { ...context, signal }), Context.add(Permission.Service, permission))
+    return Option.isSome(shells) ? Context.add(base, ShellSelect.Service, shells.value) : base
+  })
+  // kilocode_change end
 
 // Invariant model-facing guidance; the changing tool catalog is delivered through Instructions. With `full_codemode`,
 // the runtime also has Bun's file APIs.

@@ -385,6 +385,7 @@ export const Plugin = {
               ...("metadata" in request ? request.metadata : {}),
               shell: invocation.shell,
               command: invocation.command,
+              platform: target.environment.path.sep === "\\" ? "win32" : "posix",
             },
           }),
           ...Permission.invocation(context),

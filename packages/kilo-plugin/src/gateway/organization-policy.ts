@@ -6,6 +6,7 @@ import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
 import type { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Effect, Option, Scope, Semaphore, Stream } from "effect"
 import { KiloGatewayAccounts } from "./accounts"
+import { OrganizationShell } from "./organization-shell"
 import { ManagedAccount, type ManagedOrganizations } from "./managed"
 
 // The organization permission policy of the managed account (v1 `managed-context.ts`): while an organization is
@@ -139,23 +140,11 @@ export function policyTool(action: string): string {
 }
 
 /**
- * The shell profile a `shell` evaluation runs under. Tool metadata naming the shell wins; otherwise the
- * platform decides (PowerShell on Windows, a POSIX shell elsewhere), and a platform with neither is
- * `unsupported`, which the policy evaluator denies whenever a shell profile is configured.
+ * The shell profile a `shell` evaluation runs under: the interpreter identity from the named shell metadata,
+ * otherwise the platform default (PowerShell on Windows, Bash elsewhere, unsupported on any other platform).
  */
 export function shellKind(event: Pick<PermissionEvaluation, "metadata">): KiloPermissionPolicy.PolicyShell["kind"] {
-  const named = [event.metadata?.shell, event.metadata?.shellKind, event.metadata?.shell_kind].find(
-    (value) => typeof value === "string" && value.length > 0,
-  )
-  if (typeof named === "string") {
-    const name = named.toLowerCase()
-    if (name.includes("powershell") || name.includes("pwsh")) return "powershell"
-    if (name.includes("bash") || name.includes("zsh") || /(^|[/\\])sh(?:\.exe)?$/.test(name)) return "bash"
-    return "unsupported"
-  }
-  if (process.platform === "win32") return "powershell"
-  if (process.platform === "darwin" || process.platform === "linux") return "bash"
-  return "unsupported"
+  return OrganizationShell.shellInput({ resources: [], metadata: event.metadata }).kind
 }
 
 /**
@@ -163,13 +152,14 @@ export function shellKind(event: Pick<PermissionEvaluation, "metadata">): KiloPe
  * seam. `ask` has no statement form, so only denies project here; the permission hook below applies the full
  * allow/ask/deny decision through `KiloPermissionPolicy.decide`. A cloud `bash`/`task` deny projects onto both
  * the v2 action (`shell`/`subagent`) and the cloud name, so no consumer spelling slips past it. A layer with a
- * valid section `decide` does not enforce yet (`shell`, `mcp_tools`, `custom_tools`) projects a wildcard deny,
- * so this seam stays as restrictive as the evaluator.
+ * valid section `decide` does not enforce yet (`mcp_tools`, `custom_tools`) projects a wildcard deny, so this
+ * seam stays as restrictive as the evaluator. Shell sections are enforced by `decide`, not projected here: a
+ * shell deny depends on the executing interpreter and parsed command, which a statement cannot express.
  */
 export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPolicy.Info[] {
   if (!policy.managed) return []
   const layers = policy.policy.agent_permissions?.layers ?? []
-  if (layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)) {
+  if (layers.some((layer) => layer.mcp_tools || layer.custom_tools)) {
     return [{ action: "tool.use", resource: "*", effect: "deny" }]
   }
   const deny = (tool: string, resource: string): ConfigPolicy.Info => ({
@@ -209,9 +199,7 @@ export function evaluate(snapshot: OrganizationPolicySnapshot, event: Permission
     {
       tool,
       resources: event.resources,
-      ...(tool === "bash"
-        ? { shell: { kind: shellKind(event), commands: event.resources, uncertain: event.resources.length === 0 } }
-        : {}),
+      ...(tool === "bash" ? { shell: OrganizationShell.shellInput(event) } : {}),
     },
     Wildcard.match,
   )

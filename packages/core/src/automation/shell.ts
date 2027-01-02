@@ -47,12 +47,22 @@ export const authorize = Effect.fnUntraced(function* (
   // No save patterns: approval applies only to the command stored in this automation.
   yield* Effect.forEach(
     requests,
+    // kilocode_change start - organization shell policy evaluates the resolved interpreter and parse reason
     (request) =>
       permission.assert({
         ...request,
         ...(invocation ?? { sessionID: owner.id, agent: agent.id }),
-        metadata: { automation: name, trigger, unattended: true, command: action.command },
+        metadata: {
+          ...("metadata" in request ? request.metadata : {}),
+          automation: name,
+          trigger,
+          unattended: true,
+          command: action.command,
+          shell: program,
+          platform: target.environment.path.sep === "\\" ? "win32" : "posix",
+        },
       }),
+    // kilocode_change end
     { discard: true },
   )
 })

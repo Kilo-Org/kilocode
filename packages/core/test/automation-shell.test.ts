@@ -73,7 +73,15 @@ it.live("approves the fixed command once and records a failed exit without wakin
           action: "shell",
           // PowerShell treats `exit` as a language statement, not a separate permission resource.
           resources: expect.arrayContaining(["echo automation-output"]),
-          metadata: { automation: "shell test", trigger, unattended: true, command },
+          // kilocode_change start - the organization shell policy sees the target platform
+          metadata: {
+            automation: "shell test",
+            trigger,
+            unattended: true,
+            command,
+            platform: process.platform === "win32" ? "win32" : "posix",
+          },
+          // kilocode_change end
           source: invocation.source,
         },
       ])

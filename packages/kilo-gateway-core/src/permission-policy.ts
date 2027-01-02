@@ -3,6 +3,10 @@ export * as KiloPermissionPolicy from "./permission-policy.js"
 import { Option, Schema } from "effect"
 import { createHash } from "node:crypto"
 import { readBoundedJson } from "./bounded-json.js"
+import { type Edition, invocation, spellings } from "./powershell.js"
+import { effective } from "./shell-command.js"
+
+export { spellings }
 
 // Cloud c791e5778d2ae7785270b6276838ac4fff356682:
 // packages/web-shared/src/lib/organizations/group-policies/permission-policy/{named-policy,permission-policy}.schema.ts
@@ -127,11 +131,13 @@ export type MemberPolicy = typeof MemberPolicySchema.Type
 export type PolicyAction = typeof action.Type
 export type PolicyLayer = typeof layer.Type
 export type ClientConfiguration = typeof configuration.Type
-export interface PolicyShell {
-  readonly kind: "bash" | "powershell" | "unsupported"
+// `bash`, `zsh`, `sh`, `dash` and `ksh` keep their own identifier so a policy listing one never matches another.
+// PowerShell carries the edition whose stock alias table the evaluation may resolve through.
+export type PolicyShell = {
   readonly commands: readonly string[]
   readonly uncertain: boolean
-}
+  readonly name?: string
+} & ({ readonly kind: "bash" | "zsh" | "sh" | "dash" | "ksh" | "unsupported" } | { readonly kind: "powershell"; readonly edition: Edition })
 
 const strict = { onExcessProperty: "error" } as const
 const decodePolicy = Schema.decodeUnknownOption(MemberPolicySchema, strict)
@@ -163,27 +169,83 @@ function resource(tool: string, input: string) {
 }
 
 function enforceable(policy: MemberPolicy) {
-  // The wire reader ships ahead of the shell and tool-category evaluator: a valid policy with one of those
-  // sections must not authorize work by treating the section as absent.
+  // Shell rules are enforced here; the tool-category evaluators ship later.
   return (
-    !policy.managed ||
-    !policy.policy.agent_permissions?.layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)
+    !policy.managed || !policy.policy.agent_permissions?.layers.some((layer) => layer.mcp_tools || layer.custom_tools)
   )
 }
 
-function toolDecision(
-  layer: PolicyLayer,
-  tool: string,
-  resources: readonly string[],
-  match: PolicyMatch,
-  decision: PolicyAction | undefined,
-) {
-  const value = layer.tools && Object.hasOwn(layer.tools, tool) ? layer.tools[tool] : undefined
-  if (typeof value === "string") return restrict(decision, value)
-  if (typeof value !== "object") return decision
-  if (!resources.length) decision = restrict(decision, value.fallback)
-  for (const path of resources) decision = restrict(decision, evaluate(value.rules, path, match, value.fallback))
-  return decision
+// Unlike resource globs, shell arguments are case-sensitive even on Windows.
+// A wildcard can cross the command boundary, so fold by input position, not pattern token.
+function glob(input: string, pattern: string, fold: number) {
+  let pos = 0
+  let star = -1
+  let retry = 0
+  for (let i = 0; i < input.length; ) {
+    const token = pattern.charAt(pos)
+    if (token === "*") {
+      star = pos++
+      retry = i
+      continue
+    }
+    const char = input.charAt(i)
+    if (token === "?" || token === char || (i < fold && token.toLowerCase() === char.toLowerCase())) {
+      pos++
+      i++
+      continue
+    }
+    if (star < 0) return false
+    pos = star + 1
+    i = ++retry
+  }
+  // Kilo's final " *" also matches a command with no arguments.
+  return /^\**(?: \*)?$/.test(pattern.slice(pos))
+}
+
+type Decision = { readonly action: PolicyAction; readonly uncertain: boolean }
+
+function commandDecision(block: NonNullable<PolicyLayer["shell"]>, shell: PolicyShell, command: string): Decision {
+  const action = (text: string, fold: number) =>
+    evaluate(block.rules, text, (value, pattern) => glob(value, pattern.replaceAll("\\", "/"), fold))
+  const raw = command.replaceAll("\\", "/")
+  if (shell.kind !== "powershell") {
+    const evaluated = effective(command)
+    const normalized = evaluated?.text?.replaceAll("\\", "/")
+    const result =
+      normalized === undefined || normalized === raw
+        ? action(raw, 0)
+        : restrict(action(raw, 0), action(normalized, 0))
+    return { action: result ?? block.fallback, uncertain: evaluated?.uncertain === true }
+  }
+  const parsed = invocation(command)
+  const text = parsed.text.replaceAll("\\", "/")
+  const args = parsed.args.replaceAll("\\", "/")
+  const names = spellings(parsed.name, shell.edition)
+  if (names) {
+    // Each spelling has its own last match. An unmatched sibling must not
+    // introduce a fallback that overrides an explicit rule.
+    const result = names.reduce<PolicyAction | undefined>(
+      (value, key) => restrict(value, action(key.replaceAll("\\", "/") + args, key.length)),
+      action(raw, 0),
+    )
+    return { action: result ?? block.fallback, uncertain: false }
+  }
+  const literal = restrict(action(raw, 0), action(text, 0)) ?? block.fallback
+  if (!/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+$/i.test(parsed.name)) return { action: literal, uncertain: false }
+  // An unknown Verb-Noun may be a case-sensitive native executable or a cmdlet.
+  // Neither interpretation may grant access that the other would refuse.
+  const folded = action(text, parsed.name.length) ?? block.fallback
+  return { action: restrict(literal, folded) ?? block.fallback, uncertain: false }
+}
+
+function shellDecision(block: PolicyLayer["shell"], shell: PolicyShell | undefined): PolicyAction | undefined {
+  if (!block) return undefined
+  if (!shell || shell.kind === "unsupported") return "deny"
+  if (!block.allowed_shells.includes(shell.kind)) return "deny"
+  const evaluated = shell.commands.map((command) => commandDecision(block, shell, command))
+  const uncertain = shell.uncertain || evaluated.length === 0 || evaluated.some((item) => item.uncertain)
+  if (uncertain) return evaluated.some((item) => item.action === "deny") || block.fallback === "deny" ? "deny" : "ask"
+  return evaluated.reduce<PolicyAction | undefined>((value, next) => restrict(value, next.action), undefined) ?? block.fallback
 }
 
 export function decide(
@@ -194,9 +256,17 @@ export function decide(
   if (!policy.managed) return undefined
   if (!enforceable(policy)) return "deny"
   const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
+  const shellTool = input.tool === "bash" || input.tool === "shell"
   let decision: PolicyAction | undefined
   for (const layer of policy.policy.agent_permissions?.layers ?? []) {
-    decision = toolDecision(layer, input.tool, resources, match, decision)
+    const value = layer.tools && Object.hasOwn(layer.tools, input.tool) ? layer.tools[input.tool] : undefined
+    // `tools.bash` may carry a scalar shell decision but never resource rules.
+    if (typeof value === "string") decision = restrict(decision, value)
+    if (typeof value === "object" && !shellTool) {
+      if (!resources.length) decision = restrict(decision, value.fallback)
+      for (const path of resources) decision = restrict(decision, evaluate(value.rules, path, match, value.fallback))
+    }
+    if (shellTool) decision = restrict(decision, shellDecision(layer.shell, input.shell))
     if (decision === "deny") return decision
   }
   return decision
