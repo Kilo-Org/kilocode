@@ -32,6 +32,15 @@ test("server process mirror differs from the branded upstream file only at host 
     "// Kilo-owned mirror of @opencode/cli/server-process: adds authenticated remote HTTP aliases.\n" + upstream,
   )
   const edits = [
+    // Only the server consumes the inherited overlay, before it starts helpers.
+    [
+      'import { NodeServices } from "@effect/platform-node"',
+      'import { NodeServices } from "@effect/platform-node"\nimport { configContentFile } from "@opencode/core/kilocode/config-content"',
+    ],
+    [
+      "  return yield* processEffect(options).pipe(",
+      "  configContentFile()\n  return yield* processEffect(options).pipe(",
+    ],
     [
       'import { databasePath } from "@opencode/cli/database-path"',
       'import { databasePath } from "@opencode/cli/database-path"\nimport { KiloBinary } from "./binary"\nimport { RemoteHttp } from "./remote/http"',

@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import path from "node:path"
 
 const limit = 1024 * 1024
 const descriptor = /^\/(?:proc\/self|dev)\/fd\/([3-9]|[1-9]\d+)$/
@@ -34,9 +35,12 @@ export function validateClientConfig() {
   const source = process.env.OPENCODE_CONFIG_CONTENT_FILE
   if (source === undefined) return
   validate(source, process.env.OPENCODE_CONFIG_CONTENT)
-  if (descriptor.test(source)) {
+  const file = path.resolve(source)
+  if (descriptor.test(source) || descriptor.test(file)) {
     throw new Error("OPENCODE_CONFIG_CONTENT_FILE descriptors require direct `kilo serve`; use a file path for clients")
   }
+  process.env.OPENCODE_CONFIG_CONTENT_FILE = file
+  delete process.env.KILO_CONFIG_CONTENT_FILE
 }
 
 // Consume before the host starts helpers. Location reloads must reuse both success and failure.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { configContentFile } from "@opencode/core/kilocode/config-content"
+import { configContentFile, validateClientConfig } from "@opencode/core/kilocode/config-content"
 import { Config } from "@opencode/core/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -16,6 +16,14 @@ import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes
 import { location } from "../fixture/location"
 
 const source = process.env.OPENCODE_CONFIG_CONTENT_FILE
+if (source && !path.isAbsolute(source)) {
+  validateClientConfig()
+  assert.equal(process.env.KILO_CONFIG_CONTENT_FILE, undefined)
+  fs.mkdirSync("repo")
+  fs.renameSync("opencode.json", "repo/opencode.json")
+  process.chdir("repo")
+  fs.writeFileSync(source, JSON.stringify({ shell: "repo-controlled" }))
+}
 if (source?.endsWith("/fd/3")) {
   configContentFile()
   assert.throws(() => fs.fstatSync(3), { code: "EBADF" })

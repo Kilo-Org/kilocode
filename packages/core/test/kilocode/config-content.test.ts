@@ -43,6 +43,12 @@ test.each([160 * 1024, limit])("%i byte overlay overrides repo config on each lo
   expect(child.stdout).toContain("overlay loaded twice")
 })
 
+test("a relative overlay comes from the caller even after the client enters a repo with a same-name file", () => {
+  const child = run(overlay, "content")
+  expect(child.status, child.stderr).toBe(0)
+  expect(child.stdout).toContain("overlay loaded twice")
+})
+
 for (const source of ["/proc/self/fd/3", "/dev/fd/3"]) {
   test.skipIf(process.platform !== "linux")(`consume and close unlinked ${source} once`, () => {
     const child = run(overlay, source)
