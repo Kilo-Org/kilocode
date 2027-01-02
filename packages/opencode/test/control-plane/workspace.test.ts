@@ -1504,6 +1504,173 @@ describe("workspace sync state", () => {
     }),
   )
 
+  // kilocode_change start
+  it.live("SSE normalizes relayed turn closes before they reach the local bus", () =>
+    Effect.gen(function* () {
+      const sessionID = "ses_" + "r".repeat(26)
+      // Valid under the SessionID schema (as an imported session), though longer than the ingest route accepts.
+      const imported = "ses_" + "x".repeat(80)
+      const close = (properties: unknown) => ({
+        directory: "remote-dir",
+        project: "remote-project",
+        payload: { id: "evt_close", type: "session.turn.close", properties },
+      })
+      const valid = {
+        sessionID,
+        reason: "interrupted",
+        turnId: "msg_a",
+        requestedModel: { providerID: "openai", modelID: "gpt-test", variant: "high" },
+        isAuto: false,
+        continuationIds: ["msg_b"],
+      }
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const url = new URL(req.url, "http://localhost")
+          if (url.pathname === "/sse-close/global/event")
+            return HttpServerResponse.fromWeb(
+              eventStreamResponse(
+                [
+                  close({ sessionID, reason: "completed", isAuto: "yes", turnId: 42, continuationIds: "msg_a" }),
+                  close({ sessionID, reason: "completed", continuationIds: Array.from({ length: 1000 }, () => 1) }),
+                  close({ sessionID, reason: "completed", turnId: "msg_" + "a".repeat(10_000) }),
+                  close({ sessionID: 42, reason: "completed" }),
+                  close({ sessionID, reason: "done" }),
+                  close(valid),
+                  close({ sessionID: imported, parentID: imported, reason: "completed" }),
+                  {
+                    directory: "remote-dir",
+                    project: "remote-project",
+                    payload: {
+                      id: "evt_extra",
+                      type: "session.turn.close",
+                      x: "extra",
+                      properties: { sessionID, reason: "error", y: "extra" },
+                    },
+                  },
+                ],
+                false,
+              ),
+            )
+          if (url.pathname === "/sse-close/sync/history") return HttpServerResponse.fromWeb(Response.json([]))
+          return HttpServerResponse.text("unexpected", { status: 500 })
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessionSvc = yield* SessionNs.Service
+            const instance = yield* requireInstance
+            const captured = captureGlobalEvents()
+            try {
+              const type = unique("sse-close")
+              const info = workspaceInfo(instance.project.id, type)
+              yield* insertWorkspace(info)
+              registerAdapter(instance.project.id, type, remoteAdapter(`${url}/sse-close`).adapter)
+              yield* attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
+
+              yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+              const payloads = () =>
+                captured.events
+                  .filter((event) => event.workspace === info.id && event.payload.type === "session.turn.close")
+                  .map((event) => event.payload)
+              const closes = () => payloads().map((payload) => payload.properties)
+              yield* eventuallyEffect(Effect.sync(() => expect(closes()).toHaveLength(6)))
+              expect(closes()).toStrictEqual([
+                { sessionID, reason: "completed" },
+                { sessionID, reason: "completed" },
+                { sessionID, reason: "completed" },
+                valid,
+                { sessionID: imported, parentID: imported, reason: "completed" },
+                { sessionID, reason: "error" },
+              ])
+              expect(payloads().at(-1)).toStrictEqual({
+                id: "evt_extra",
+                type: "session.turn.close",
+                properties: { sessionID, reason: "error" },
+              })
+              yield* workspace.remove(info.id)
+            } finally {
+              captured.dispose()
+            }
+          }),
+        { git: true },
+      )
+    }),
+  )
+
+  it.live("SSE keeps relaying closes after a null payload and drops closes without a string event ID", () =>
+    Effect.gen(function* () {
+      const sessionID = "ses_" + "n".repeat(26)
+      const frame = (payload: unknown) => ({ directory: "remote-dir", project: "remote-project", payload })
+      const close = (id?: unknown) =>
+        frame({
+          ...(id === undefined ? {} : { id }),
+          type: "session.turn.close",
+          properties: { sessionID, reason: "completed" },
+        })
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const url = new URL(req.url, "http://localhost")
+          if (url.pathname === "/sse-null/global/event")
+            return HttpServerResponse.fromWeb(
+              eventStreamResponse(
+                [
+                  close("evt_1"),
+                  close("evt_2"),
+                  close("evt_3"),
+                  frame(null),
+                  close(42),
+                  close(),
+                  close("abc"),
+                  close("evt_4"),
+                  close("evt_5"),
+                ],
+                false,
+              ),
+            )
+          if (url.pathname === "/sse-null/sync/history") return HttpServerResponse.fromWeb(Response.json([]))
+          return HttpServerResponse.text("unexpected", { status: 500 })
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessionSvc = yield* SessionNs.Service
+            const instance = yield* requireInstance
+            const captured = captureGlobalEvents()
+            try {
+              const type = unique("sse-null")
+              const info = workspaceInfo(instance.project.id, type)
+              yield* insertWorkspace(info)
+              registerAdapter(instance.project.id, type, remoteAdapter(`${url}/sse-null`).adapter)
+              yield* attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
+
+              yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+              const ids = () =>
+                captured.events
+                  .filter((event) => event.workspace === info.id && event.payload.type === "session.turn.close")
+                  .map((event) => event.payload.id)
+              yield* eventuallyEffect(Effect.sync(() => expect(ids()).toContain("evt_5")))
+              expect(ids()).toStrictEqual(["evt_1", "evt_2", "evt_3", "abc", "evt_4", "evt_5"])
+              yield* workspace.remove(info.id)
+            } finally {
+              captured.dispose()
+            }
+          }),
+        { git: true },
+      )
+    }),
+  )
+  // kilocode_change end
+
   it.live("SSE sync events are replayed and forwarded", () => {
     let sseSessionID: SessionID | undefined
     let sseSession: SessionNs.Info | undefined

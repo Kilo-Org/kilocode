@@ -7,6 +7,9 @@ import { Schema } from "effect"
 // premature-stop warning for a deliberate queue handoff.
 const CloseReason = Schema.Literals(["completed", "error", "interrupted", "superseded"])
 
+const hint =
+  "A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data."
+
 export const KiloSessionEvent = {
   TurnOpen: BusEvent.define(
     "session.turn.open",
@@ -20,6 +23,24 @@ export const KiloSessionEvent = {
       sessionID: SessionID,
       parentID: Schema.optional(SessionID),
       reason: CloseReason,
+      turnId: Schema.optional(MessageID.annotate({ description: `Client-reported starting user message ID. ${hint}` })),
+      requestedModel: Schema.optional(
+        Schema.Struct({
+          providerID: Schema.String,
+          modelID: Schema.String,
+          variant: Schema.optional(Schema.String),
+        }).annotate({
+          description: `Client-reported model selection of the starting user message, before routing. An invalid variant is omitted on its own. ${hint}`,
+        }),
+      ),
+      isAuto: Schema.optional(
+        Schema.Boolean.annotate({ description: `Client-reported flag for a Kilo Auto selection. ${hint}` }),
+      ),
+      continuationIds: Schema.optional(
+        Schema.Array(MessageID).annotate({
+          description: `Client-reported later user message IDs within this loop. Omitted when any ID is invalid or more than 64 are observed. ${hint}`,
+        }),
+      ),
     }),
   ),
   // FIFO snapshot of queued (waiting, not-yet-running)

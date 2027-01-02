@@ -6106,6 +6106,26 @@ export type EventSessionTurnClose = {
     sessionID: string
     parentID?: string
     reason: "completed" | "error" | "interrupted" | "superseded"
+    /**
+     * Client-reported starting user message ID. A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data.
+     */
+    turnId?: string
+    /**
+     * Client-reported model selection of the starting user message, before routing. An invalid variant is omitted on its own. A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data.
+     */
+    requestedModel?: {
+      providerID: string
+      modelID: string
+      variant?: string
+    }
+    /**
+     * Client-reported flag for a Kilo Auto selection. A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data.
+     */
+    isAuto?: boolean
+    /**
+     * Client-reported later user message IDs within this loop. Omitted when any ID is invalid or more than 64 are observed. A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data.
+     */
+    continuationIds?: Array<string>
   }
 }
 

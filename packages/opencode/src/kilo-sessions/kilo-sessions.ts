@@ -4,6 +4,7 @@ import { GlobalBus } from "@/bus/global"
 import { Provider } from "@/provider/provider"
 import { Session } from "@/session/session"
 import { KiloSession } from "@/kilocode/session"
+import { KiloSessionClose } from "@/kilocode/session/close"
 import { SessionID } from "@/session/schema"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
@@ -912,9 +913,16 @@ export namespace KiloSessions {
             void announceLocalSession(sessionID)
             return ingest.sync(sessionID, [{ type: "session_open", data: {} }])
           })
-          watch(Session.Event.TurnClose, (evt) =>
-            ingest.sync(evt.properties.sessionID, [{ type: "session_close", data: { reason: evt.properties.reason } }]),
-          )
+          watch(Session.Event.TurnClose, (evt) => {
+            // Relayed remote closes reach GlobalBus as decoded JSON, so the shape is checked here too.
+            const close = KiloSessionClose.bound(evt.properties)
+            if (!close) return undefined
+            // The local event keeps any SessionID; only the upload needs the ingest route's session ID shape.
+            if (!KiloSessionClose.uploadable(close.sessionID)) return undefined
+            return ingest.sync(close.sessionID, [
+              { type: "session_close", data: { reason: close.reason, ...KiloSessionClose.hints(close) } },
+            ])
+          })
 
           const { AppRuntime } = yield* Effect.promise(() => import("@/effect/app-runtime"))
           // Warm the instance caches so observing a transition never yields between its inputs.
