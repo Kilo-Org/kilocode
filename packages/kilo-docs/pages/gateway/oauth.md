@@ -154,7 +154,7 @@ Kilo reads these members:
 | `token_endpoint_auth_method` | No | If present, exactly `"none"`. |
 | `token_endpoint_auth_methods_supported` | No | If present, exactly `["none"]`. |
 | `post_logout_redirect_uris` | No | Up to 32 exact canonical URIs, each at most 2048 characters, using the same accepted schemes and canonical-form rules as `redirect_uris` (see [Redirect URI rules](#redirect-uri-rules)). Accepted as `post_logout_redirect_uri` at `/logout`. When omitted, `/logout` matches `post_logout_redirect_uri` against `redirect_uris`. Invalid or over-limit values do not refuse the document; they register no post-logout redirect URIs. |
-| `id_token_signed_response_alg` | No | If present, exactly `"EdDSA"`. |
+| `id_token_signed_response_alg` | No | If present, one of `"ML-DSA-87"`, `"ES384"`, or `"EdDSA"`. |
 | `jwks` | No | Inline JSON Web Key Set (`{ "keys": [...] }`) containing the client's public keys. |
 | `backchannel_logout_uri` | No | An `https://` URL that receives signed `logout+jwt` notifications for Back-Channel Logout 1.0. The URL may use a port, root path, or query, but must contain no user info or fragment, and both its raw string and its canonical form must be at most 2048 characters. Its host must satisfy the same public-host rules as the metadata document URL (see [Hosting rules](#hosting-rules)). An invalid value does not refuse the document; UTS simply sends no logout tokens. |
 | `backchannel_logout_session_required` | No | Boolean accepted for Back-Channel Logout 1.0 compatibility. Whether this member is `true`, `false`, or omitted, logout tokens always carry both `sub` and `sid` (matching the ID Token's `sid`). |
