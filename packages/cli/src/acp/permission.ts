@@ -67,7 +67,15 @@ export const ask = Effect.fnUntraced(function* (input: Input) {
       ...(previews.length > 0 ? { content: previews } : {}),
       ...(input.child ? { _meta: ACPChild.meta(input.child) } : {}),
     },
-    options: input.event.data.save?.length ? options : options.filter((o) => o.kind !== "allow_always"),
+    // kilocode_change start - filter options by approval capabilities
+    options: options.filter((option) => {
+      const capabilities = input.event.data.approval?.capabilities
+      if (option.kind === "allow_once") return capabilities?.once !== false
+      if (option.kind === "allow_always")
+        return capabilities?.always !== false && (input.event.data.save?.length ?? 0) > 0
+      return true
+    }),
+    // kilocode_change end
   })
   const selected = result.outcome.outcome === "selected" ? result.outcome.optionId : undefined
   return selected === "once" || selected === "always" ? selected : "reject"

@@ -38,6 +38,11 @@ pub fn classify(error: &Error) -> Failure {
                     status: None,
                     retry_after_ms: None,
                 },
+                // kilocode_change start - refused permission reply is an invalid request, not a defect
+                Some("PermissionRefusedError") => {
+                    Failure::InvalidRequest { message: declared.message.clone().unwrap_or_default(), field: None }
+                }
+                // kilocode_change end
                 tag => Failure::Defect { name: tag.map(str::to_owned), detail: error.to_string() },
             }
         }

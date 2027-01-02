@@ -280,7 +280,7 @@ function approvalCause(
 ): Permission.ApprovalCause {
   if (effect !== "ask") return "local"
   if (decision === "ask") return "organization-policy"
-  if (snapshot.flags.disableAutoApprove || converted) return "organization-manual"
+  if (snapshot.flags.disableAutoApprove || !snapshot.unrestricted || converted) return "organization-manual"
   return "local"
 }
 

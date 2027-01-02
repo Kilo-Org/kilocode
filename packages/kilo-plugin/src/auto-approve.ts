@@ -89,7 +89,6 @@ export const installAutoApprove = Effect.fn("KiloAutoApprovePlugin")(function* (
     const requests = yield* permission.value.list()
     for (const request of requests) {
       if (KiloPermission.requiresPerson(request.metadata)) continue
-      if (request.approval?.capabilities.human === true) continue // kilocode_change - human-only asks need a person
       const allowed = yield* permission.value
         .allows({ ...request })
         .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.succeed(false)))

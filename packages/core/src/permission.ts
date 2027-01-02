@@ -647,6 +647,7 @@ const layer = Layer.effect(
           for (const [id, item] of pending) {
             if (item.request.metadata?.required === true) continue
             // kilocode_change start - human-only asks stay pending; followers use fresh revalidated capabilities
+            if (item.request.approval?.capabilities.human === true) continue
             const checked = yield* revalidated(item, false).pipe(
               Effect.catchTag("Session.NotFoundError", () => Effect.succeed(undefined)),
             )

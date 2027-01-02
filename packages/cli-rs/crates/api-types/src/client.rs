@@ -1227,7 +1227,7 @@ pub fn permission_get(input: &PermissionGetInput) -> Call<PermissionGetOutput> {
 
 /// `POST /api/session/:sessionID/permission/:requestID/reply` (`reply`)
 pub fn permission_reply(input: &PermissionReplyInput) -> Call<()> {
-    let mut call = Call::new("POST", String::new(), Reply::Empty, 204, &[400, 401, 404]);
+    let mut call = Call::new("POST", String::new(), Reply::Empty, 204, &[400, 401, 404, 409]);
     call.path =
         format!("/api/session/{}/permission/{}/reply", call.param(&input.session_id), call.param(&input.request_id));
     call.object();

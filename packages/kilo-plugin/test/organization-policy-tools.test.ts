@@ -956,23 +956,11 @@ describe("organization policy approval provenance and revalidation", () => {
         }
         yield* installManagedPolicyState(state, tmp.path)
         const permission = yield* Permission.Service
-        const first = yield* permission.ask({
-          sessionID,
-          agent,
-          action: "read",
-          resources: ["src/a.ts"],
-          save: ["src/*"],
-        })
-        const second = yield* permission.ask({
-          sessionID,
-          agent,
-          action: "read",
-          resources: ["src/b.ts"],
-          save: ["src/*"],
-        })
+        const firstID = Permission.ID.create("per_local_first")
+        const secondID = Permission.ID.create("per_local_second")
         const firstFiber = yield* permission
           .assert({
-            id: first.id,
+            id: firstID,
             sessionID,
             agent,
             action: "read",
@@ -980,15 +968,59 @@ describe("organization policy approval provenance and revalidation", () => {
             save: ["src/*"],
           })
           .pipe(Effect.forkScoped)
+        for (let attempt = 0; attempt < 100 && !(yield* permission.get(firstID)); attempt++) yield* Effect.sleep(5)
+        const second = yield* permission.ask({
+          id: secondID,
+          sessionID,
+          agent,
+          action: "read",
+          resources: ["src/b.ts"],
+          save: ["src/*"],
+        })
         expect(yield* permission.get(second.id)).toBeDefined()
         state.revision = 2
         state.etag = '"policy-r2"'
-        yield* permission.reply({ requestID: first.id, reply: "always" })
+        yield* permission.reply({ requestID: firstID, reply: "always" })
         const exit = yield* Fiber.await(firstFiber)
         expect(Exit.isFailure(exit)).toBe(true)
+        expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({
+          _tag: "Permission.BlockedError",
+          code: "policy-changed",
+        })
         const saved = yield* PermissionSaved.Service
         expect(yield* saved.list({ projectID: Project.ID.global })).toEqual([])
         expect(yield* permission.get(second.id)).toBeDefined()
+      }).pipe(Effect.provide(toolLayer(tmp.path))),
+    ),
+  )
+
+  it.live("commits an always reply under unrestricted_mode deny without a spurious policy-changed", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* prepareSession(tmp.path, [affect("read", "*", "ask")])
+        const state: ManagedPolicyState = {
+          revision: 1,
+          layers: [{ schema_version: 2, unrestricted_mode: "deny", tools: { read: "allow" } }],
+          etag: '"policy-r1"',
+          fetches: 0,
+          lastIfNoneMatch: null,
+        }
+        yield* installManagedPolicyState(state, tmp.path)
+        const permission = yield* Permission.Service
+        const id = Permission.ID.create("per_unrestricted_always")
+        const fiber = yield* permission
+          .assert({ id, sessionID, agent, action: "read", resources: ["src/a.ts"], save: ["src/*"] })
+          .pipe(Effect.forkScoped)
+        for (let attempt = 0; attempt < 100 && !(yield* permission.get(id)); attempt++) yield* Effect.sleep(5)
+        expect(yield* permission.get(id)).toMatchObject({
+          approval: { cause: "organization-manual", capabilities: { human: true, always: true } },
+        })
+        yield* permission.reply({ requestID: id, reply: "always", interactive: true })
+        const exit = yield* Fiber.await(fiber)
+        expect(Exit.isSuccess(exit)).toBe(true)
+        const saved = yield* PermissionSaved.Service
+        expect(yield* saved.list({ projectID: Project.ID.global })).toHaveLength(1)
+        expect(yield* permission.list()).toEqual([])
       }).pipe(Effect.provide(toolLayer(tmp.path))),
     ),
   )

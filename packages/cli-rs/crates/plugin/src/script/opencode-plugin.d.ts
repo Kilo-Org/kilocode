@@ -2662,6 +2662,21 @@ declare module "opencode:plugin" {
     token: string
   }
 
+  export type PermissionApproval = {
+    cause: PermissionApprovalCause
+    revision?: number
+    capabilities: PermissionApprovalCapabilities
+  }
+
+  export type PermissionApprovalCapabilities = {
+    human: boolean
+    once: boolean
+    always: boolean
+    revalidate: boolean
+  }
+
+  export type PermissionApprovalCause = "organization-policy" | "organization-manual" | "local"
+
   export type PermissionAsked = _Event1<"permission.asked", {
     id: PermissionID
     sessionID: SessionID
@@ -2671,6 +2686,7 @@ declare module "opencode:plugin" {
     metadata?: Record<string, unknown>
     source?: PermissionSource
     message?: string
+    approval?: PermissionApproval
   }>
 
   export type PermissionEffect = "allow" | "deny" | "ask"
@@ -2694,6 +2710,7 @@ declare module "opencode:plugin" {
     metadata?: Record<string, unknown>
     source?: PermissionSource
     message?: string
+    approval?: PermissionApproval
   }
 
   export type PermissionRule = {
@@ -5256,6 +5273,7 @@ declare module "opencode:plugin" {
         requestID: string
         decision: PermissionReply
         message?: string | null
+        interactive?: boolean | null
       }) => Promise<void>
       request: {
         list: (input?: {

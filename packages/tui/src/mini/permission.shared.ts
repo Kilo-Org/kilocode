@@ -30,14 +30,16 @@ export function createPermissionBodyState(
   request: Pick<MiniPermissionRequest, "id" | "sessionID" | "approval" | "save">,
 ): PermissionBodyState {
   const capabilities = request.approval?.capabilities
+  const canOnce = capabilities?.once !== false
+  const canAlways = capabilities?.always !== false && (request.save?.length ?? 0) > 0
   return {
     requestID: request.id,
     sessionID: request.sessionID,
     stage: "permission",
-    selected: "once",
+    selected: canOnce ? "once" : canAlways ? "always" : "reject",
     message: "",
     submitting: false,
-    canOnce: capabilities?.once !== false,
+    canOnce,
     canAlways: capabilities?.always !== false,
     requiresHuman: capabilities?.human === true,
   }
@@ -123,8 +125,11 @@ export function permissionShift(
     return state
   }
 
-  const idx = Math.max(0, list.indexOf(state.selected))
-  const selected = list[(idx + dir + list.length) % list.length]
+  // kilocode_change start - normalize missing selected option
+  const current = list.indexOf(state.selected)
+  const idx = current < 0 ? (dir > 0 ? 0 : list.length - 1) : (current + dir + list.length) % list.length
+  const selected = list[idx]
+  // kilocode_change end
   return {
     ...state,
     selected,

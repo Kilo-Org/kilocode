@@ -8,6 +8,7 @@ import {
   permissionOptions,
   permissionReject,
   permissionRun,
+  permissionShift,
 } from "../../src/mini/permission.shared"
 import type { MiniPermissionRequest } from "../../src/mini/types"
 import { canonicalToolPart } from "./fixture/tool-part"
@@ -37,6 +38,35 @@ describe("run permission shared", () => {
       requestID: "perm-1",
       decision: "once",
     })
+  })
+
+  test("normalizes initial selection when once is unavailable", () => {
+    const state = createPermissionBodyState(
+      req({
+        save: ["src/*"],
+        approval: {
+          cause: "organization-policy",
+          revision: 2,
+          capabilities: { human: true, once: false, always: true, revalidate: true },
+        },
+      }),
+    )
+    expect(state.selected).toBe("always")
+    expect(
+      permissionShift({ ...state, selected: "once" }, 1, permissionOptions("permission", state)).selected,
+    ).toBe("always")
+    const rejectOnly = createPermissionBodyState(
+      req({
+        save: [],
+        approval: {
+          cause: "organization-policy",
+          revision: 2,
+          capabilities: { human: true, once: false, always: false, revalidate: true },
+        },
+      }),
+    )
+    expect(rejectOnly.selected).toBe("reject")
+    expect(permissionShift(rejectOnly, 1, permissionOptions("permission", rejectOnly)).selected).toBe("reject")
   })
 
   test("honors one-time human approval capabilities and interactive replies", () => {

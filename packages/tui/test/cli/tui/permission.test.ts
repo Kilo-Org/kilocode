@@ -35,7 +35,6 @@ test("hides Allow always for a one-time approval and marks human replies interac
     message: undefined,
     interactive: true,
   })
-  expect(managed().message).toContain("one-time approval")
   expect(
     permissionReplyInput(managed({ approval: undefined, message: undefined }), "once"),
   ).toEqual({

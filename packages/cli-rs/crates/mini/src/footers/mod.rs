@@ -1581,12 +1581,7 @@ impl Inner {
             decision: reply.decision,
             message: reply.message,
             // kilocode_change start - interactive human reply capability
-            interactive: request
-                .info
-                .approval
-                .as_ref()
-                .is_some_and(|approval| approval.capabilities.human)
-                .then_some(true),
+            interactive: permission::reply_interactive(&request.info),
             // kilocode_change end
         };
         let id = request.info.id.0.clone();

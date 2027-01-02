@@ -14332,6 +14332,32 @@ impl crate::TaggedError for PermissionNotFoundError {
     const TAG: &'static str = "PermissionNotFoundError";
 }
 
+literal_enum! {
+/// `Permission.RefusalReason`
+PermissionRefusalReason {
+    OrganizationPolicy => "organization-policy",
+    OrganizationUnavailable => "organization-unavailable",
+    PolicyChanged => "policy-changed",
+    InteractiveRequired => "interactive-required",
+    ApprovalRequired => "approval-required",
+    OneTimeOnly => "one-time-only",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PermissionRefusedError {
+    #[serde(rename = "_tag")]
+    pub tag: String,
+    #[serde(rename = "requestID")]
+    pub request_id: String,
+    pub reason: PermissionRefusalReason,
+    pub message: String,
+}
+
+impl crate::TaggedError for PermissionRefusedError {
+    const TAG: &'static str = "PermissionRefusedError";
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct FileNotFoundError {
     #[serde(rename = "_tag")]

@@ -329,6 +329,32 @@ fn autoaccept_prompts_for_required_requests_and_approves_ordinary_ones() {
 }
 
 #[test]
+fn human_only_approval_skips_autoaccept_hides_always_and_marks_explicit_replies_interactive() {
+    let ordinary = support::merge(
+        request("per_0", "ses_root", "shell", &["ls"], &[]),
+        json!({ "source": { "type": "tool", "messageID": "msg_0", "id": "call_0" } }),
+    );
+    let human = support::merge(
+        request("per_1", "ses_root", "shell", &["git push"], &["git *"]),
+        json!({
+            "approval": {
+                "cause": "organization-policy",
+                "revision": 2,
+                "capabilities": { "human": true, "once": true, "always": false, "revalidate": true },
+            },
+            "source": { "type": "tool", "messageID": "msg_1", "id": "call_1" },
+        }),
+    );
+    let harness = mount(Fixture { root: vec![ordinary, human], ..Fixture::default() }, Permissions::Autoaccept);
+    assert_eq!(harness.replies(1), [reply("per_0", "ses_root", json!({ "decision": "once" }))]);
+    let screen = harness.wait_for("Permission required");
+    assert!(screen.contains("- git push"), "{screen}");
+    assert!(!screen.contains("Always allow"), "{screen}");
+    harness.app.press("enter");
+    assert_eq!(harness.replies(1), [reply("per_1", "ses_root", json!({ "decision": "once", "interactive": true }))]);
+}
+
+#[test]
 fn turning_on_autoaccept_keeps_a_required_request_shown() {
     let required = support::merge(
         request("per_1", "ses_root", "shell", &["git push"], &[]),
