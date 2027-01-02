@@ -40,7 +40,7 @@ This enables natural language queries like "user authentication logic" or "datab
 2. Under **Project**, select the project you want to index, then turn on **Enable indexing**. This is a machine-local consent toggle for the selected project: it is off by default and is not written to `kilo.jsonc`. In VS Code, this consent is what enables indexing for the project; the toggles in the next step are not required.
 3. Optionally, choose **Global** under **Configuration scope** and turn on **Enable globally** to write `"enabled": true` to `kilo.jsonc`, or choose **Local** and turn on **Enable for this project** to write it for the current workspace. These toggles persist the `indexing.enabled` config flag for the CLI; the VS Code backend does not consult that flag for enablement.
 4. Pick an **Embedding Provider**. To use Kilo-hosted embeddings, select **Kilo** (available when signed in to Kilo); no provider-specific fields are prompted. Other providers require their own settings, such as an API key or base URL.
-5. Pick a **Vector Store** (`LanceDB` or `Qdrant`) and configure it.
+5. Pick a **Vector Store** (`LanceDB`, `Qdrant`, or `Valkey`) and configure it.
 6. Optionally adjust **Tuning Parameters** (search score, batch size, retries, max results).
 7. Save to start the initial scan.
 
@@ -63,7 +63,7 @@ This opens an interactive configuration dialog where you can:
 - Choose an **Embedding Provider**. **Kilo** uses your Kilo account sign-in and prompts for no provider fields; other providers prompt for their settings (API key, base URL, AWS region, etc.)
 - Set the **Embedding Model** (blank = provider default)
 - Set the **Vector Dimension** (blank = auto-detect from the model)
-- Choose a **Vector Store** (`LanceDB` or `Qdrant`) and configure its connection
+- Choose a **Vector Store** (`LanceDB`, `Qdrant`, or `Valkey`) and configure its connection
 - Adjust **Tuning Parameters** (search threshold, batch size, retries, max results)
 
 All changes are written to your `kilo.jsonc` config and take effect immediately.
@@ -140,9 +140,14 @@ To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticat
 
 - **LanceDB** (default). Embedded and file-based, with no server to run. Stores data under your Kilo data directory by default; the `lancedb` config uses `{ directory? }` and Kilo uses its data directory when `directory` is omitted.
 - **Qdrant**. External server recommended for team deployments and larger codebases. The `qdrant` config uses `{ url?, apiKey? }`. See [Setting Up Qdrant](#setting-up-qdrant).
+- **Valkey**. External Valkey server with the search module. The `valkey` config uses `{ url, password? }`, for example `{ "url": "redis://localhost:6379" }`. See [Setting Up Valkey](#setting-up-valkey).
 
 {% callout type="warning" title="Intel Macs" %}
 LanceDB does not support Intel Macs. Select **Qdrant** and configure a Qdrant server instead.
+{% /callout %}
+
+{% callout type="warning" title="Windows" %}
+Valkey is not supported on Windows. Select **LanceDB** or **Qdrant** instead.
 {% /callout %}
 
 {% callout type="tip" %}
@@ -206,6 +211,31 @@ For team or production use:
 - [Qdrant Cloud](https://cloud.qdrant.io/) — managed service
 - Self-hosted on AWS, GCP, or Azure
 - Local server with network access for team sharing
+
+## Setting Up Valkey
+
+If you choose **Valkey** as your vector store, you need a running Valkey server with the [search module](https://github.com/valkey-io/valkey-search) loaded. A plain Valkey server without it does not work. The search module must be version 1.1 or later. Kilo downloads the Valkey client the first time you select Valkey, so the first index start needs network access.
+
+### Quick Local Setup
+
+The `valkey-bundle` image includes the search module. Use tag `9.1` or later; older tags ship search module 1.0:
+
+```bash
+docker run -p 6379:6379 valkey/valkey-bundle:9.1
+```
+
+Then set the URL in `kilo.jsonc`:
+
+```json
+{
+  "indexing": {
+    "vectorStore": "valkey",
+    "valkey": { "url": "redis://localhost:6379" }
+  }
+}
+```
+
+Use `rediss://` for TLS connections. If your server requires a password, set `valkey.password` instead of putting it in the URL.
 
 ## Understanding Index Status
 
@@ -296,13 +326,13 @@ These advanced settings live under the `indexing` key and are exposed in the CLI
 - **Code Privacy**: Only small code snippets are sent for embedding — never whole files.
 - **Local Processing**: All parsing (Tree-sitter) happens locally.
 - **Fully Local Option**: Pair **Ollama** (embeddings) with **LanceDB** (local vector store) for a setup that never leaves your machine.
-- **Qdrant Security**: Use authentication for production deployments.
+- **Qdrant and Valkey Security**: Use authentication for production deployments.
 
 ## Current Limitations
 
 - **File Size**: 1MB maximum per file
 - **Single Workspace**: One workspace at a time
-- **Dependencies**: Requires an embedding provider, and — for Qdrant — a running Qdrant instance
+- **Dependencies**: Requires an embedding provider, and — for Qdrant or Valkey — a running server
 - **Language Coverage**: Optimal parsing is limited to Tree-sitter supported languages
 
 ## Troubleshooting
@@ -315,7 +345,8 @@ If your local embedding server is based on llama.cpp (including Ollama), indexin
 
 - Check that `indexing.enabled` is `true` in your `kilo.jsonc`
 - Verify that the selected provider has all required credentials set
-- If using Qdrant, make sure the Qdrant server is reachable at the configured URL
+- If using Qdrant or Valkey, make sure the server is reachable at the configured URL
+- If using Valkey, make sure the server has the search module loaded (`MODULE LIST` should include `search`)
 
 ### Rate-limit or batch errors with a hosted provider
 
