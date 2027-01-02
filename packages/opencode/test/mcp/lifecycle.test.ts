@@ -1,7 +1,8 @@
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { expect } from "bun:test"
+import { expect, spyOn } from "bun:test" // kilocode_change
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js" // kilocode_change
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import {
   GetPromptRequestSchema,
@@ -493,6 +494,24 @@ it.instance("uses per-server timeouts for prompt and resource requests", () =>
     expect(yield* mcp.readResource("timeout-server", "test://resource")).toBeUndefined()
   }),
 )
+
+// kilocode_change start
+it.instance("passes the per-server timeout to the SDK initialize request", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const connect = spyOn(Client.prototype, "connect")
+    try {
+      const mcp = yield* MCP.Service
+      yield* mcp.add("init-timeout-server", remote(server.url, 123_456))
+
+      expect(connect).toHaveBeenCalledTimes(1)
+      expect(connect.mock.calls[0]?.[1]).toEqual({ timeout: 123_456 })
+    } finally {
+      connect.mockRestore()
+    }
+  }),
+)
+// kilocode_change end
 
 it.instance("connects resource-only, prompt-only, and tools-only servers", () =>
   Effect.gen(function* () {
