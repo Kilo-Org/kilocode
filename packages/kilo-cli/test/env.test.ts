@@ -24,9 +24,16 @@ test("KILO_ variables reach their OPENCODE_ name, and the Kilo name wins", () =>
   translate(env)
   expect(env.OPENCODE_CLIENT).toBe("kilo")
   expect(env.OPENCODE_CONFIG_CONTENT_FILE).toBe("/proc/self/fd/3")
+  expect(env.KILO_CONFIG_CONTENT_FILE).toBeUndefined()
   expect(env.OPENCODE_TUI_KEYLESS_PROVIDER).toBe("kilo")
   expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1")
   expect(env.OPENCODE_MODELS_URL).toBe("https://models.example.test")
+})
+
+test("conflicting Kilo and OpenCode overlay paths are rejected", () => {
+  expect(() => translate({ KILO_CONFIG_CONTENT_FILE: "first", OPENCODE_CONFIG_CONTENT_FILE: "second" })).toThrow(
+    "must name the same file",
+  )
 })
 
 test("KILO_TEST_HOME overrides the home directory as OPENCODE_TEST_HOME", () => {

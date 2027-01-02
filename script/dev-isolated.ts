@@ -42,7 +42,10 @@ const child = Bun.spawn([...entry, ...args], {
   env: {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !inherited.includes(key))),
     // Default to the free Kilo model unless the caller passes its own config.
-    ...(process.env.OPENCODE_CONFIG_CONTENT
+    ...(process.env.OPENCODE_CONFIG_CONTENT !== undefined ||
+      process.env.KILO_CONFIG_CONTENT !== undefined ||
+      process.env.OPENCODE_CONFIG_CONTENT_FILE !== undefined ||
+      process.env.KILO_CONFIG_CONTENT_FILE !== undefined
       ? {}
       : { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "kilo/kilo-auto/free" }) }),
     // Every source entry (including standalone servers) imports ./preload itself. Adding it to BUN_OPTIONS

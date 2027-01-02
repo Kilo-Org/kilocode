@@ -3,6 +3,10 @@
 import "./env"
 import "./global-boot"
 import "./preload"
+import { validateClientConfig } from "@opencode/core/kilocode/config-content"
+
+if (process.argv[2] !== "serve") validateClientConfig()
+
 // The standalone account commands are resolved by verb, before any server work. They are the same managed UTS
 // account the host uses: there is no issuer selector and no legacy credential entry point.
 if (process.argv[2] === "account") {

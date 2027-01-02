@@ -30,6 +30,10 @@ const layer = AppNodeBuilder.build(LayerNode.group([Config.node]), [
   Watcher.node.replace(Watcher.testLayer),
 ])
 for (let i = 0; i < 2; i++) {
+  if (i === 1) {
+    process.env.OPENCODE_CONFIG_CONTENT_FILE = "already-consumed"
+    process.env.KILO_CONFIG_CONTENT_FILE = "already-consumed"
+  }
   const entries = await Effect.runPromise(
     Effect.gen(function* () {
       const config = yield* Config.Service

@@ -53,6 +53,8 @@ for (const source of ["/proc/self/fd/3", "/dev/fd/3"]) {
 
 for (const [name, content, source, inline, reason] of [
   ["oversized", overlay.padEnd(limit - 2) + "界", undefined, undefined, "exceeds 1 MiB"],
+  ["empty path", undefined, "", undefined, "cannot be empty"],
+  ["empty path with inline content", undefined, "", "{}", "cannot both be set"],
   ["missing path", undefined, undefined, undefined, "ENOENT"],
   ["missing descriptor", undefined, "/proc/self/fd/999999", undefined, "EBADF"],
   ["invalid JSON", '{"shell":', undefined, undefined, "Invalid JSON/JSONC"],
