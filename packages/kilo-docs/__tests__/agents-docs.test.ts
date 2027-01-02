@@ -37,6 +37,20 @@ describe("agent documentation", () => {
     expect(usingAgents).not.toContain("`read`, `glob`, `grep`, `list`")
   })
 
+  it("documents the headerTimeout provider option", () => {
+    const customModels = read("custom-models.md")
+    const providerOptions = customModels.slice(
+      customModels.indexOf("## Provider-Level Options"),
+      customModels.indexOf("## Filtering Available Models"),
+    )
+
+    expect(providerOptions).toContain(
+      "| `headerTimeout` | `number \\| false` | Timeout in milliseconds for waiting for response headers. OpenAI providers default to `300000`",
+    )
+    expect(providerOptions).toContain("Set to `false` to disable")
+    expect(providerOptions).toContain("The timer stops once headers arrive")
+  })
+
   it("documents the model loading priority that matches runtime resolution", () => {
     const customModels = read("custom-models.md")
     const priority = customModels.slice(customModels.indexOf("## Model Loading Priority"))
