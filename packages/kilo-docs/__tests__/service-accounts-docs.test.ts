@@ -106,8 +106,9 @@ describe("service accounts documentation", () => {
 
   it("documents bot key flagging on creator removal or demotion", () => {
     for (const page of [serviceAccounts, oauth, setupAuthentication]) {
+      expect(page).toContain("legacy unbound keys")
       expect(page).toContain(
-        "If the creator of an organization bot key not bound to a Service Account leaves the organization or is demoted from Owner or Admin, the key is flagged and stops after a 7-day grace window unless an organization Owner or Admin keeps it.",
+        "If the creator of an unbound organization bot key leaves the organization or is demoted from Owner or Admin, the key is flagged and stops after a 7-day grace window unless an organization Owner or Admin keeps it.",
       )
       expect(page).toContain(
         "Bot keys bound to a Service Account survive their creator's departure or demotion.",
